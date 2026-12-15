@@ -51,6 +51,12 @@ jobs:
           npx --yes @capacitor/assets@3 generate --android \
             --iconBackgroundColor "#F5F1E6" --iconBackgroundColorDark "#0C1F16" \
             --splashBackgroundColor "#F5F1E6" --splashBackgroundColorDark "#0C1F16" || echo "asset generation skipped"
+          # The generator can reference a background PNG it did not write; use the colour resource instead.
+          RES=android/app/src/main/res
+          for f in $RES/mipmap-anydpi-v26/ic_launcher.xml $RES/mipmap-anydpi-v26/ic_launcher_round.xml; do
+            [ -f "$f" ] && sed -i "s#@mipmap/ic_launcher_background#@color/ic_launcher_background#g" "$f"
+          done
+          printf "%s\n" "<?xml version=\"1.0\" encoding=\"utf-8\"?>" "<resources>" "    <color name=\"ic_launcher_background\">#F5F1E6</color>" "</resources>" > $RES/values/ic_launcher_background.xml
 
       - name: Sync Capacitor
         run: npx cap sync android
