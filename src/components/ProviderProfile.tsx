@@ -5,7 +5,8 @@
 
 import React, { useState, useEffect } from "react";
 import { ServiceProvider, ServiceCategory } from "../types.ts";
-import { CATEGORY_DETAILS, BERTOUA_NEIGHBORHOODS } from "../data/bertouaData.ts";
+import { CATEGORY_DETAILS } from "../data/bertouaData.ts";
+import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
 import { supabaseService } from "../lib/supabase.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 import { 
@@ -72,7 +73,8 @@ export default function ProviderProfile({
   }, [initialProvider.id]);
 
   const cat = CATEGORY_DETAILS[provider.category];
-  const neighborhood = BERTOUA_NEIGHBORHOODS.find((n) => n.id === provider.neighborhoodId);
+  const neighborhood = ALL_NEIGHBORHOODS.find((n) => n.id === provider.neighborhoodId);
+  const providerCity = provider.city || "Bertoua";
   const neighborhoodDisplay = neighborhood ? neighborhood.name : toTitleCase(provider.neighborhoodId);
   const [showFullPhone, setShowFullPhone] = useState(false);
   const [copied, setCopied] = useState(false);
@@ -100,7 +102,7 @@ Je vous contacte depuis la plateforme One Village concernant vos services de ${c
 Voici les détails de ma demande de réservation par WhatsApp :
 - Date souhaitée : ${waDate}
 - Heure souhaitée : ${waTime}
-- Quartier d'intervention : ${neighborhoodDisplay}, Bertoua
+- Quartier d'intervention : ${neighborhoodDisplay}, ${providerCity}
 - Description précise du besoin : ${waDescription}
 
 Merci de me confirmer votre disponibilité et votre tarif !`
@@ -111,7 +113,7 @@ I am contacting you from the One Village platform regarding your ${cat?.nameEN |
 Here are the details of my WhatsApp booking request:
 - Desired Date: ${waDate}
 - Desired Time: ${waTime}
-- Intervention Neighborhood: ${neighborhoodDisplay}, Bertoua
+- Intervention Neighborhood: ${neighborhoodDisplay}, ${providerCity}
 - Precise description of need: ${waDescription}
 
 Thank you for confirming your availability and rate!`;
@@ -215,7 +217,7 @@ Thank you for confirming your availability and rate!`;
       copySuccess: "Numéro copié !",
       socialLinks: "Réseaux Sociaux",
       noReviews: "Aucun commentaire pour le moment. Soyez le premier !",
-      mapInstructions: "Situé à Bertoua. Cliquez pour ouvrir la navigation.",
+      mapInstructions: `Situé à ${providerCity}. Cliquez pour ouvrir la navigation.`,
       servicesProvided: "Services inclus",
       activeBooking: "Prendre rendez-vous",
       viewOnMap: "Ouvrir Google Maps"
@@ -241,7 +243,7 @@ Thank you for confirming your availability and rate!`;
       copySuccess: "Number copied!",
       socialLinks: "Social Networks",
       noReviews: "No reviews yet. Be the first to review!",
-      mapInstructions: "Located in Bertoua. Click to open navigation.",
+      mapInstructions: `Located in ${providerCity}. Click to open navigation.`,
       servicesProvided: "Services included",
       activeBooking: "Book Appointment",
       viewOnMap: "Open Google Maps"
@@ -316,7 +318,7 @@ Thank you for confirming your availability and rate!`;
       { fr: "Récolte rapide et mise en sacs", en: "Fast harvesting and bagging" }
     ],
     [ServiceCategory.TRANSPORT]: [
-      { fr: "Transport rapide sécurisé (Bertoua centre & périphérie)", en: "Safe and fast transport (Bertoua center & outskirts)" },
+      { fr: "Transport rapide sécurisé (centre-ville & périphérie)", en: "Safe and fast transport (city center & outskirts)" },
       { fr: "Courses urgentes et livraison de colis", en: "Urgent runs and parcel deliveries" },
       { fr: "Transport régulier de marchandises de marché", en: "Regular transport of market goods" },
       { fr: "Disponibilité tôt le matin et tard le soir", en: "Early morning and late evening availability" }
@@ -434,7 +436,7 @@ Thank you for confirming your availability and rate!`;
               </span>
               <div className="flex items-center gap-1">
                 <MapPin className="w-4 h-4 text-amber-700 sm:text-amber-300" />
-                <span>{neighborhoodDisplay}, Bertoua</span>
+                <span>{neighborhoodDisplay ? `${neighborhoodDisplay}, ${providerCity}` : providerCity}</span>
               </div>
               <a
                 href="#reviews-section"
@@ -449,7 +451,7 @@ Thank you for confirming your availability and rate!`;
           </div>
 
           {/* Pricing Box inside Banner Section */}
-          <div className="bg-[#FAF8F5] sm:bg-white border border-amber-200/50 sm:border-transparent px-6 py-4 rounded-2xl text-center shadow-sm shrink-0 sm:mb-2 self-stretch sm:self-auto flex flex-col justify-center">
+          <div className="bg-[#F7F4EC] sm:bg-white border border-amber-200/50 sm:border-transparent px-6 py-4 rounded-2xl text-center shadow-sm shrink-0 sm:mb-2 self-stretch sm:self-auto flex flex-col justify-center">
             <span className="text-[10px] text-amber-800/80 uppercase font-black tracking-wider block">
               {t.pricingDetails}
             </span>
@@ -553,7 +555,7 @@ Thank you for confirming your availability and rate!`;
             </h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {servicesChecklist.map((srv, index) => (
-                <div key={index} className="flex items-start gap-2.5 bg-[#FAF8F5]/60 p-3.5 rounded-xl border border-amber-200/10">
+                <div key={index} className="flex items-start gap-2.5 bg-[#F7F4EC]/60 p-3.5 rounded-xl border border-amber-200/10">
                   <span className="w-5 h-5 rounded-full bg-amber-100 text-amber-900 text-xs font-bold flex items-center justify-center shrink-0">
                     ✓
                   </span>
@@ -646,8 +648,8 @@ Thank you for confirming your availability and rate!`;
                   </h5>
                   <p className="text-[10px] text-amber-900 font-serif leading-relaxed">
                     {lang === "fr" 
-                      ? "Connectez-vous pour lire les avis certifiés de la communauté de Bertoua." 
-                      : "Please sign in to read certified reviews from the Bertoua community."}
+                      ? `Connectez-vous pour lire les avis certifiés de la communauté de ${providerCity}.` 
+                      : `Please sign in to read certified reviews from the ${providerCity} community.`}
                   </p>
                 </div>
               ) : loadingReviews ? (
@@ -662,13 +664,13 @@ Thank you for confirming your availability and rate!`;
               ) : (
                 <div className="space-y-4">
                   {reviewsList.map((rev) => (
-                    <div key={rev.id} className="border border-amber-100 rounded-2xl p-4 bg-[#FAF8F5]/30 space-y-2">
+                    <div key={rev.id} className="border border-amber-100 rounded-2xl p-4 bg-[#F7F4EC]/30 space-y-2">
                       <div className="flex justify-between items-center">
                         <div>
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-bold text-amber-950 text-xs">{rev.reviewerName}</span>
                             {rev.isTrustedReviewer && (
-                              <span className="bg-amber-100 text-amber-900 text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full border border-amber-200 flex items-center gap-0.5" title={lang === "fr" ? "Membre ayant complété des prestations réelles sur Bertoua" : "Member with completed real bookings in Bertoua"}>
+                              <span className="bg-amber-100 text-amber-900 text-[8px] font-black uppercase px-1.5 py-0.5 rounded-full border border-amber-200 flex items-center gap-0.5" title={lang === "fr" ? `Membre ayant complété des prestations réelles sur ${providerCity}` : `Member with completed real bookings in ${providerCity}`}>
                                 <Award className="w-2.5 h-2.5 text-amber-800" />
                                 {lang === "fr" ? "Évaluateur de Confiance" : "Trusted Reviewer"}
                               </span>
@@ -754,7 +756,7 @@ Thank you for confirming your availability and rate!`;
         <div className="lg:col-span-4 space-y-6">
           
           {/* Quick contact / direct bookings card */}
-          <div className="bg-[#FAF8F5] border border-amber-200/70 rounded-3xl p-6 shadow-sm space-y-4">
+          <div className="bg-[#F7F4EC] border border-amber-200/70 rounded-3xl p-6 shadow-sm space-y-4">
             <div className="text-center">
               <span className="inline-block px-3 py-1 bg-amber-100 border border-amber-200 text-amber-950 text-[10px] font-black uppercase rounded-full tracking-wider">
                 {lang === "fr" ? "Réservation Directe" : "Direct Booking"}
@@ -816,14 +818,14 @@ Thank you for confirming your availability and rate!`;
                 {t.locationTitle} : {neighborhoodDisplay}
               </h3>
               <p className="text-[11px] text-amber-800 mt-1 leading-normal font-serif">
-                {neighborhood ? neighborhood.description : "Quartier accueillant et solidaire de Bertoua."}
+                {neighborhood ? neighborhood.description : `Quartier accueillant et solidaire de ${providerCity}.`}
               </p>
             </div>
 
             {/* Custom Interactive Map Representation */}
             <div 
-              className="relative w-full h-48 bg-[#FAF8F5] border border-amber-200/75 rounded-2xl overflow-hidden shadow-inner group cursor-pointer"
-              onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=Bertoua+${neighborhoodDisplay}`, "_blank")}
+              className="relative w-full h-48 bg-[#F7F4EC] border border-amber-200/75 rounded-2xl overflow-hidden shadow-inner group cursor-pointer"
+              onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(providerCity)}+${neighborhoodDisplay}`, "_blank")}
             >
               {/* Abstract layout lines imitating streets and sectors */}
               <div className="absolute inset-0 bg-[radial-gradient(#d97706_1px,transparent_1px)] [background-size:16px_16px] opacity-20" />
@@ -856,7 +858,7 @@ Thank you for confirming your availability and rate!`;
             </div>
 
             <button
-              onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=Bertoua+${neighborhoodDisplay}`, "_blank")}
+              onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(providerCity)}+${neighborhoodDisplay}`, "_blank")}
               className="w-full py-2 bg-amber-50 hover:bg-amber-100/70 border border-amber-200/50 text-amber-950 font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <ExternalLink className="w-3.5 h-3.5" />
@@ -903,7 +905,7 @@ Thank you for confirming your availability and rate!`;
                     type="date"
                     value={waDate}
                     onChange={(e) => setWaDate(e.target.value)}
-                    className="w-full bg-[#FAF8F5] border border-amber-200/80 rounded-xl px-3.5 py-2 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    className="w-full bg-[#F7F4EC] border border-amber-200/80 rounded-xl px-3.5 py-2 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                   />
                 </div>
                 <div className="space-y-1">
@@ -914,7 +916,7 @@ Thank you for confirming your availability and rate!`;
                     type="time"
                     value={waTime}
                     onChange={(e) => setWaTime(e.target.value)}
-                    className="w-full bg-[#FAF8F5] border border-amber-200/80 rounded-xl px-3.5 py-2 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                    className="w-full bg-[#F7F4EC] border border-amber-200/80 rounded-xl px-3.5 py-2 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-emerald-500"
                   />
                 </div>
               </div>
@@ -927,7 +929,7 @@ Thank you for confirming your availability and rate!`;
                   value={waDescription}
                   onChange={(e) => setWaDescription(e.target.value)}
                   rows={3}
-                  className="w-full bg-[#FAF8F5] border border-amber-200/80 rounded-xl px-3.5 py-2 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-emerald-500 font-serif"
+                  className="w-full bg-[#F7F4EC] border border-amber-200/80 rounded-xl px-3.5 py-2 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-emerald-500 font-serif"
                   placeholder={lang === "fr" ? "Précisez votre demande..." : "Specify your task details..."}
                 />
               </div>

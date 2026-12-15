@@ -30,9 +30,11 @@ import {
   Download,
 } from "lucide-react";
 import { ServiceProvider } from "../types.ts";
-import { BERTOUA_NEIGHBORHOODS } from "../data/bertouaData.ts";
 import { supabaseService } from "../lib/supabase.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
+
+import { cityText, writableCityNeighborhoods, useActiveCity } from "../lib/city.ts";
+import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
 
 interface AdminDashboardProps {
   lang: "fr" | "en";
@@ -47,11 +49,11 @@ type AdminTab = "overview" | "directory" | "accounts" | "categories" | "category
 // Item 3: donut/bar chart colors — status semantics (amber=pending, forest green=approved,
 // terracotta-red=rejected) plus a general rotating palette for multi-series bar charts.
 const STATUS_COLORS: Record<string, string> = {
-  pending: "#E3A23D",
-  approved: "#245C46",
+  pending: "#E8A317",
+  approved: "#1E5B40",
   rejected: "#B8492E",
 };
-const CHART_COLORS = ["#E3A23D", "#245C46", "#7A3420", "#3E8467", "#F2B355", "#B8492E"];
+const CHART_COLORS = ["#E8A317", "#1E5B40", "#9A3B1F", "#3C8562", "#F2B840", "#B8492E"];
 
 export default function AdminDashboard({ 
   lang, 
@@ -60,6 +62,7 @@ export default function AdminDashboard({
   onRefreshProviders,
   onOpenWizard
 }: AdminDashboardProps) {
+  useActiveCity(); // re-render when the city changes
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
 
   // Data lists
@@ -732,27 +735,27 @@ export default function AdminDashboard({
     <div className="space-y-6">
       
       {/* Admin Title / Hero banner */}
-      <div className="bg-gradient-to-br from-[#241611] via-[#7A3420] to-[#241611] text-amber-50 rounded-3xl p-6 sm:p-8 border border-[#7A3420]/40 shadow-md space-y-4 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-[#E3A23D]/15 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-28 h-28 bg-[#3E8467]/15 rounded-full blur-3xl -ml-10 -mb-10 pointer-events-none" />
+      <div className="bg-gradient-to-br from-[#11211A] via-[#9A3B1F] to-[#11211A] text-amber-50 rounded-3xl p-6 sm:p-8 border border-[#9A3B1F]/40 shadow-md space-y-4 relative overflow-hidden">
+        <div className="absolute top-0 right-0 w-32 h-32 bg-[#E8A317]/15 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
+        <div className="absolute bottom-0 left-0 w-28 h-28 bg-[#3C8562]/15 rounded-full blur-3xl -ml-10 -mb-10 pointer-events-none" />
         <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 relative z-10">
           <div className="space-y-1.5">
             <div className="flex items-center gap-2">
-              <ShieldAlert className="w-6 h-6 text-[#F2B355]" />
-              <h2 className="text-lg font-black uppercase tracking-wider text-[#F2B355]">
-                {lang === "fr" ? "Console de Supervision Globale — Bertoua" : "Global Supervision Console — Bertoua"}
+              <ShieldAlert className="w-6 h-6 text-[#F2B840]" />
+              <h2 className="text-lg font-black uppercase tracking-wider text-[#F2B840]">
+                {lang === "fr" ? `Console de Supervision Globale — ${cityText(lang)}` : `Global Supervision Console — ${cityText(lang)}`}
               </h2>
             </div>
             <p className="text-xs font-serif text-amber-100/90 max-w-2xl">
               {lang === "fr"
-                ? "Gérez les validations d'identité, la modération de commentaires abusifs, la résolution de litiges et l'architecture des métiers de Bertoua."
+                ? `Gérez les validations d'identité, la modération de commentaires abusifs, la résolution de litiges et l'architecture des métiers de ${cityText(lang)}.`
                 : "Manage merchant identity compliance, moderation of reported abusive reviews, settlement of trade disputes, and trade category architectures."}
             </p>
           </div>
 
           <button
             onClick={onOpenWizard}
-            className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm transition-colors w-full sm:w-auto text-center justify-center"
+            className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm transition-colors w-full sm:w-auto text-center justify-center"
           >
             <Plus className="w-4 h-4" />
             <span>{lang === "fr" ? "Enregistrer un Prestataire Hors-Ligne" : "Add Offline Provider"}</span>
@@ -783,7 +786,7 @@ export default function AdminDashboard({
               onClick={() => setActiveTab(tab.id as AdminTab)}
               className={`flex items-center gap-2 px-4 py-3 rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer transition-colors whitespace-nowrap ${
                 isActive
-                  ? "bg-[#E3A23D] text-[#241611] shadow-sm"
+                  ? "bg-[#E8A317] text-[#11211A] shadow-sm"
                   : "text-amber-900 hover:bg-amber-100/60"
               }`}
             >
@@ -802,7 +805,7 @@ export default function AdminDashboard({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={lang === "fr" ? "Filtrer par nom, téléphone, ID..." : "Filter by name, phone, ID..."}
-            className="w-full bg-white border border-amber-200 rounded-2xl pl-11 pr-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D]"
+            className="w-full bg-white border border-amber-200 rounded-2xl pl-11 pr-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317]"
           />
           <Search className="w-4 h-4 text-amber-700 absolute left-4 top-1/2 -translate-y-1/2" />
         </div>
@@ -826,7 +829,7 @@ export default function AdminDashboard({
               <button
                 onClick={handleRefreshOverview}
                 disabled={loading["overview"]}
-                className="flex items-center gap-1.5 bg-[#245C46] hover:bg-[#3E8467] text-white font-black text-[10px] uppercase px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+                className="flex items-center gap-1.5 bg-[#1E5B40] hover:bg-[#3C8562] text-white font-black text-[10px] uppercase px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer disabled:opacity-50 shrink-0"
               >
                 <RefreshCw className={`w-3.5 h-3.5 ${loading["overview"] ? "animate-spin" : ""}`} />
                 <span>{lang === "fr" ? "Actualiser" : "Refresh"}</span>
@@ -840,7 +843,7 @@ export default function AdminDashboard({
               <span>Chargement...</span>
             </div>
           ) : !overviewStats ? (
-            <div className="text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-3xl bg-[#FAF8F5]">
+            <div className="text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-3xl bg-[#F7F4EC]">
               {lang === "fr" ? "Aucune donnée disponible (Supabase non configuré ?)." : "No data available (Supabase not configured?)."}
             </div>
           ) : (
@@ -880,11 +883,11 @@ export default function AdminDashboard({
                   </h4>
                   <ResponsiveContainer width="100%" height={220}>
                     <BarChart data={overviewStats.providersByCategory.map((c: any) => ({ name: lang === "fr" ? c.nameFr : c.nameEn, count: c.count }))}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#F3E4C8" />
+                      <CartesianGrid strokeDasharray="3 3" stroke="#EFE3C6" />
                       <XAxis dataKey="name" tick={{ fontSize: 9 }} interval={0} angle={-25} textAnchor="end" height={60} />
                       <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
                       <Tooltip />
-                      <Bar dataKey="count" fill="#E3A23D" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="count" fill="#E8A317" radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -895,11 +898,11 @@ export default function AdminDashboard({
                   </h4>
                   <ResponsiveContainer width="100%" height={220}>
                     <LineChart data={overviewStats.registrationsLast30Days.map((d: any) => ({ ...d, label: d.date.slice(5) }))}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#F3E4C8" />
+                      <CartesianGrid strokeDasharray="3 3" stroke="#EFE3C6" />
                       <XAxis dataKey="label" tick={{ fontSize: 9 }} interval={2} />
                       <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
                       <Tooltip />
-                      <Line type="monotone" dataKey="count" stroke="#245C46" strokeWidth={2.5} dot={false} />
+                      <Line type="monotone" dataKey="count" stroke="#1E5B40" strokeWidth={2.5} dot={false} />
                     </LineChart>
                   </ResponsiveContainer>
                 </div>
@@ -915,7 +918,7 @@ export default function AdminDashboard({
                   ) : (
                     <ResponsiveContainer width="100%" height={220}>
                       <BarChart data={overviewStats.bookingsByStatus}>
-                        <CartesianGrid strokeDasharray="3 3" stroke="#F3E4C8" />
+                        <CartesianGrid strokeDasharray="3 3" stroke="#EFE3C6" />
                         <XAxis dataKey="status" tick={{ fontSize: 9 }} />
                         <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
                         <Tooltip />
@@ -935,11 +938,11 @@ export default function AdminDashboard({
                   </h4>
                   <ResponsiveContainer width="100%" height={220}>
                     <BarChart data={overviewStats.ratingDistribution.map((r: any) => ({ name: `${r.stars}★`, count: r.count }))}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="#F3E4C8" />
+                      <CartesianGrid strokeDasharray="3 3" stroke="#EFE3C6" />
                       <XAxis dataKey="name" tick={{ fontSize: 10 }} />
                       <YAxis allowDecimals={false} tick={{ fontSize: 10 }} />
                       <Tooltip />
-                      <Bar dataKey="count" fill="#3E8467" radius={[4, 4, 0, 0]} />
+                      <Bar dataKey="count" fill="#3C8562" radius={[4, 4, 0, 0]} />
                     </BarChart>
                   </ResponsiveContainer>
                 </div>
@@ -955,9 +958,9 @@ export default function AdminDashboard({
                   ) : (
                     <ol className="space-y-2">
                       {overviewStats.topByBookings.map((p: any, idx: number) => (
-                        <li key={p.id} className="flex items-center justify-between bg-[#FAF8F5] border border-amber-100 rounded-xl px-3.5 py-2.5 hover:bg-amber-50/60 transition-colors">
+                        <li key={p.id} className="flex items-center justify-between bg-[#F7F4EC] border border-amber-100 rounded-xl px-3.5 py-2.5 hover:bg-amber-50/60 transition-colors">
                           <span className="flex items-center gap-2.5 text-xs font-bold text-amber-950">
-                            <span className="w-5 h-5 rounded-full bg-[#E3A23D] text-[#241611] text-[10px] font-black flex items-center justify-center shrink-0">{idx + 1}</span>
+                            <span className="w-5 h-5 rounded-full bg-[#E8A317] text-[#11211A] text-[10px] font-black flex items-center justify-center shrink-0">{idx + 1}</span>
                             {p.businessName || p.name}
                           </span>
                           <span className="text-[11px] font-black text-amber-800 font-mono">{p.bookingsCount} {lang === "fr" ? "résa." : "bookings"}</span>
@@ -976,13 +979,13 @@ export default function AdminDashboard({
                   ) : (
                     <ol className="space-y-2">
                       {overviewStats.topByRating.map((p: any, idx: number) => (
-                        <li key={p.id} className="flex items-center justify-between bg-[#FAF8F5] border border-amber-100 rounded-xl px-3.5 py-2.5 hover:bg-amber-50/60 transition-colors">
+                        <li key={p.id} className="flex items-center justify-between bg-[#F7F4EC] border border-amber-100 rounded-xl px-3.5 py-2.5 hover:bg-amber-50/60 transition-colors">
                           <span className="flex items-center gap-2.5 text-xs font-bold text-amber-950">
-                            <span className="w-5 h-5 rounded-full bg-[#245C46] text-white text-[10px] font-black flex items-center justify-center shrink-0">{idx + 1}</span>
+                            <span className="w-5 h-5 rounded-full bg-[#1E5B40] text-white text-[10px] font-black flex items-center justify-center shrink-0">{idx + 1}</span>
                             {p.businessName || p.name}
                           </span>
                           <span className="text-[11px] font-black text-amber-800 font-mono flex items-center gap-1">
-                            <Star className="w-3 h-3 fill-[#E3A23D] text-[#E3A23D]" />
+                            <Star className="w-3 h-3 fill-[#E8A317] text-[#E8A317]" />
                             {p.averageRating.toFixed(1)} ({p.reviewCount})
                           </span>
                         </li>
@@ -1014,7 +1017,7 @@ export default function AdminDashboard({
               <select
                 value={dirFilterCategory}
                 onChange={(e) => setDirFilterCategory(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
               >
                 <option value="ALL">{lang === "fr" ? "Toutes" : "All"}</option>
                 {directoryCategories.map((c) => (
@@ -1027,10 +1030,10 @@ export default function AdminDashboard({
               <select
                 value={dirFilterNeighborhood}
                 onChange={(e) => setDirFilterNeighborhood(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
               >
                 <option value="ALL">{lang === "fr" ? "Tous" : "All"}</option>
-                {BERTOUA_NEIGHBORHOODS.map((n) => (
+                {writableCityNeighborhoods().map((n) => (
                   <option key={n.id} value={n.id}>{n.name}</option>
                 ))}
               </select>
@@ -1040,7 +1043,7 @@ export default function AdminDashboard({
               <select
                 value={dirFilterStatus}
                 onChange={(e) => setDirFilterStatus(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
               >
                 <option value="ALL">{lang === "fr" ? "Tous" : "All"}</option>
                 <option value="approved">{lang === "fr" ? "Approuvé" : "Approved"}</option>
@@ -1054,7 +1057,7 @@ export default function AdminDashboard({
                 type="date"
                 value={dirDateFrom}
                 onChange={(e) => setDirDateFrom(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
               />
             </div>
             <div className="space-y-1">
@@ -1063,7 +1066,7 @@ export default function AdminDashboard({
                 type="date"
                 value={dirDateTo}
                 onChange={(e) => setDirDateTo(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
               />
             </div>
           </div>
@@ -1074,13 +1077,13 @@ export default function AdminDashboard({
               <span>Chargement...</span>
             </div>
           ) : filteredDirectory.length === 0 ? (
-            <div className="text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#FAF8F5]">
+            <div className="text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]">
               {lang === "fr" ? "Aucun prestataire ne correspond à ces filtres." : "No provider matches these filters."}
             </div>
           ) : (
             <div className="overflow-x-auto border border-amber-100 rounded-2xl">
               <table className="w-full text-left text-xs divide-y divide-amber-100">
-                <thead className="bg-[#FAF8F5] text-amber-950 font-bold uppercase tracking-wider text-[10px]">
+                <thead className="bg-[#F7F4EC] text-amber-950 font-bold uppercase tracking-wider text-[10px]">
                   <tr>
                     <th className="px-4 py-3 cursor-pointer select-none" onClick={() => handleSortClick("name")}>
                       <span className="flex items-center gap-1">
@@ -1117,7 +1120,7 @@ export default function AdminDashboard({
                       <td className="px-4 py-3 font-bold text-amber-950">{p.businessName || p.name}</td>
                       <td className="px-4 py-3 text-amber-900">{p.categoryDisplay || "—"}</td>
                       <td className="px-4 py-3 text-amber-800/80">{p.subcategoryDisplay || "—"}</td>
-                      <td className="px-4 py-3 text-amber-900">{BERTOUA_NEIGHBORHOODS.find((n) => n.id === p.neighborhoodId)?.name || toTitleCase(p.neighborhoodId) || "—"}</td>
+                      <td className="px-4 py-3 text-amber-900">{ALL_NEIGHBORHOODS.find((n) => n.id === p.neighborhoodId)?.name || toTitleCase(p.neighborhoodId) || "—"}</td>
                       <td className="px-4 py-3 text-amber-900">{p.city}</td>
                       <td className="px-4 py-3">
                         <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
@@ -1135,7 +1138,7 @@ export default function AdminDashboard({
                       <td className="px-4 py-3 font-mono text-amber-800">{new Date(p.createdAt).toLocaleDateString(lang === "fr" ? "fr-FR" : "en-US")}</td>
                       <td className="px-4 py-3 font-mono text-amber-900">
                         <span className="flex items-center gap-1">
-                          <Star className="w-3 h-3 fill-[#E3A23D] text-[#E3A23D]" />
+                          <Star className="w-3 h-3 fill-[#E8A317] text-[#E8A317]" />
                           {p.averageRating.toFixed(1)} <span className="text-amber-800/50">({p.reviewCount})</span>
                         </span>
                       </td>
@@ -1166,7 +1169,7 @@ export default function AdminDashboard({
               <select
                 value={jobFilterStatus}
                 onChange={(e) => setJobFilterStatus(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
               >
                 <option value="ALL">{lang === "fr" ? "Tous" : "All"}</option>
                 <option value="open">{lang === "fr" ? "Ouverte" : "Open"}</option>
@@ -1178,7 +1181,7 @@ export default function AdminDashboard({
               <select
                 value={jobFilterCategory}
                 onChange={(e) => setJobFilterCategory(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
               >
                 <option value="ALL">{lang === "fr" ? "Toutes" : "All"}</option>
                 {directoryCategories.map((c) => (
@@ -1191,7 +1194,7 @@ export default function AdminDashboard({
               <select
                 value={jobFilterEmploymentType}
                 onChange={(e) => setJobFilterEmploymentType(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
               >
                 <option value="ALL">{lang === "fr" ? "Tous" : "All"}</option>
                 <option value="full_time">{lang === "fr" ? "Temps plein" : "Full-time"}</option>
@@ -1208,13 +1211,13 @@ export default function AdminDashboard({
               <span>Chargement...</span>
             </div>
           ) : filteredJobPostings.length === 0 ? (
-            <div className="text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#FAF8F5]">
+            <div className="text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]">
               {lang === "fr" ? "Aucune offre ne correspond à ces filtres." : "No job posting matches these filters."}
             </div>
           ) : (
             <div className="overflow-x-auto border border-amber-100 rounded-2xl">
               <table className="w-full text-left text-xs divide-y divide-amber-100">
-                <thead className="bg-[#FAF8F5] text-amber-950 font-bold uppercase tracking-wider text-[10px]">
+                <thead className="bg-[#F7F4EC] text-amber-950 font-bold uppercase tracking-wider text-[10px]">
                   <tr>
                     <th className="px-4 py-3 cursor-pointer select-none" onClick={() => handleJobSortClick("title")}>
                       <span className="flex items-center gap-1">
@@ -1285,7 +1288,7 @@ export default function AdminDashboard({
               <select
                 value={profFilterAvailability}
                 onChange={(e) => setProfFilterAvailability(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-2.5 py-2 text-[11px] text-amber-950 focus:outline-none"
               >
                 <option value="ALL">{lang === "fr" ? "Toutes" : "All"}</option>
                 <option value="open_to_work">{lang === "fr" ? "Ouvert aux opportunités" : "Open to work"}</option>
@@ -1301,13 +1304,13 @@ export default function AdminDashboard({
               <span>Chargement...</span>
             </div>
           ) : filteredProfessionalProfiles.length === 0 ? (
-            <div className="text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#FAF8F5]">
+            <div className="text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]">
               {lang === "fr" ? "Aucun profil ne correspond à ces filtres." : "No profile matches these filters."}
             </div>
           ) : (
             <div className="overflow-x-auto border border-amber-100 rounded-2xl">
               <table className="w-full text-left text-xs divide-y divide-amber-100">
-                <thead className="bg-[#FAF8F5] text-amber-950 font-bold uppercase tracking-wider text-[10px]">
+                <thead className="bg-[#F7F4EC] text-amber-950 font-bold uppercase tracking-wider text-[10px]">
                   <tr>
                     <th className="px-4 py-3">{lang === "fr" ? "Nom" : "Name"}</th>
                     <th className="px-4 py-3">{lang === "fr" ? "Titre" : "Headline"}</th>
@@ -1360,7 +1363,7 @@ export default function AdminDashboard({
                 {lang === "fr" ? "File d'attente de conformité ID" : "ID Card Compliance Verification"}
               </h3>
               <p className="text-[11px] text-amber-800 font-serif">
-                {lang === "fr" ? "Examinez les pièces d'identité nationales des marchands de Bertoua" : "Inspect national identity cards to verify local merchants"}
+                {lang === "fr" ? `Examinez les pièces d'identité nationales des marchands de ${cityText(lang)}` : "Inspect national identity cards to verify local merchants"}
               </p>
             </div>
             <span className="bg-amber-50 text-amber-800 border border-amber-200 px-3 py-1 rounded-full text-xs font-black font-mono">
@@ -1370,20 +1373,20 @@ export default function AdminDashboard({
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {pendingProviders.length === 0 ? (
-              <div className="col-span-full text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#FAF8F5]">
+              <div className="col-span-full text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]">
                 🎉 {lang === "fr" ? "Aucune pièce d'identité en attente de vérification !" : "No profiles pending identity validation!"}
               </div>
             ) : (
               pendingProviders
                 .filter(p => p.name.toLowerCase().includes(searchQuery.toLowerCase()) || p.phone.includes(searchQuery))
                 .map((p) => (
-                  <div key={p.id} className="border border-amber-100 rounded-2xl p-4 bg-[#FAF8F5]/40 space-y-4 hover:shadow-md hover:border-amber-200 transition-all">
+                  <div key={p.id} className="border border-amber-100 rounded-2xl p-4 bg-[#F7F4EC]/40 space-y-4 hover:shadow-md hover:border-amber-200 transition-all">
                     <div className="flex flex-wrap justify-between items-start gap-4">
                       <div className="space-y-1">
                         <h4 className="font-black text-amber-950 text-sm">{p.name}</h4>
                         <p className="text-[11px] text-amber-800 font-mono">WhatsApp/Phone: {p.phone}</p>
                         <p className="text-[11px] text-amber-800">
-                          Quartier: <strong className="text-amber-950">{BERTOUA_NEIGHBORHOODS.find((n) => n.id === p.neighborhoodId)?.name || toTitleCase(p.neighborhoodId)}</strong>
+                          Quartier: <strong className="text-amber-950">{ALL_NEIGHBORHOODS.find((n) => n.id === p.neighborhoodId)?.name || toTitleCase(p.neighborhoodId)}</strong>
                         </p>
                         {p.idNumber && (
                           <p className="text-[10px] font-mono bg-amber-100/70 text-amber-900 px-2.5 py-0.5 rounded inline-block border border-amber-200/50">
@@ -1486,7 +1489,7 @@ export default function AdminDashboard({
           ) : (
             <div className="overflow-x-auto border border-amber-100 rounded-2xl">
               <table className="w-full text-left text-xs divide-y divide-amber-100">
-                <thead className="bg-[#FAF8F5] text-amber-950 font-bold uppercase tracking-wider text-[10px]">
+                <thead className="bg-[#F7F4EC] text-amber-950 font-bold uppercase tracking-wider text-[10px]">
                   <tr>
                     <th className="px-4 py-3">Utilisateur</th>
                     <th className="px-4 py-3">Contact</th>
@@ -1524,7 +1527,7 @@ export default function AdminDashboard({
                           <td className="px-4 py-3">
                             <span className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase tracking-wider ${
                               acc.role === "admin"
-                                ? "bg-[#245C46]/10 text-[#245C46]"
+                                ? "bg-[#1E5B40]/10 text-[#1E5B40]"
                                 : acc.role === "provider"
                                   ? "bg-amber-100 text-amber-900"
                                   : "bg-neutral-100 text-neutral-800"
@@ -1579,8 +1582,8 @@ export default function AdminDashboard({
                                   <a
                                     href={`https://wa.me/${(pObj.whatsappNumber || pObj.phone).replace(/[\s+]/g, "")}?text=${encodeURIComponent(
                                       lang === "fr"
-                                        ? `Bonjour ${pObj.name}, je suis l'administrateur de la plateforme One Village Bertoua. Je vous contacte concernant votre compte prestataire.`
-                                        : `Hello ${pObj.name}, I am the administrator of the One Village Bertoua platform. I am contacting you regarding your provider account.`
+                                        ? `Bonjour ${pObj.name}, je suis l'administrateur de la plateforme One Village ${cityText(lang)}. Je vous contacte concernant votre compte prestataire.`
+                                        : `Hello ${pObj.name}, I am the administrator of the One Village ${cityText(lang)} platform. I am contacting you regarding your provider account.`
                                     )}`}
                                     target="_blank"
                                     rel="noreferrer"
@@ -1663,7 +1666,7 @@ export default function AdminDashboard({
                   value={newCatNameFR}
                   onChange={(e) => setNewCatNameFR(e.target.value)}
                   placeholder="ex: Coiffure & Beauté"
-                  className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none"
+                  className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none"
                 />
               </div>
 
@@ -1675,7 +1678,7 @@ export default function AdminDashboard({
                   value={newCatNameEN}
                   onChange={(e) => setNewCatNameEN(e.target.value)}
                   placeholder="ex: Hairdressing & Beauty"
-                  className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none"
+                  className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none"
                 />
               </div>
 
@@ -1688,7 +1691,7 @@ export default function AdminDashboard({
                     value={newCatSlug}
                     onChange={(e) => setNewCatSlug(e.target.value)}
                     placeholder="ex: hair"
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-mono text-amber-950 focus:outline-none"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-mono text-amber-950 focus:outline-none"
                   />
                 </div>
 
@@ -1699,14 +1702,14 @@ export default function AdminDashboard({
                     value={newCatIcon}
                     onChange={(e) => setNewCatIcon(e.target.value)}
                     placeholder="ex: Scissors"
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none"
                   />
                 </div>
               </div>
 
               <button
                 type="submit"
-                className="w-full bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs py-3 rounded-xl cursor-pointer transition-colors"
+                className="w-full bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs py-3 rounded-xl cursor-pointer transition-colors"
               >
                 Créer la catégorie
               </button>
@@ -1720,7 +1723,7 @@ export default function AdminDashboard({
             </h3>
             <p className="text-[11px] text-amber-800 font-serif leading-relaxed">
               {lang === "fr"
-                ? "Si les villageois de Bertoua créent des catégories redondantes (ex: 'Moto-taxi' et 'Transport'), utilisez cet outil pour fusionner la source vers la cible. Tous les prestataires correspondants seront automatiquement migrés."
+                ? `Si les villageois de ${cityText(lang)} créent des catégories redondantes (ex: 'Moto-taxi' et 'Transport'), utilisez cet outil pour fusionner la source vers la cible. Tous les prestataires correspondants seront automatiquement migrés.`
                 : "Consolidate duplicate categories. All associated service providers and statistics will automatically be reassigned to the target category."}
             </p>
 
@@ -1734,7 +1737,7 @@ export default function AdminDashboard({
                   <select
                     value={sourceSlug}
                     onChange={(e) => setSourceSlug(e.target.value)}
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none"
                   >
                     <option value="">-- Choisir --</option>
                     {categories.map(cat => (
@@ -1748,7 +1751,7 @@ export default function AdminDashboard({
                   <select
                     value={targetSlug}
                     onChange={(e) => setTargetSlug(e.target.value)}
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none"
                   >
                     <option value="">-- Choisir --</option>
                     {categories.map(cat => (
@@ -1760,7 +1763,7 @@ export default function AdminDashboard({
 
               <button
                 type="submit"
-                className="w-full bg-[#245C46] hover:bg-[#3E8467] text-white font-black text-xs py-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                className="w-full bg-[#1E5B40] hover:bg-[#3C8562] text-white font-black text-xs py-3 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
               >
                 <Shuffle className="w-4 h-4" />
                 <span>Exécuter la fusion solidaire</span>
@@ -1776,7 +1779,7 @@ export default function AdminDashboard({
 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               {categories.map((cat) => (
-                <div key={cat.id} className="border border-amber-100 bg-[#FAF8F5]/50 p-3 rounded-xl flex items-center justify-between hover:border-amber-200 hover:shadow-sm transition-all">
+                <div key={cat.id} className="border border-amber-100 bg-[#F7F4EC]/50 p-3 rounded-xl flex items-center justify-between hover:border-amber-200 hover:shadow-sm transition-all">
                   <div className="space-y-0.5">
                     <span className="font-bold text-amber-950 text-xs">{cat.nameFR}</span>
                     <span className="text-[9px] text-amber-800/70 block font-mono">Slug: {cat.slug}</span>
@@ -1817,7 +1820,7 @@ export default function AdminDashboard({
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               {categorySuggestions.map((s) => (
-                <div key={s.id} className="border border-amber-100 rounded-2xl p-4 bg-[#FAF8F5]/40 space-y-3 hover:shadow-md hover:border-amber-200 transition-all">
+                <div key={s.id} className="border border-amber-100 rounded-2xl p-4 bg-[#F7F4EC]/40 space-y-3 hover:shadow-md hover:border-amber-200 transition-all">
                   <div>
                     <h4 className="font-black text-amber-950 text-sm">{s.categoryName}</h4>
                     <p className="text-[11px] text-amber-800 font-serif mt-1">{s.description}</p>
@@ -1855,7 +1858,7 @@ export default function AdminDashboard({
             </h3>
             <p className="text-[11px] text-amber-800 font-serif leading-relaxed">
               {lang === "fr"
-                ? "En cas de désaccord entre le prestataire et le client sur l'état d'avancement d'un chantier à Bertoua, l'administrateur peut trancher le litige en forçant soit la complétion de la prestation (ce qui débloque les fonds Mobile Money), soit son annulation."
+                ? `En cas de désaccord entre le prestataire et le client sur l'état d'avancement d'un chantier à ${cityText(lang)}, l'administrateur peut trancher le litige en forçant soit la complétion de la prestation (ce qui débloque les fonds Mobile Money), soit son annulation.`
                 : "Arbitrate disputes between clients and merchants. Admin has powers to force-complete a trade (disbursing Mobile Money escrow to merchant) or force-cancel."}
             </p>
           </div>
@@ -1866,7 +1869,7 @@ export default function AdminDashboard({
               <span>Chargement des réservations...</span>
             </div>
           ) : bookingsList.length === 0 ? (
-            <div className="text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#FAF8F5]">
+            <div className="text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]">
               Aucune réservation enregistrée dans le système.
             </div>
           ) : (
@@ -1878,7 +1881,7 @@ export default function AdminDashboard({
                   b.id.includes(searchQuery)
                 )
                 .map((b) => (
-                  <div key={b.id} className="border border-amber-100 rounded-2xl p-4 bg-[#FAF8F5]/30 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 hover:shadow-md hover:border-amber-200 transition-all">
+                  <div key={b.id} className="border border-amber-100 rounded-2xl p-4 bg-[#F7F4EC]/30 flex flex-col md:flex-row justify-between items-start md:items-center gap-4 hover:shadow-md hover:border-amber-200 transition-all">
                     <div className="space-y-1">
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-amber-950 text-xs">Commande #{b.id}</span>
@@ -2004,7 +2007,7 @@ export default function AdminDashboard({
             </h3>
             <p className="text-[11px] text-amber-800 font-serif leading-relaxed">
               {lang === "fr"
-                ? "Examinez les campagnes de promotion soumises par les prestataires de Bertoua. Après paiement Mobile Money, approuvez-les pour diffusion sur l'accueil ou les catégories."
+                ? `Examinez les campagnes de promotion soumises par les prestataires de ${cityText(lang)}. Après paiement Mobile Money, approuvez-les pour diffusion sur l'accueil ou les catégories.`
                 : "Approve or reject paid advertisement banners submitted by service providers. Once approved, ads go live in designated carousels."}
             </p>
           </div>
@@ -2171,7 +2174,7 @@ export default function AdminDashboard({
                     required
                     value={editName}
                     onChange={(e) => setEditName(e.target.value)}
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   />
                 </div>
                 <div className="space-y-1">
@@ -2183,7 +2186,7 @@ export default function AdminDashboard({
                     value={editBusinessName}
                     onChange={(e) => setEditBusinessName(e.target.value)}
                     placeholder={lang === "fr" ? "ex: Coiffure de l'Est" : "ex: Hair Styling East"}
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   />
                 </div>
               </div>
@@ -2199,7 +2202,7 @@ export default function AdminDashboard({
                     required
                     value={editPhone}
                     onChange={(e) => setEditPhone(e.target.value)}
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   />
                 </div>
                 <div className="space-y-1">
@@ -2209,7 +2212,7 @@ export default function AdminDashboard({
                   <select
                     value={editCategory}
                     onChange={(e) => setEditCategory(e.target.value)}
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   >
                     {categories.map((cat) => (
                       <option key={cat.id} value={cat.id}>
@@ -2224,14 +2227,14 @@ export default function AdminDashboard({
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div className="space-y-1 sm:col-span-1">
                   <label className="text-[10px] font-black text-amber-950 uppercase block">
-                    {lang === "fr" ? "Quartier de Bertoua" : "Bertoua Neighborhood"}
+                    {lang === "fr" ? `Quartier de ${cityText(lang)}` : `${cityText(lang)} Neighborhood`}
                   </label>
                   <select
                     value={editNeighborhood}
                     onChange={(e) => setEditNeighborhood(e.target.value)}
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   >
-                    {BERTOUA_NEIGHBORHOODS.map((nh) => (
+                    {writableCityNeighborhoods().map((nh) => (
                       <option key={nh.id} value={nh.id}>
                         {nh.name}
                       </option>
@@ -2246,7 +2249,7 @@ export default function AdminDashboard({
                     type="number"
                     value={editRate}
                     onChange={(e) => setEditRate(Number(e.target.value))}
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   />
                 </div>
                 <div className="space-y-1">
@@ -2256,7 +2259,7 @@ export default function AdminDashboard({
                   <select
                     value={editRateUnit}
                     onChange={(e) => setEditRateUnit(e.target.value)}
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   >
                     <option value="jour">{lang === "fr" ? "Par jour" : "Per day"}</option>
                     <option value="heure">{lang === "fr" ? "Par heure" : "Per hour"}</option>
@@ -2274,12 +2277,12 @@ export default function AdminDashboard({
                   value={editDescription}
                   onChange={(e) => setEditDescription(e.target.value)}
                   rows={3}
-                  className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500 font-serif"
+                  className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500 font-serif"
                 />
               </div>
 
               {/* Status and Verification checkbox */}
-              <div className="flex items-center gap-2 bg-[#FAF8F5] border border-amber-100 p-4 rounded-2xl">
+              <div className="flex items-center gap-2 bg-[#F7F4EC] border border-amber-100 p-4 rounded-2xl">
                 <input
                   type="checkbox"
                   id="editVerifiedCheckbox"
@@ -2305,7 +2308,7 @@ export default function AdminDashboard({
                 </button>
                 <button
                   type="submit"
-                  className="flex-1 py-3 bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs rounded-xl shadow-md transition-colors cursor-pointer"
+                  className="flex-1 py-3 bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs rounded-xl shadow-md transition-colors cursor-pointer"
                 >
                   {lang === "fr" ? "Enregistrer les modifications" : "Save Changes"}
                 </button>
@@ -2359,7 +2362,7 @@ export default function AdminDashboard({
             ) : (
               <div className="space-y-5">
                 {/* Status + quick actions */}
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FAF8F5] border border-amber-100 rounded-2xl p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#F7F4EC] border border-amber-100 rounded-2xl p-4">
                   <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${
                     directoryDetail.verificationStatus === "approved"
                       ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
@@ -2434,7 +2437,7 @@ export default function AdminDashboard({
                   <div className="space-y-1">
                     <span className="text-[10px] font-black text-amber-950 uppercase block">{lang === "fr" ? "Ville / Quartier" : "City / Neighborhood"}</span>
                     <p className="text-amber-900">
-                      {directoryDetail.city}, {BERTOUA_NEIGHBORHOODS.find((n) => n.id === directoryDetail.neighborhoodId)?.name || toTitleCase(directoryDetail.neighborhoodId)}
+                      {directoryDetail.city}, {ALL_NEIGHBORHOODS.find((n) => n.id === directoryDetail.neighborhoodId)?.name || toTitleCase(directoryDetail.neighborhoodId)}
                     </p>
                   </div>
                   <div className="space-y-1">
@@ -2467,19 +2470,19 @@ export default function AdminDashboard({
                 {directoryDetail.bio && (
                   <div className="space-y-1">
                     <span className="text-[10px] font-black text-amber-950 uppercase block">{lang === "fr" ? "Bio (profil utilisateur)" : "Bio (user profile)"}</span>
-                    <p className="text-xs text-amber-900 font-serif italic bg-[#FAF8F5] border border-amber-100 rounded-xl p-3">{directoryDetail.bio}</p>
+                    <p className="text-xs text-amber-900 font-serif italic bg-[#F7F4EC] border border-amber-100 rounded-xl p-3">{directoryDetail.bio}</p>
                   </div>
                 )}
                 <div className="space-y-1">
                   <span className="text-[10px] font-black text-amber-950 uppercase block">{lang === "fr" ? "Description du service" : "Service Description"}</span>
-                  <p className="text-xs text-amber-900 font-serif bg-[#FAF8F5] border border-amber-100 rounded-xl p-3">
+                  <p className="text-xs text-amber-900 font-serif bg-[#F7F4EC] border border-amber-100 rounded-xl p-3">
                     {directoryDetail.descriptionFr || directoryDetail.descriptionEn || "—"}
                   </p>
                 </div>
 
                 {/* Rating summary */}
                 <div className="flex items-center gap-2 text-xs">
-                  <Star className="w-4 h-4 fill-[#E3A23D] text-[#E3A23D]" />
+                  <Star className="w-4 h-4 fill-[#E8A317] text-[#E8A317]" />
                   <span className="font-black text-amber-950">{directoryDetail.averageRating.toFixed(1)} / 5</span>
                   <span className="text-amber-800/60">({directoryDetail.reviewCount} {lang === "fr" ? "avis" : "reviews"})</span>
                   <span className="text-amber-800/40 ml-auto font-mono text-[10px]">
@@ -2568,7 +2571,7 @@ export default function AdminDashboard({
               </div>
             ) : (
               <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FAF8F5] border border-amber-100 rounded-2xl p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#F7F4EC] border border-amber-100 rounded-2xl p-4">
                   <span className={`px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${
                     jobDetail.status === "open"
                       ? "bg-emerald-100 text-emerald-800 border border-emerald-200"
@@ -2615,7 +2618,7 @@ export default function AdminDashboard({
                   </div>
                   <div className="space-y-1">
                     <span className="text-[10px] font-black text-amber-950 uppercase block">{lang === "fr" ? "Quartier" : "Neighborhood"}</span>
-                    <p className="text-amber-900">{jobDetail.neighborhoodId ? (BERTOUA_NEIGHBORHOODS.find((n) => n.id === jobDetail.neighborhoodId)?.name || toTitleCase(jobDetail.neighborhoodId)) : "—"}</p>
+                    <p className="text-amber-900">{jobDetail.neighborhoodId ? (ALL_NEIGHBORHOODS.find((n) => n.id === jobDetail.neighborhoodId)?.name || toTitleCase(jobDetail.neighborhoodId)) : "—"}</p>
                   </div>
                   <div className="space-y-1">
                     <span className="text-[10px] font-black text-amber-950 uppercase block">{lang === "fr" ? "Salaire" : "Salary"}</span>
@@ -2625,7 +2628,7 @@ export default function AdminDashboard({
 
                 <div className="space-y-1">
                   <span className="text-[10px] font-black text-amber-950 uppercase block">{lang === "fr" ? "Description" : "Description"}</span>
-                  <p className="text-xs text-amber-900 font-serif bg-[#FAF8F5] border border-amber-100 rounded-xl p-3 whitespace-pre-line break-words">{jobDetail.description}</p>
+                  <p className="text-xs text-amber-900 font-serif bg-[#F7F4EC] border border-amber-100 rounded-xl p-3 whitespace-pre-line break-words">{jobDetail.description}</p>
                 </div>
 
                 <div className="flex items-center justify-between text-[10px] text-amber-800/70 font-mono">
@@ -2673,7 +2676,7 @@ export default function AdminDashboard({
               </div>
             ) : (
               <div className="space-y-5">
-                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#FAF8F5] border border-amber-100 rounded-2xl p-4">
+                <div className="flex flex-wrap items-center justify-between gap-3 bg-[#F7F4EC] border border-amber-100 rounded-2xl p-4">
                   <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-amber-100 text-amber-800 border border-amber-200">
                     {profDetail.availabilityStatus === "open_to_work" ? (lang === "fr" ? "Ouvert aux opportunités" : "Open to work")
                       : profDetail.availabilityStatus === "employed" ? (lang === "fr" ? "En poste" : "Employed")
@@ -2685,7 +2688,7 @@ export default function AdminDashboard({
                         href={profDetail.cvSignedUrl}
                         target="_blank"
                         rel="noreferrer"
-                        className="flex items-center gap-1.5 bg-[#245C46] hover:bg-[#3E8467] text-white font-black text-[10px] uppercase px-3 py-2 rounded-xl transition-colors cursor-pointer"
+                        className="flex items-center gap-1.5 bg-[#1E5B40] hover:bg-[#3C8562] text-white font-black text-[10px] uppercase px-3 py-2 rounded-xl transition-colors cursor-pointer"
                       >
                         <Download className="w-3.5 h-3.5" />
                         CV
@@ -2735,7 +2738,7 @@ export default function AdminDashboard({
 
                 <div className="space-y-1">
                   <span className="text-[10px] font-black text-amber-950 uppercase block">{lang === "fr" ? "Bio" : "Bio"}</span>
-                  <p className="text-xs text-amber-900 font-serif bg-[#FAF8F5] border border-amber-100 rounded-xl p-3 whitespace-pre-line break-words">{profDetail.bio || "—"}</p>
+                  <p className="text-xs text-amber-900 font-serif bg-[#F7F4EC] border border-amber-100 rounded-xl p-3 whitespace-pre-line break-words">{profDetail.bio || "—"}</p>
                 </div>
 
                 <p className="text-[10px] text-amber-800/70 font-mono">

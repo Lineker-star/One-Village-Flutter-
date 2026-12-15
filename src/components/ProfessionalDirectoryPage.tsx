@@ -8,9 +8,11 @@ import { motion } from "motion/react";
 import { supabaseService } from "../lib/supabase.ts";
 import { Users, Search, User, Loader2, UserPlus } from "lucide-react";
 
+import { cityText, useActiveCity } from "../lib/city.ts";
+
 const AVAILABILITY_META: Record<string, { labelFR: string; labelEN: string; color: string }> = {
-  open_to_work: { labelFR: "Ouvert aux opportunités", labelEN: "Open to work", color: "#3E8467" },
-  employed: { labelFR: "En poste", labelEN: "Employed", color: "#E3A23D" },
+  open_to_work: { labelFR: "Ouvert aux opportunités", labelEN: "Open to work", color: "#3C8562" },
+  employed: { labelFR: "En poste", labelEN: "Employed", color: "#E8A317" },
   not_looking: { labelFR: "Ne cherche pas", labelEN: "Not looking", color: "#8A8478" },
 };
 
@@ -21,6 +23,7 @@ interface ProfessionalDirectoryPageProps {
 }
 
 export default function ProfessionalDirectoryPage({ lang, currentUserId, onCreateProfile }: ProfessionalDirectoryPageProps) {
+  useActiveCity(); // re-render when the city changes
   const [loading, setLoading] = useState(true);
   const [profiles, setProfiles] = useState<Awaited<ReturnType<typeof supabaseService.getAllPublicProfessionalProfiles>>>([]);
   const [skillFilter, setSkillFilter] = useState("");
@@ -71,14 +74,14 @@ export default function ProfessionalDirectoryPage({ lang, currentUserId, onCreat
           </h3>
           <p className="text-xs text-amber-800 mt-1 max-w-xl">
             {lang === "fr"
-              ? "Découvrez les talents et compétences des habitants de Bertoua."
-              : "Discover the talents and skills of Bertoua residents."}
+              ? `Découvrez les talents et compétences des habitants de ${cityText(lang)}.`
+              : `Discover the talents and skills of ${cityText(lang)} residents.`}
           </p>
         </div>
         {currentUserId && hasOwnProfile === false && (
           <button
             onClick={onCreateProfile}
-            className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-4 py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-sm shrink-0 w-full sm:w-auto"
+            className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-sm shrink-0 w-full sm:w-auto"
           >
             <UserPlus className="w-4 h-4" />
             {lang === "fr" ? "Créer mon Profil Professionnel" : "Create my Professional Profile"}

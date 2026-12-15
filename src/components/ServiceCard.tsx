@@ -1,8 +1,10 @@
-import React from "react";
+import React, { useState } from "react";
 import { ServiceProvider } from "../types.ts";
-import { CATEGORY_DETAILS, BERTOUA_NEIGHBORHOODS } from "../data/bertouaData.ts";
+import { CATEGORY_DETAILS } from "../data/bertouaData.ts";
+import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
-import { Star, MapPin, CheckCircle, Languages, MessageSquare, Calendar, Flame, Lock, ExternalLink } from "lucide-react";
+import { toggleFavorite, useFavorites } from "../lib/favorites.ts";
+import { BadgeCheck, Calendar, Heart, Lock, MapPin, MessageSquare, Share2, Star, TrendingUp } from "lucide-react";
 
 interface ServiceCardProps {
   key?: string;
@@ -15,201 +17,200 @@ interface ServiceCardProps {
   isLoggedIn: boolean;
 }
 
+// Deterministic, palette-consistent avatar colours (forest / clay / saffron family).
+const AVATAR_TONES = [
+  "bg-amber-800 text-amber-50",
+  "bg-orange-700 text-orange-50",
+  "bg-yellow-600 text-amber-950",
+  "bg-amber-600 text-white",
+  "bg-orange-900 text-orange-50",
+  "bg-amber-950 text-yellow-300",
+];
+
+function initials(name: string) {
+  return name
+    .split(/\s+/)
+    .filter(Boolean)
+    .map((n) => n[0])
+    .join("")
+    .slice(0, 2)
+    .toUpperCase();
+}
+
 export default function ServiceCard({ provider, lang, onBook, onChat, onGetService, onViewProfile, isLoggedIn }: ServiceCardProps) {
-  const cat = CATEGORY_DETAILS[provider.category];
-  const neighborhood = BERTOUA_NEIGHBORHOODS.find((n) => n.id === provider.neighborhoodId);
+  const fr = lang === "fr";
+  const cat = CATEGORY_DETAILS[provider.category as keyof typeof CATEGORY_DETAILS];
+  const neighborhood = ALL_NEIGHBORHOODS.find((n) => n.id === provider.neighborhoodId);
+  const place = [neighborhood ? neighborhood.name : toTitleCase(provider.neighborhoodId), provider.city].filter(Boolean).join(", ");
+  const favorites = useFavorites();
+  const saved = favorites.includes(provider.id);
+  const [shared, setShared] = useState(false);
 
-  const t = {
-    fr: {
-      verified: "Vérifié",
-      bookBtn: "Réserver",
-      chatBtn: "Chatter",
-      getServiceBtn: "Obtenir le Service",
-      lockedText: "S'inscrire pour contacter",
-      trending: "Populaire",
-      viewProfileLink: "Voir le profil complet →",
-    },
-    en: {
-      verified: "Verified",
-      bookBtn: "Book Now",
-      chatBtn: "Chat",
-      getServiceBtn: "Get Service",
-      lockedText: "Sign in to contact",
-      trending: "Trending",
-      viewProfileLink: "View full profile →",
+  const tone = AVATAR_TONES[(provider.name.charCodeAt(0) + (provider.name.charCodeAt(1) || 0)) % AVATAR_TONES.length];
+  const isTrending = (provider.bookingsCount || 0) > 30;
+  const hasPrice = (provider.rateFCFA || 0) > 0;
+  const openProfile = isLoggedIn ? onViewProfile : onGetService;
+
+  const share = async (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const url = `${window.location.origin}/?providerId=${provider.id}`;
+    const text = fr
+      ? `${provider.businessName || provider.name} — ${cat?.nameFR || "prestataire"} à ${provider.city || ""} sur One Village`
+      : `${provider.businessName || provider.name} — ${cat?.nameEN || "provider"} in ${provider.city || ""} on One Village`;
+    try {
+      if ((navigator as any).share) {
+        await (navigator as any).share({ title: "One Village", text, url });
+      } else {
+        await navigator.clipboard.writeText(`${text} ${url}`);
+        setShared(true);
+        setTimeout(() => setShared(false), 1800);
+      }
+    } catch {
+      /* user cancelled */
     }
-  }[lang];
-
-  // Helper for generating initial avatar background
-  const getAvatarBg = (name: string) => {
-    const chars = name.charCodeAt(0) + (name.charCodeAt(1) || 0);
-    const colors = [
-      "bg-amber-700 text-white",
-      "bg-orange-700 text-white",
-      "bg-emerald-700 text-white",
-      "bg-teal-700 text-white",
-      "bg-rose-700 text-white",
-      "bg-indigo-700 text-white",
-    ];
-    return colors[chars % colors.length];
   };
 
-  const isTrending = (provider.bookingsCount || 0) > 30;
-
   return (
-    <div
+    <article
       id={`provider-card-${provider.id}`}
-      className="bg-white border border-amber-100/80 rounded-2xl shadow-sm hover:shadow-lg hover:shadow-[#E3A23D]/10 hover:-translate-y-1 hover:scale-[1.01] transition-all duration-200 p-5 flex flex-col justify-between relative overflow-hidden"
+      className="group bg-white rounded-3xl ring-1 ring-amber-900/8 shadow-[var(--shadow-soft)] card-lift flex flex-col overflow-hidden h-full"
     >
-      {isTrending && (
-        <div className="absolute top-0 right-0 bg-red-500 text-white text-[10px] font-black px-3 py-1 rounded-bl-xl flex items-center gap-1 uppercase tracking-wider animate-pulse">
-          <Flame className="w-3 h-3" />
-          {t.trending}
+      {/* Cover */}
+      <div className="relative h-28 shrink-0 cursor-pointer overflow-hidden" onClick={openProfile}>
+        {provider.bannerUrl ? (
+          <img src={provider.bannerUrl} alt="" loading="lazy" className="w-full h-full object-cover transition-transform duration-700 group-hover:scale-[1.04]" />
+        ) : (
+          <div className="w-full h-full bg-amber-900 weave" />
+        )}
+        <div className="absolute inset-0 bg-gradient-to-t from-black/25 to-transparent" />
+        <div className="absolute top-3 left-3 flex gap-1.5">
+          {cat && (
+            <span className="text-[10px] font-semibold bg-white/90 backdrop-blur text-amber-950 px-2.5 py-1 rounded-full">
+              {fr ? cat.nameFR : cat.nameEN}
+            </span>
+          )}
+          {isTrending && (
+            <span className="text-[10px] font-semibold bg-yellow-400 text-amber-950 px-2.5 py-1 rounded-full inline-flex items-center gap-1">
+              <TrendingUp className="w-3 h-3" /> {fr ? "Populaire" : "Popular"}
+            </span>
+          )}
         </div>
-      )}
-
-      <div className="space-y-4">
-        {/* Profile Header */}
-        <div className="flex items-start justify-between gap-4">
-          <div 
-            className={`flex items-center gap-3 ${isLoggedIn ? "cursor-pointer group/header" : ""}`}
-            onClick={isLoggedIn ? onViewProfile : onGetService}
+        <div className="absolute top-2.5 right-2.5 flex gap-1.5">
+          <button
+            onClick={share}
+            aria-label={fr ? "Partager" : "Share"}
+            className="w-8 h-8 rounded-full bg-white/90 backdrop-blur text-amber-900 hover:bg-white flex items-center justify-center cursor-pointer transition-colors"
           >
-            <div className={`w-11 h-11 rounded-full flex items-center justify-center font-bold text-base shadow-inner shrink-0 group-hover/header:scale-105 transition-transform ${getAvatarBg(provider.name)}`}>
-              {provider.name.split(" ").map((n) => n[0]).join("").slice(0, 2).toUpperCase()}
-            </div>
-            <div>
-              <h4 className="font-bold text-amber-950 text-sm leading-snug flex items-center gap-1.5 flex-wrap group-hover/header:text-amber-800 transition-colors">
-                {provider.name}
-                {provider.verified && (
-                  <span className="inline-flex items-center gap-0.5 text-[9px] bg-[#245C46]/10 text-[#245C46] border border-[#245C46]/20 px-1.5 py-0.5 rounded-full font-bold">
-                    <CheckCircle className="w-2.5 h-2.5 text-[#245C46] shrink-0" />
-                    {t.verified}
-                  </span>
-                )}
-              </h4>
-              <div className="flex items-center gap-1.5 text-amber-800 mt-0.5 text-xs">
-                <MapPin className="w-3.5 h-3.5 text-amber-700 shrink-0" />
-                <span className="font-medium">{neighborhood ? neighborhood.name : toTitleCase(provider.neighborhoodId)}</span>
-              </div>
-            </div>
-          </div>
+            <Share2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              toggleFavorite(provider.id);
+            }}
+            aria-pressed={saved}
+            aria-label={saved ? (fr ? "Retirer des favoris" : "Remove from saved") : fr ? "Ajouter aux favoris" : "Save"}
+            className={`w-8 h-8 rounded-full backdrop-blur flex items-center justify-center cursor-pointer transition-all active:scale-90 ${
+              saved ? "bg-orange-600 text-white" : "bg-white/90 text-amber-900 hover:bg-white"
+            }`}
+          >
+            <Heart className={`w-3.5 h-3.5 ${saved ? "fill-current" : ""}`} />
+          </button>
+        </div>
+        {shared && (
+          <span className="absolute bottom-2 right-3 text-[10px] font-semibold bg-amber-950 text-white px-2 py-1 rounded-full">
+            {fr ? "Lien copié" : "Link copied"}
+          </span>
+        )}
+      </div>
 
-          <div className="text-right shrink-0 pr-12">
-            <span className="font-black text-amber-950 text-sm block font-mono">{provider.rateFCFA} F</span>
-            <span className="text-[10px] text-amber-800 font-medium lowercase">/ {provider.rateUnit}</span>
+      <div className="px-5 pb-5 -mt-7 relative flex flex-col flex-1">
+        {/* Identity */}
+        <div className="flex items-end justify-between gap-3">
+          {provider.avatarUrl ? (
+            <img src={provider.avatarUrl} alt="" className="w-14 h-14 rounded-2xl object-cover ring-4 ring-white bg-white" />
+          ) : (
+            <span className={`w-14 h-14 rounded-2xl ring-4 ring-white flex items-center justify-center font-display text-xl ${tone}`}>
+              {initials(provider.name)}
+            </span>
+          )}
+          <div className="text-right pb-0.5 whitespace-nowrap">
+            {hasPrice ? (
+              <span className="inline-flex items-baseline gap-1">
+                <span className="font-display text-lg text-amber-950 leading-none">
+                  {provider.rateFCFA.toLocaleString("fr-FR")} <span className="text-xs font-sans">F</span>
+                </span>
+                <span className="text-[11px] text-amber-800/60">/ {provider.rateUnit}</span>
+              </span>
+            ) : (
+              <span className="text-xs text-amber-800/70">{fr ? "Prix à discuter" : "Price on request"}</span>
+            )}
           </div>
         </div>
 
-        {/* Business Name */}
-        {provider.businessName && (
-          <p className="text-[11px] font-bold text-amber-800 uppercase tracking-wider -mt-1">
-            {provider.businessName}
-          </p>
+        <button onClick={openProfile} className="mt-3 text-left cursor-pointer">
+          <h3 className="font-bold text-amber-950 text-[15px] leading-snug flex items-center gap-1.5">
+            <span className="truncate">{provider.businessName || provider.name}</span>
+            {provider.verified && <BadgeCheck className="w-4 h-4 text-amber-600 shrink-0" aria-label={fr ? "Vérifié" : "Verified"} />}
+          </h3>
+          {provider.businessName && <p className="text-xs text-amber-800/70 truncate">{provider.name}</p>}
+        </button>
+
+        <div className="mt-2 flex items-center gap-3 text-xs text-amber-800/80">
+          <span className="inline-flex items-center gap-1 min-w-0">
+            <MapPin className="w-3.5 h-3.5 text-orange-600 shrink-0" />
+            <span className="truncate">{place || "—"}</span>
+          </span>
+          <span className="inline-flex items-center gap-1 shrink-0 font-semibold text-amber-950">
+            <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
+            {provider.rating.toFixed(1)}
+            <span className="font-normal text-amber-800/55">({provider.reviewCount})</span>
+          </span>
+        </div>
+
+        {provider.description && (
+          <p className="mt-3 text-[13px] text-amber-900/80 leading-relaxed line-clamp-2">{provider.description}</p>
         )}
 
-        {/* Category & Ratings row */}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-y border-amber-50/60 py-2 text-xs">
-          <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold uppercase tracking-wider bg-${cat?.color}-50 text-${cat?.color}-700 border border-${cat?.color}-100`}>
-            {lang === "fr" ? cat?.nameFR : cat?.nameEN}
-          </span>
-
-          <div className="flex items-center gap-1 text-amber-800 font-bold">
-            <Star className="w-3.5 h-3.5 fill-amber-500 text-amber-500" />
-            <span>{provider.rating.toFixed(1)}</span>
-            <span className="text-[10px] font-normal text-amber-800/60">({provider.reviewCount})</span>
-          </div>
-        </div>
-
-        {/* Description text */}
-        <p className="text-xs text-amber-900 leading-relaxed font-serif line-clamp-3">"{provider.description}"</p>
-
-        {/* Sensitive Information display masked for guest */}
-        <div className="border-t border-amber-50 pt-2.5 space-y-1">
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-amber-800/60 font-medium">Téléphone / Phone:</span>
-            <span className={`font-mono font-medium ${isLoggedIn ? "text-amber-950" : "text-amber-500 italic text-[10px]"}`}>
-              {isLoggedIn ? provider.phone : "[Se connecter]"}
-            </span>
-          </div>
-          <div className="flex items-center justify-between text-[11px]">
-            <span className="text-amber-800/60 font-medium">WhatsApp:</span>
-            <span className={`font-mono font-medium ${isLoggedIn ? "text-amber-950" : "text-amber-500 italic text-[10px]"}`}>
-              {isLoggedIn ? (
-                <a
-                  href={`https://wa.me/${(provider.whatsappNumber || provider.phone).replace(/[\s+]/g, "")}?text=${encodeURIComponent(
-                    lang === "fr"
-                      ? `Bonjour ${provider.name}, je vous contacte depuis One Village concernant vos services de ${cat?.nameFR || "prestataire"}.`
-                      : `Hello ${provider.name}, I am contacting you from One Village regarding your ${cat?.nameEN || "provider"} services.`
-                  )}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="text-[#245C46] hover:text-[#3E8467] font-bold hover:underline inline-flex items-center gap-1 cursor-pointer"
-                >
-                  {provider.whatsappNumber || provider.phone}
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              ) : (
-                "[Se connecter]"
-              )}
-            </span>
-          </div>
-        </div>
-
-        {/* Languages tags */}
-        <div className="flex items-center gap-1.5 text-[10px] text-amber-800/80 font-medium pt-1">
-          <Languages className="w-3.5 h-3.5 text-amber-700" />
-          <div className="flex gap-1.5">
-            {provider.languages.map((l) => (
-              <span key={l} className="bg-amber-100/40 border border-amber-200/20 px-1.5 py-0.5 rounded">
+        {provider.languages?.length > 0 && (
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {provider.languages.slice(0, 4).map((l) => (
+              <span key={l} className="text-[10px] font-medium text-amber-800 bg-amber-50 px-2 py-0.5 rounded-full">
                 {l}
               </span>
             ))}
           </div>
+        )}
+
+        <div className="mt-auto pt-5">
+          {!isLoggedIn ? (
+            <button
+              onClick={onGetService}
+              className="w-full py-3 bg-amber-950 hover:bg-amber-900 text-white font-semibold rounded-2xl text-sm flex items-center justify-center gap-2 transition-colors cursor-pointer"
+            >
+              <Lock className="w-4 h-4 shrink-0 text-yellow-400" />
+              {fr ? "Se connecter pour contacter" : "Sign in to contact"}
+            </button>
+          ) : (
+            <div className="flex gap-2">
+              <button
+                onClick={onChat}
+                className="flex-1 py-2.5 ring-1 ring-amber-900/15 text-amber-950 hover:bg-amber-50 font-semibold rounded-2xl text-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <MessageSquare className="w-4 h-4" />
+                {fr ? "Écrire" : "Message"}
+              </button>
+              <button
+                onClick={onBook}
+                className="flex-1 py-2.5 bg-[#E8A317] hover:bg-[#F2B840] text-amber-950 font-semibold rounded-2xl text-sm flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              >
+                <Calendar className="w-4 h-4" />
+                {fr ? "Réserver" : "Book"}
+              </button>
+            </div>
+          )}
         </div>
-
-        {/* View Profile Link */}
-        {isLoggedIn && (
-          <div className="pt-2 border-t border-amber-50 flex justify-end">
-            <button
-              onClick={onViewProfile}
-              className="text-xs font-bold text-amber-800 hover:text-amber-950 flex items-center gap-1 transition-colors cursor-pointer"
-            >
-              {t.viewProfileLink}
-            </button>
-          </div>
-        )}
       </div>
-
-      {/* Booking and Chat Actions */}
-      <div className="mt-5 space-y-2">
-        {!isLoggedIn ? (
-          <button
-            onClick={onGetService}
-            className="w-full py-3 bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black rounded-xl text-xs flex items-center justify-center gap-2 transition-all duration-150 hover:scale-[1.02] active:scale-[0.98] cursor-pointer shadow-sm"
-          >
-            <Lock className="w-4 h-4 shrink-0" />
-            {t.getServiceBtn}
-          </button>
-        ) : (
-          <div className="flex gap-2.5">
-            <button
-              onClick={onChat}
-              className="flex-1 py-2.5 border border-amber-200 text-amber-950 hover:bg-amber-50 font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all duration-150 hover:scale-[1.02] active:scale-[0.98] cursor-pointer"
-            >
-              <MessageSquare className="w-3.5 h-3.5" />
-              {t.chatBtn}
-            </button>
-            <button
-              onClick={onBook}
-              className="flex-1 py-2.5 bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-bold rounded-xl text-xs flex items-center justify-center gap-1.5 transition-all duration-150 hover:scale-[1.02] active:scale-[0.98] cursor-pointer shadow-sm"
-            >
-              <Calendar className="w-3.5 h-3.5" />
-              {t.bookBtn}
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
+    </article>
   );
 }

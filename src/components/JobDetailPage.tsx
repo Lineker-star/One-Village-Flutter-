@@ -6,7 +6,6 @@
 import React, { useState, useEffect } from "react";
 import { motion } from "motion/react";
 import { supabaseService } from "../lib/supabase.ts";
-import { BERTOUA_NEIGHBORHOODS } from "../data/bertouaData.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 import JobPostingEditor from "./JobPostingEditor.tsx";
 import brandLogo from "../assets/images/one_village_logo_1784027088635.jpg";
@@ -24,6 +23,9 @@ import {
   ExternalLink,
 } from "lucide-react";
 
+import { useActiveCity } from "../lib/city.ts";
+import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
+
 const EMPLOYMENT_TYPE_LABELS: Record<string, { labelFR: string; labelEN: string }> = {
   full_time: { labelFR: "Temps plein", labelEN: "Full-time" },
   part_time: { labelFR: "Temps partiel", labelEN: "Part-time" },
@@ -32,9 +34,9 @@ const EMPLOYMENT_TYPE_LABELS: Record<string, { labelFR: string; labelEN: string 
 };
 
 const APPLICATION_STATUS_META: Record<string, { labelFR: string; labelEN: string; color: string }> = {
-  submitted: { labelFR: "Envoyée", labelEN: "Submitted", color: "#E3A23D" },
+  submitted: { labelFR: "Envoyée", labelEN: "Submitted", color: "#E8A317" },
   reviewed: { labelFR: "En cours d'examen", labelEN: "Reviewed", color: "#5C7C8A" },
-  accepted: { labelFR: "Acceptée", labelEN: "Accepted", color: "#245C46" },
+  accepted: { labelFR: "Acceptée", labelEN: "Accepted", color: "#1E5B40" },
   rejected: { labelFR: "Refusée", labelEN: "Rejected", color: "#B8492E" },
 };
 
@@ -45,6 +47,7 @@ interface JobDetailPageProps {
 }
 
 export default function JobDetailPage({ jobId, lang, currentUserId }: JobDetailPageProps) {
+  useActiveCity(); // re-render when the city changes
   const [loading, setLoading] = useState(true);
   const [job, setJob] = useState<Awaited<ReturnType<typeof supabaseService.getJobPostingDetail>>>(null);
   const [editing, setEditing] = useState(false);
@@ -131,11 +134,11 @@ export default function JobDetailPage({ jobId, lang, currentUserId }: JobDetailP
 
   const employmentLabel = job ? EMPLOYMENT_TYPE_LABELS[job.employmentType] : null;
   const neighborhoodName = job?.neighborhoodId
-    ? BERTOUA_NEIGHBORHOODS.find((n) => n.id === job.neighborhoodId)?.name || toTitleCase(job.neighborhoodId)
+    ? ALL_NEIGHBORHOODS.find((n) => n.id === job.neighborhoodId)?.name || toTitleCase(job.neighborhoodId)
     : null;
 
   return (
-    <div className="min-h-screen bg-[#FBF7F0] flex flex-col">
+    <div className="min-h-screen bg-[#F5F1E6] flex flex-col">
       <header className="bg-white border-b border-amber-100/80 shadow-sm">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
           <a href="/" className="flex items-center gap-2.5">
@@ -197,11 +200,11 @@ export default function JobDetailPage({ jobId, lang, currentUserId }: JobDetailP
             transition={{ duration: 0.35, ease: "easeOut" }}
             className="bg-white border border-amber-100 rounded-3xl shadow-sm overflow-hidden"
           >
-            <div className="bg-gradient-to-br from-[#241611] via-[#7A3420] to-[#241611] p-6 sm:p-8 relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-40 h-40 bg-[#E3A23D]/15 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
+            <div className="bg-gradient-to-br from-[#11211A] via-[#9A3B1F] to-[#11211A] p-6 sm:p-8 relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-40 h-40 bg-[#E8A317]/15 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
               <div className="relative z-10 flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-[#F2B355] text-[11px] font-bold mb-1.5">
+                  <div className="flex items-center gap-2 text-[#F2B840] text-[11px] font-bold mb-1.5">
                     {job.companyName ? <Building2 className="w-3.5 h-3.5 shrink-0" /> : <User className="w-3.5 h-3.5 shrink-0" />}
                     <span>{job.companyName || job.posterName || (lang === "fr" ? "Particulier" : "Individual")}</span>
                   </div>
@@ -278,7 +281,7 @@ export default function JobDetailPage({ jobId, lang, currentUserId }: JobDetailP
                       </p>
                     </div>
                   ) : myApplication || applySuccess ? (
-                    <div className="bg-[#FAF8F5] border border-amber-100 rounded-2xl p-4 space-y-2">
+                    <div className="bg-[#F7F4EC] border border-amber-100 rounded-2xl p-4 space-y-2">
                       <h3 className="text-[10px] font-black text-amber-950 uppercase tracking-wider">
                         {lang === "fr" ? "Votre candidature" : "Your Application"}
                       </h3>
@@ -313,12 +316,12 @@ export default function JobDetailPage({ jobId, lang, currentUserId }: JobDetailP
                         value={coverNote}
                         onChange={(e) => setCoverNote(e.target.value)}
                         placeholder={lang === "fr" ? "Note de motivation (optionnel)..." : "Cover note (optional)..."}
-                        className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D] font-serif"
+                        className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317] font-serif"
                       />
                       <button
                         type="submit"
                         disabled={applying}
-                        className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-6 py-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-50"
+                        className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-6 py-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-50"
                       >
                         {applying ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
                         {lang === "fr" ? "Envoyer ma candidature" : "Submit Application"}
@@ -340,7 +343,7 @@ export default function JobDetailPage({ jobId, lang, currentUserId }: JobDetailP
                       {lang === "fr" ? "Chargement..." : "Loading..."}
                     </div>
                   ) : applicants.length === 0 ? (
-                    <div className="text-center py-8 border border-dashed border-amber-200 rounded-2xl bg-[#FAF8F5]">
+                    <div className="text-center py-8 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]">
                       <p className="text-xs text-amber-800/70 font-serif italic">
                         {lang === "fr" ? "Aucune candidature pour le moment." : "No applications yet."}
                       </p>
@@ -348,7 +351,7 @@ export default function JobDetailPage({ jobId, lang, currentUserId }: JobDetailP
                   ) : (
                     <div className="space-y-2">
                       {applicants.map((a) => (
-                        <div key={a.id} className="border border-amber-100 rounded-2xl p-4 bg-[#FAF8F5]/50 space-y-2.5">
+                        <div key={a.id} className="border border-amber-100 rounded-2xl p-4 bg-[#F7F4EC]/50 space-y-2.5">
                           <div className="flex items-center justify-between gap-3 flex-wrap">
                             <div className="flex items-center gap-2">
                               <span className="font-bold text-amber-950 text-xs">{a.applicantName || "—"}</span>
@@ -357,7 +360,7 @@ export default function JobDetailPage({ jobId, lang, currentUserId }: JobDetailP
                                   href={`/pro/${a.applicantId}`}
                                   target="_blank"
                                   rel="noreferrer"
-                                  className="flex items-center gap-1 text-[10px] font-bold text-[#245C46] hover:underline"
+                                  className="flex items-center gap-1 text-[10px] font-bold text-[#1E5B40] hover:underline"
                                 >
                                   <ExternalLink className="w-3 h-3" />
                                   {lang === "fr" ? "Profil professionnel" : "Professional profile"}

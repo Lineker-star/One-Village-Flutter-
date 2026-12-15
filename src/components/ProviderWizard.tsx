@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useRef } from "react";
 import jsPDF from "jspdf";
 import { ServiceCategory } from "../types.ts";
-import { BERTOUA_NEIGHBORHOODS, CATEGORY_DETAILS, SUB_CATEGORIES } from "../data/bertouaData.ts";
+import { CATEGORY_DETAILS, SUB_CATEGORIES } from "../data/bertouaData.ts";
 import { supabaseService, mockSupabase } from "../lib/supabase.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 import BertouaMap from "./BertouaMap.tsx";
+import { CitySelectField } from "./CityPicker.tsx";
+import { getWritableCity } from "../lib/city.ts";
+import { getCity, getNeighborhoodsForCity, ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
 import brandLogo from "../assets/images/one_village_logo_1784027088635.jpg";
 import {
   Sparkles,
@@ -71,12 +74,29 @@ export default function ProviderWizard({
   const [transportSubtype, setTransportSubtype] = useState<"truck" | "tricycle" | "bike" | "car" | "">("");
 
   // Location State
-  const [neighborhoodId, setNeighborhoodId] = useState("mokolo");
-  const [useFreeTextNeighborhood, setUseFreeTextNeighborhood] = useState(false);
+  const [neighborhoodId, setNeighborhoodId] = useState(() => getNeighborhoodsForCity(getWritableCity())[0]?.id || "");
+  const [useFreeTextNeighborhood, setUseFreeTextNeighborhood] = useState(() => getNeighborhoodsForCity(getWritableCity()).length === 0);
   const [neighborhoodFreeText, setNeighborhoodFreeText] = useState("");
   const [textAddress, setTextAddress] = useState("");
-  const [city, setCity] = useState("Bertoua");
-  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number }>({ lat: 4.5772, lng: 13.6826 });
+  const [city, setCity] = useState(() => getWritableCity());
+  const [gpsCoords, setGpsCoords] = useState<{ lat: number; lng: number }>(() => {
+    const c = getCity(getWritableCity());
+    return c ? { lat: c.lat, lng: c.lng } : { lat: 4.5772, lng: 13.6826 };
+  });
+  const cityNeighborhoods = getNeighborhoodsForCity(city);
+  // Changing city moves the map and resets the neighbourhood to that city's list.
+  const changeCity = (next: string) => {
+    setCity(next);
+    const c = getCity(next);
+    if (c) setGpsCoords({ lat: c.lat, lng: c.lng });
+    const list = getNeighborhoodsForCity(next);
+    if (list.length > 0) {
+      setNeighborhoodId(list[0].id);
+      setUseFreeTextNeighborhood(false);
+    } else {
+      setUseFreeTextNeighborhood(true);
+    }
+  };
 
   // Contact State
   const [contactPhone, setContactPhone] = useState(userPhone || "+237 ");
@@ -443,7 +463,7 @@ export default function ProviderWizard({
       ? `${otherCategoryName || "-"} (${lang === "fr" ? "en attente d'approbation" : "pending approval"})`
       : lang === "fr" ? (builtInCategory?.nameFR || liveCategory?.nameFr || mainCategory) : (builtInCategory?.nameEN || liveCategory?.nameEn || mainCategory);
     const neighborhoodLabel = toTitleCase(
-      useFreeTextNeighborhood ? neighborhoodFreeText : BERTOUA_NEIGHBORHOODS.find((n) => n.id === neighborhoodId)?.name || neighborhoodId
+      useFreeTextNeighborhood ? neighborhoodFreeText : ALL_NEIGHBORHOODS.find((n) => n.id === neighborhoodId)?.name || neighborhoodId
     );
 
     // ---- Header band with logo + title ----
@@ -608,7 +628,7 @@ export default function ProviderWizard({
               value={businessName}
               onChange={(e) => setBusinessName(e.target.value)}
               placeholder="e.g. Atelier de Couture de Maman Solange"
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
             />
           </div>
 
@@ -626,7 +646,7 @@ export default function ProviderWizard({
                   setMainCategory(e.target.value);
                 }
               }}
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
             >
               {allCategories.map((cat) => {
                 const builtIn = CATEGORY_DETAILS[cat.slug as ServiceCategory] as { nameFR: string; nameEN: string } | undefined;
@@ -693,8 +713,8 @@ export default function ProviderWizard({
               rows={4}
               value={descriptionFR}
               onChange={(e) => setDescriptionFR(e.target.value)}
-              placeholder="Décrivez en français vos compétences, vos années d'expérience et votre sérieux pour rassurer la communauté à Bertoua..."
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-serif leading-relaxed"
+              placeholder="Décrivez en français vos compétences, vos années d'expérience et votre sérieux pour rassurer la communauté de votre ville..."
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-serif leading-relaxed"
             />
           </div>
 
@@ -707,7 +727,7 @@ export default function ProviderWizard({
               value={descriptionEN}
               onChange={(e) => setDescriptionEN(e.target.value)}
               placeholder="English description of your skills and service. Helps reach English-speaking clients in the East..."
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-serif leading-relaxed"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-serif leading-relaxed"
             />
           </div>
 
@@ -726,7 +746,7 @@ export default function ProviderWizard({
                     className={`px-3 py-1.5 rounded-lg border text-[11px] font-bold cursor-pointer transition-all ${
                       isSelected
                         ? "bg-amber-800 border-amber-800 text-white shadow-sm"
-                        : "bg-[#FAF8F5] border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
+                        : "bg-[#F7F4EC] border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
                     }`}
                   >
                     {l}
@@ -777,7 +797,7 @@ export default function ProviderWizard({
                     className={`flex items-center justify-between p-3 rounded-xl border text-left transition-all text-xs font-bold cursor-pointer ${
                       isSelected
                         ? "bg-amber-800 border-amber-800 text-white shadow-sm"
-                        : "bg-[#FAF8F5] border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
+                        : "bg-[#F7F4EC] border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
                     }`}
                   >
                     <span>{lang === "fr" ? item.labelFR : item.labelEN}</span>
@@ -795,7 +815,7 @@ export default function ProviderWizard({
               <select
                 value={transportSubtype}
                 onChange={(e: any) => setTransportSubtype(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
               >
                 <option value="">-- Sélectionner / Select --</option>
                 <option value="bike">Conducteur Moto-Taxi (Benskineur)</option>
@@ -815,7 +835,7 @@ export default function ProviderWizard({
               value={otherCategorySpec}
               onChange={(e) => setOtherCategorySpec(e.target.value)}
               placeholder="e.g. Forgeron traditionnel, Traiteur beignets..."
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
             />
             <p className="text-[9px] text-amber-800/60 font-medium">
               * {lang === "fr" ? "La saisie d'un autre service l'envoie dans la liste d'attente d'approbation administrative." : "Adding another specialty will place it in the admin category-review queue."}
@@ -831,7 +851,7 @@ export default function ProviderWizard({
         <div className="space-y-4 animate-fade-in">
           <div>
             <h4 className="font-bold text-xs text-amber-950 uppercase tracking-wide">
-              {lang === "fr" ? "Votre localisation précise à Bertoua" : "Your Exact Location in Bertoua"}
+              {lang === "fr" ? `Votre localisation précise à ${city}` : `Your exact location in ${city}`}
             </h4>
             <p className="text-[11px] text-amber-800/80 font-serif">
               {lang === "fr"
@@ -855,9 +875,9 @@ export default function ProviderWizard({
                     setNeighborhoodId(e.target.value);
                   }
                 }}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
               >
-                {BERTOUA_NEIGHBORHOODS.map((nh) => (
+                {cityNeighborhoods.map((nh) => (
                   <option key={nh.id} value={nh.id}>
                     {nh.name}
                   </option>
@@ -872,28 +892,24 @@ export default function ProviderWizard({
                   value={neighborhoodFreeText}
                   onChange={(e) => setNeighborhoodFreeText(e.target.value)}
                   placeholder={lang === "fr" ? "Nom de votre quartier" : "Your neighborhood name"}
-                  className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 mt-1.5"
+                  className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 mt-1.5"
                 />
               )}
             </div>
 
-            <div className="space-y-1.5">
-              <label className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
-                {lang === "fr" ? "Ville / Village" : "City / Village"}
-              </label>
-              <input
-                type="text"
-                value={city}
-                onChange={(e) => setCity(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
-              />
-            </div>
+            <CitySelectField
+              lang={lang}
+              value={city}
+              onChange={changeCity}
+              required
+              label={lang === "fr" ? "Ville / Village" : "City / Village"}
+            />
           </div>
 
           {/* Real Interactive Map (Leaflet + OpenStreetMap) */}
           <div className="space-y-2">
             <span className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
-              {lang === "fr" ? "Carte Interactive de Bertoua" : "Interactive Map of Bertoua"}
+              {lang === "fr" ? `Carte de ${city}` : `Map of ${city}`}
             </span>
             <p className="text-[10px] text-amber-800/70 font-serif">
               {lang === "fr"
@@ -917,7 +933,7 @@ export default function ProviderWizard({
               value={textAddress}
               onChange={(e) => setTextAddress(e.target.value)}
               placeholder="e.g. En face de la Boulangerie du Centre, à côté du tailleur"
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
             />
           </div>
         </div>
@@ -937,7 +953,7 @@ export default function ProviderWizard({
                 value={contactPhone}
                 onChange={(e) => setContactPhone(e.target.value)}
                 placeholder="+237 6xx xx xx xx"
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
               />
             </div>
 
@@ -951,7 +967,7 @@ export default function ProviderWizard({
                 value={whatsappNumber}
                 onChange={(e) => setWhatsappNumber(e.target.value)}
                 placeholder="+237 6xx xx xx xx"
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
               />
             </div>
           </div>
@@ -965,7 +981,7 @@ export default function ProviderWizard({
               value={email}
               onChange={(e) => setEmail(e.target.value)}
               placeholder="e.g. solange@gmail.com"
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
             />
           </div>
 
@@ -979,7 +995,7 @@ export default function ProviderWizard({
                 value={facebook}
                 onChange={(e) => setFacebook(e.target.value)}
                 placeholder="https://facebook.com/..."
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
               />
             </div>
 
@@ -992,7 +1008,7 @@ export default function ProviderWizard({
                 value={linkedin}
                 onChange={(e) => setLinkedin(e.target.value)}
                 placeholder="https://linkedin.com/in/..."
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
               />
             </div>
           </div>
@@ -1002,7 +1018,7 @@ export default function ProviderWizard({
       {/* STEP 5: Pricing Setup */}
       {step === 5 && (
         <div className="space-y-5 animate-fade-in">
-          <div className="flex items-center justify-between p-4 bg-[#FAF8F5] border border-amber-200 rounded-2xl">
+          <div className="flex items-center justify-between p-4 bg-[#F7F4EC] border border-amber-200 rounded-2xl">
             <div className="space-y-0.5">
               <span className="font-bold text-xs text-amber-950 block">
                 {lang === "fr" ? "Afficher mes Tarifs" : "Display Pricing on Profile"}
@@ -1039,7 +1055,7 @@ export default function ProviderWizard({
                     value={rateFCFA}
                     onChange={(e) => setRateFCFA(e.target.value)}
                     placeholder="e.g. 5000"
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl pl-10 pr-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl pl-10 pr-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
                   />
                   <DollarSign className="w-4 h-4 text-amber-700 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 </div>
@@ -1052,7 +1068,7 @@ export default function ProviderWizard({
                 <select
                   value={rateUnit}
                   onChange={(e) => setRateUnit(e.target.value)}
-                  className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
+                  className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
                 >
                   <option value="jour">Jour / Day</option>
                   <option value="heure">Heure / Hour</option>
@@ -1092,7 +1108,7 @@ export default function ProviderWizard({
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
             {/* Avatar block */}
-            <div className="border border-amber-100 p-5 rounded-2xl bg-[#FAF8F5] flex flex-col items-center text-center space-y-4">
+            <div className="border border-amber-100 p-5 rounded-2xl bg-[#F7F4EC] flex flex-col items-center text-center space-y-4">
               <span className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
                 {lang === "fr" ? "Photo de Profil" : "Profile Photo / Logo"}
               </span>
@@ -1125,7 +1141,7 @@ export default function ProviderWizard({
             </div>
 
             {/* Banner/Flyer block */}
-            <div className="border border-amber-100 p-5 rounded-2xl bg-[#FAF8F5] flex flex-col items-center text-center space-y-4">
+            <div className="border border-amber-100 p-5 rounded-2xl bg-[#F7F4EC] flex flex-col items-center text-center space-y-4">
               <span className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
                 {lang === "fr" ? "Bannière / Flyer d'activité (optionnel)" : "Banner / Activity Flyer (optional)"}
               </span>
@@ -1187,12 +1203,12 @@ export default function ProviderWizard({
               value={idNumber}
               onChange={(e) => setIdNumber(e.target.value)}
               placeholder="e.g. 102394751 (9 ou 17 chiffres)"
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
             />
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="border border-amber-100 p-4 rounded-xl bg-[#FAF8F5] text-center space-y-3">
+            <div className="border border-amber-100 p-4 rounded-xl bg-[#F7F4EC] text-center space-y-3">
               <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
                 {lang === "fr" ? "CNI Recto (Face)" : "ID Card (Front)"}
               </span>
@@ -1223,7 +1239,7 @@ export default function ProviderWizard({
               </label>
             </div>
 
-            <div className="border border-amber-100 p-4 rounded-xl bg-[#FAF8F5] text-center space-y-3">
+            <div className="border border-amber-100 p-4 rounded-xl bg-[#F7F4EC] text-center space-y-3">
               <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
                 {lang === "fr" ? "CNI Verso (Dos)" : "ID Card (Back)"}
               </span>
@@ -1271,7 +1287,7 @@ export default function ProviderWizard({
             </p>
           </div>
 
-          <div className="border border-amber-100 rounded-2xl bg-[#FAF8F5] p-5 space-y-4 text-xs">
+          <div className="border border-amber-100 rounded-2xl bg-[#F7F4EC] p-5 space-y-4 text-xs">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-y-3 gap-x-4 border-b border-amber-100/50 pb-3">
               <div>
                 <span className="text-amber-800/60 font-medium block">Nom de l'Activité:</span>
@@ -1290,9 +1306,9 @@ export default function ProviderWizard({
                 </span>
               </div>
               <div>
-                <span className="text-amber-800/60 font-medium block">Quartier à Bertoua:</span>
+                <span className="text-amber-800/60 font-medium block">{lang === "fr" ? `Quartier à ${city} :` : `Neighborhood in ${city}:`}</span>
                 <span className="font-bold text-amber-950">
-                  {useFreeTextNeighborhood ? toTitleCase(neighborhoodFreeText) : BERTOUA_NEIGHBORHOODS.find((n) => n.id === neighborhoodId)?.name} ({city})
+                  {useFreeTextNeighborhood ? toTitleCase(neighborhoodFreeText) : ALL_NEIGHBORHOODS.find((n) => n.id === neighborhoodId)?.name} ({city})
                 </span>
               </div>
               <div>

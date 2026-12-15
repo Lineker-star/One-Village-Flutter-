@@ -46,6 +46,9 @@ export interface UserProfile {
   // provider metadata to go on and defaulted to "client" — gates the one-time role-selection
   // screen. Always true for email+password signups, which choose a role in the form itself.
   roleConfirmed?: boolean;
+  // City/town of residence anywhere in Cameroon (profiles.city) and optional neighbourhood.
+  city?: string;
+  neighborhood?: string;
 }
 
 export interface Neighborhood {

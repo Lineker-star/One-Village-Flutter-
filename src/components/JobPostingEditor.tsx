@@ -6,7 +6,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion } from "motion/react";
 import { supabaseService } from "../lib/supabase.ts";
-import { BERTOUA_NEIGHBORHOODS } from "../data/bertouaData.ts";
 import {
   Loader2,
   CheckCircle,
@@ -15,6 +14,9 @@ import {
   Lock,
   Unlock,
 } from "lucide-react";
+
+import { cityText, writableCityNeighborhoods, useActiveCity } from "../lib/city.ts";
+import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
 
 const EMPLOYMENT_TYPES: Array<{ value: "full_time" | "part_time" | "contract" | "gig"; labelFR: string; labelEN: string }> = [
   { value: "full_time", labelFR: "Temps plein", labelEN: "Full-time" },
@@ -33,6 +35,7 @@ interface JobPostingEditorProps {
 }
 
 export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCancel, onDeleted }: JobPostingEditorProps) {
+  useActiveCity(); // re-render when the city changes
   const isEditing = !!jobId;
   const [loading, setLoading] = useState(true);
 
@@ -104,7 +107,7 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
         } else {
           setCategoryId("");
         }
-        const knownNeighborhood = BERTOUA_NEIGHBORHOODS.some((n) => n.id === job.neighborhoodId);
+        const knownNeighborhood = ALL_NEIGHBORHOODS.some((n) => n.id === job.neighborhoodId);
         if (job.neighborhoodId && !knownNeighborhood) {
           setUseFreeTextNeighborhood(true);
           setNeighborhoodFreeText(job.neighborhoodId);
@@ -268,7 +271,7 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
       )}
 
       {isEditing && (
-        <div className="flex items-center justify-between bg-[#FAF8F5] border border-amber-100 rounded-xl p-3">
+        <div className="flex items-center justify-between bg-[#F7F4EC] border border-amber-100 rounded-xl p-3">
           <span
             className={`px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider ${
               status === "open" ? "bg-emerald-100 text-emerald-800 border border-emerald-200" : "bg-neutral-100 text-neutral-700 border border-neutral-200"
@@ -303,7 +306,7 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
           <select
             value={companyId}
             onChange={(e) => setCompanyId(e.target.value)}
-            className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none"
+            className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none"
           >
             <option value="">{lang === "fr" ? "Particulier (mon propre nom)" : "Individual (my own name)"}</option>
             {myCompanies.map((c) => (
@@ -325,8 +328,8 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
           value={title}
           onChange={(e) => { setTitle(e.target.value); if (fieldErrors.title) setFieldErrors((prev) => ({ ...prev, title: undefined })); }}
           placeholder={lang === "fr" ? "ex: Maçon expérimenté" : "ex: Experienced mason"}
-          className={`w-full bg-[#FAF8F5] border rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 ${
-            fieldErrors.title ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E3A23D]"
+          className={`w-full bg-[#F7F4EC] border rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 ${
+            fieldErrors.title ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E8A317]"
           }`}
         />
         {fieldErrors.title && <p className="text-[11px] text-red-700 font-bold">{fieldErrors.title}</p>}
@@ -342,8 +345,8 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
           value={description}
           onChange={(e) => { setDescription(e.target.value); if (fieldErrors.description) setFieldErrors((prev) => ({ ...prev, description: undefined })); }}
           placeholder={lang === "fr" ? "Décrivez les missions, les compétences requises..." : "Describe responsibilities, required skills..."}
-          className={`w-full bg-[#FAF8F5] border rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 font-serif resize-none ${
-            fieldErrors.description ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E3A23D]"
+          className={`w-full bg-[#F7F4EC] border rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 font-serif resize-none ${
+            fieldErrors.description ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E8A317]"
           }`}
         />
         {fieldErrors.description && <p className="text-[11px] text-red-700 font-bold">{fieldErrors.description}</p>}
@@ -368,7 +371,7 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
                 setCategoryId(e.target.value);
               }
             }}
-            className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none"
+            className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none"
           >
             <option value="">{lang === "fr" ? "Aucune / Non applicable" : "None / Not applicable"}</option>
             {categories.map((c) => (
@@ -391,7 +394,7 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
 
         <div className="space-y-1">
           <label className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
-            {lang === "fr" ? "Quartier de Bertoua" : "Bertoua Neighborhood"}
+            {lang === "fr" ? `Quartier de ${cityText(lang)}` : `${cityText(lang)} Neighborhood`}
           </label>
           <select
             value={useFreeTextNeighborhood ? "OTHER" : neighborhoodId}
@@ -403,9 +406,9 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
                 setNeighborhoodId(e.target.value);
               }
             }}
-            className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none"
+            className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none"
           >
-            {BERTOUA_NEIGHBORHOODS.map((nh) => (
+            {writableCityNeighborhoods().map((nh) => (
               <option key={nh.id} value={nh.id}>
                 {nh.name}
               </option>
@@ -418,7 +421,7 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
               value={neighborhoodFreeText}
               onChange={(e) => setNeighborhoodFreeText(e.target.value)}
               placeholder={lang === "fr" ? "Nom du quartier" : "Neighborhood name"}
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2 text-xs text-amber-950 focus:outline-none mt-1.5"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2 text-xs text-amber-950 focus:outline-none mt-1.5"
             />
           )}
         </div>
@@ -439,7 +442,7 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
                   type="button"
                   onClick={() => setEmploymentType(opt.value)}
                   className={`px-2.5 py-2 rounded-xl border text-[11px] font-bold cursor-pointer transition-all text-center ${
-                    isSelected ? "bg-[#E3A23D] border-[#E3A23D] text-[#241611]" : "bg-[#FAF8F5] border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
+                    isSelected ? "bg-[#E8A317] border-[#E8A317] text-[#11211A]" : "bg-[#F7F4EC] border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
                   }`}
                 >
                   {lang === "fr" ? opt.labelFR : opt.labelEN}
@@ -458,7 +461,7 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
             value={salaryRange}
             onChange={(e) => setSalaryRange(e.target.value)}
             placeholder={lang === "fr" ? "ex: 80 000 - 120 000 FCFA / mois" : "ex: 80,000 - 120,000 FCFA / month"}
-            className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D]"
+            className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317]"
           />
         </div>
       </div>
@@ -487,7 +490,7 @@ export default function JobPostingEditor({ lang, userId, jobId, onSaved, onCance
         <button
           type="submit"
           disabled={saving}
-          className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-6 py-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-50"
+          className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-6 py-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-50"
         >
           {saving ? (
             <>

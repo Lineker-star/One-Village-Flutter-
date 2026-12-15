@@ -51,6 +51,10 @@ import ProfessionalDirectoryPage from "./components/ProfessionalDirectoryPage.ts
 import { supabaseService } from "./lib/supabase.ts";
 import brandLogo from "./assets/images/one_village_logo_1784027088635.jpg";
 import ErrorBoundary from "./components/ErrorBoundary.tsx";
+import CityChip, { CityPickerSheet, CitySelectField } from "./components/CityPicker.tsx";
+import { useActiveCity, setActiveCity, getActiveCity, setHomeCity } from "./lib/city.ts";
+import { ALL_CITIES, getNeighborhoodsForCity, sameCity, neighborhoodName, getRegionForCity } from "./data/cameroonCities.ts";
+import { useFavorites } from "./lib/favorites.ts";
 
 import {
   Search,
@@ -92,6 +96,14 @@ import {
 export default function App() {
   const [lang, setLang] = useState<"fr" | "en">("fr");
   const [activeView, setActiveView] = useState<"browse" | "ai" | "ads" | "jobs" | "professionals" | "dashboard" | "admin">("browse");
+  // Nationwide: everything is scoped to the user's active city (or all of Cameroon).
+  const activeCity = useActiveCity();
+  const isAllCities = activeCity === ALL_CITIES;
+  const cityName = isAllCities ? (lang === "fr" ? "tout le Cameroun" : "all of Cameroon") : activeCity;
+  const cityIn = isAllCities ? (lang === "fr" ? "partout au Cameroun" : "across Cameroon") : (lang === "fr" ? `à ${activeCity}` : `in ${activeCity}`);
+  const [showCityPrompt, setShowCityPrompt] = useState(false);
+  const favoriteIds = useFavorites();
+  const [showSavedOnly, setShowSavedOnly] = useState(false);
 
   // Native-feeling transitions between the main tabs (Median-wrapped mobile only — see
   // isMedianApp(); a no-op transition elsewhere leaves the desktop/browser PWA experience exactly
@@ -155,6 +167,11 @@ export default function App() {
   const [authPhone, setAuthPhone] = useState("");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
+  const [authCity, setAuthCity] = useState<string>(() => {
+    const c = getActiveCity();
+    return c === ALL_CITIES ? "" : c;
+  });
+  const [authNeighborhood, setAuthNeighborhood] = useState("");
   const [authSubmitting, setAuthSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
   const [successMsg, setSuccessMsg] = useState("");
@@ -398,10 +415,15 @@ export default function App() {
   const [currentPage, setCurrentPage] = useState(1);
   const providersPerPage = 6;
 
+  // A neighbourhood only makes sense inside its city.
+  useEffect(() => {
+    setSelectedNeighborhood("ALL");
+  }, [activeCity]);
+
   // Reset pagination on filter/search change
   useEffect(() => {
     setCurrentPage(1);
-  }, [selectedCategory, selectedNeighborhood, selectedSubcategory, searchQuery, selectedFilterSection, sortOption]);
+  }, [selectedCategory, selectedNeighborhood, selectedSubcategory, searchQuery, selectedFilterSection, sortOption, activeCity, showSavedOnly]);
 
   // Load the real Supabase session on mount, then keep currentUser in sync with it
   // (covers page refresh, login/logout in another tab, and token expiry) instead of localStorage.
@@ -439,6 +461,32 @@ export default function App() {
       unsubscribe();
     };
   }, []);
+
+  // Adopt the signed-in user's home city as the active city (once per login). Users who signed up
+  // before One Village went nationwide have no city yet — ask them once.
+  const syncedCityForUser = useRef<string | null>(null);
+  useEffect(() => {
+    setHomeCity(currentUser?.city);
+    if (!currentUser || syncedCityForUser.current === currentUser.id) return;
+    syncedCityForUser.current = currentUser.id;
+    if (currentUser.city) {
+      setActiveCity(currentUser.city);
+    } else if (currentUser.roleConfirmed !== false && currentUser.role !== "admin") {
+      setShowCityPrompt(true);
+    }
+  }, [currentUser?.id, currentUser?.city]);
+
+  const saveHomeCity = async (city: string) => {
+    setActiveCity(city);
+    if (!currentUser) return;
+    try {
+      const updated = await supabaseService.updateUserProfile({ city });
+      setCurrentUser(updated);
+    } catch (err) {
+      console.error("Failed to save home city:", err);
+      setCurrentUser({ ...currentUser, city });
+    }
+  };
 
   // Median push notifications (mobile/Median-wrapped context only — no-ops entirely elsewhere,
   // see isMedianApp()). Associating the device with the user id happens as soon as we know who
@@ -492,13 +540,13 @@ export default function App() {
   const t = {
     fr: {
       appName: "ONE VILLAGE",
-      appTagline: "Marché Communautaire de l'Est • Bertoua",
+      appTagline: "Services de confiance, près de chez vous",
       searchPlaceholder: "Rechercher un maçon, moto-taxi, couturier...",
       allCategories: "Toutes les catégories",
-      allNeighborhoods: "Tous les quartiers de Bertoua",
+      allNeighborhoods: isAllCities ? "Tous les quartiers" : `Tous les quartiers de ${activeCity}`,
       becomeProviderBtn: "Proposer un Service",
       browseTitle: "Trouver un Prestataire de Confiance",
-      noProviders: "Aucun prestataire ne correspond à vos filtres actuels dans Bertoua.",
+      noProviders: `Aucun prestataire ne correspond à vos filtres ${cityIn}.`,
       sidebarTitle: "Sagesse Locale AI",
       navBrowse: "Découvrir les Services",
       navAds: "Entraide & Annonces",
@@ -510,22 +558,22 @@ export default function App() {
       signIn: "Connexion",
       signUp: "S'inscrire",
       logout: "Se déconnecter",
-      trendingTitle: "🔥 Populaire cette semaine",
-      trendingSubtitle: "Les prestataires les plus actifs et sollicités à Bertoua en ce moment.",
-      aiSearchTitle: "🔮 Guide AI Express : \"De quoi avez-vous besoin ?\"",
+      trendingTitle: "Populaire cette semaine",
+      trendingSubtitle: `Les prestataires les plus sollicités ${cityIn} en ce moment.`,
+      aiSearchTitle: "Décrivez votre besoin, on trouve le bon métier",
       aiSearchPlaceholder: "Décrivez votre panne ou besoin (ex: mon frigo ne refroidit plus)...",
       aiSearchBtn: "Analyse Locale AI",
       aiSearchSuccess: "Catégorie suggérée :",
     },
     en: {
       appName: "ONE VILLAGE",
-      appTagline: "East Region Community Marketplace • Bertoua",
+      appTagline: "Trusted local services, close to home",
       searchPlaceholder: "Search for a mason, moto-taxi, tailor...",
       allCategories: "All categories",
-      allNeighborhoods: "All neighborhoods in Bertoua",
+      allNeighborhoods: isAllCities ? "All neighborhoods" : `All neighborhoods in ${activeCity}`,
       becomeProviderBtn: "Offer a Service",
       browseTitle: "Find a Trusted Provider",
-      noProviders: "No service providers match your active filters in Bertoua.",
+      noProviders: `No providers match your filters ${cityIn}.`,
       sidebarTitle: "Local Wisdom AI",
       navBrowse: "Discover Services",
       navAds: "Community Ads",
@@ -537,9 +585,9 @@ export default function App() {
       signIn: "Sign In",
       signUp: "Sign Up",
       logout: "Log Out",
-      trendingTitle: "🔥 Trending This Week",
-      trendingSubtitle: "The most requested active providers in Bertoua right now.",
-      aiSearchTitle: "🔮 Express AI Guide: \"What do you need?\"",
+      trendingTitle: "Trending this week",
+      trendingSubtitle: `The most requested providers ${cityIn} right now.`,
+      aiSearchTitle: "Describe what you need, we'll find the right trade",
       aiSearchPlaceholder: "Describe your trouble or need (e.g. my fridge is not cooling)...",
       aiSearchBtn: "Local AI Match",
       aiSearchSuccess: "Suggested Category:",
@@ -724,6 +772,10 @@ export default function App() {
       setErrorMsg(lang === "fr" ? "Veuillez remplir tous les champs requis." : "Please fill in all required fields.");
       return;
     }
+    if (!authCity.trim()) {
+      setErrorMsg(lang === "fr" ? "Choisissez votre ville de résidence." : "Please choose the city you live in.");
+      return;
+    }
 
     setAuthSubmitting(true);
     try {
@@ -735,8 +787,11 @@ export default function App() {
         phone: authPhone.trim() || undefined,
         role: authRole,
         preferredLanguage: lang,
+        city: authCity.trim(),
+        neighborhood: authNeighborhood.trim() || undefined,
       });
       if (!res.success) throw new Error(res.message);
+      setActiveCity(authCity.trim());
 
       if (res.needsVerification || !res.user) {
         // Email OTP verification required before a session exists yet — switch the modal to the
@@ -1064,6 +1119,12 @@ export default function App() {
       p.category === selectedCategory ||
       (p.categories || []).includes(selectedCategory);
     const matchesNeighborhood = selectedNeighborhood === "ALL" || p.neighborhoodId === selectedNeighborhood;
+    // Nationwide: a provider's own listing is always visible to them; everyone else sees their city.
+    const matchesCity = isAllCities || !!isMine || sameCity(p.city || "Bertoua", activeCity);
+    // Saved filter ignores the city: your favourites follow you everywhere.
+    if (showSavedOnly) {
+      if (!favoriteIds.includes(p.id)) return false;
+    } else if (!matchesCity) return false;
 
     // Trade-level refinement (see selectedSubcategory state comment above). Checks the real
     // provider_services.subcategory tokens first (exact match), falling back to a keyword guess
@@ -1135,8 +1196,9 @@ export default function App() {
           (p.subcategories || []).join(" ").toLowerCase().includes(query) ||
           (p.customDescriptions || []).join(" ").toLowerCase().includes(query);
         const matchesNeighborhood = selectedNeighborhood === "ALL" || p.neighborhoodId === selectedNeighborhood;
+        const matchesCity = isAllCities || !!isMine || sameCity(p.city || "Bertoua", activeCity);
 
-        return matchesSearch && matchesNeighborhood;
+        return matchesSearch && matchesNeighborhood && matchesCity;
       });
       return { cat, items };
     })
@@ -1181,17 +1243,39 @@ export default function App() {
     });
   }
 
+  // Neighbourhoods offered in the filter: curated list for the city + any free-text ones real
+  // providers there have used.
+  const cityNeighborhoods = (() => {
+    if (isAllCities) return [] as Array<{ id: string; name: string }>;
+    const base = getNeighborhoodsForCity(activeCity).map((n) => ({ id: n.id, name: n.name }));
+    const seen = new Set(base.map((n) => n.id));
+    realProviders.forEach((p) => {
+      if (p.neighborhoodId && sameCity(p.city || "Bertoua", activeCity) && !seen.has(p.neighborhoodId)) {
+        seen.add(p.neighborhoodId);
+        base.push({ id: p.neighborhoodId, name: neighborhoodName(p.neighborhoodId) });
+      }
+    });
+    return base.sort((a, b) => a.name.localeCompare(b.name, "fr"));
+  })();
+  const cityProvidersCount = realProviders.filter(
+    (p) => (p.verified || p.status === "approved") && (isAllCities || sameCity(p.city || "Bertoua", activeCity))
+  ).length;
+
+  // Legacy demo feed (/api/providers) only has Bertoua seed data — scope it to the active city so
+  // other towns never see Bertoua placeholders in their trending rails.
+  const cityScopedLegacy = providers.filter((p) => isAllCities || sameCity(p.city || "Bertoua", activeCity));
+
   // Calculate trending/most-rated lists (only approved ones)
-  const trendingProviders = [...providers]
+  const trendingProviders = [...cityScopedLegacy]
     .filter((p) => p.verified || p.status === "approved")
     .sort((a, b) => (b.bookingsCount || 0) - (a.bookingsCount || 0))
     .slice(0, 3);
 
-  const mostRatedProvidersList = [...providers]
+  const mostRatedProvidersList = [...cityScopedLegacy]
     .filter((p) => p.verified || p.status === "approved")
     .sort((a, b) => (b.reviewCount || 0) - (a.reviewCount || 0));
 
-  const trendingTodayList = [...providers]
+  const trendingTodayList = [...cityScopedLegacy]
     .filter((p) => p.verified || p.status === "approved")
     .sort((a, b) => {
       const scoreA = (a.popularityBookingsToday || 0) * 10 + (a.popularityChatsToday || 0) * 5 + (a.popularityViewsToday || 0);
@@ -1199,7 +1283,7 @@ export default function App() {
       return scoreB - scoreA;
     });
 
-  const trendingWeekList = [...providers]
+  const trendingWeekList = [...cityScopedLegacy]
     .filter((p) => p.verified || p.status === "approved")
     .sort((a, b) => {
       const scoreA = (a.popularityBookingsWeek || 0) * 10 + (a.popularityChatsWeek || 0) * 5 + (a.popularityViewsWeek || 0);
@@ -1207,7 +1291,7 @@ export default function App() {
       return scoreB - scoreA;
     });
 
-  const trendingMonthList = [...providers]
+  const trendingMonthList = [...cityScopedLegacy]
     .filter((p) => p.verified || p.status === "approved")
     .sort((a, b) => {
       const scoreA = (a.popularityBookingsMonth || 0) * 10 + (a.popularityChatsMonth || 0) * 5 + (a.popularityViewsMonth || 0);
@@ -1255,7 +1339,7 @@ export default function App() {
   // Brief blank frame while the initial session check is in flight, so an already-logged-in
   // returning visitor never flashes the landing page before we know they have a valid session.
   if (!sessionChecked) {
-    return <div className="min-h-screen bg-[#FBF7F0]" />;
+    return <div className="min-h-screen bg-[#F5F1E6]" />;
   }
 
   // Public company page — rendered after the session check (unlike the professional-profile route)
@@ -1275,36 +1359,57 @@ export default function App() {
     return (
       <>
         <PwaUpdateBanner lang={lang} />
-        <LandingPage lang={lang} setLang={setLang} onGetStarted={handleLandingGetStarted} />
+        <LandingPage
+          lang={lang}
+          setLang={setLang}
+          onGetStarted={handleLandingGetStarted}
+          onSignIn={() => {
+            setShowLandingPage(false);
+            setAuthTab("signin");
+            setErrorMsg("");
+            setSuccessMsg("");
+            setShowAuthModal(true);
+          }}
+          onExplore={(q) => {
+            setShowLandingPage(false);
+            setActiveView("browse");
+            if (q) setSearchQuery(q);
+            try { window.scrollTo({ top: 0 }); } catch { /* ignore */ }
+          }}
+        />
       </>
     );
   }
 
   return (
     <ErrorBoundary lang={lang}>
-      <div className="min-h-screen bg-[#FBF7F0] text-[#241611] font-sans antialiased selection:bg-[#E3A23D]/30 pb-16 overflow-x-hidden">
+      <div className="min-h-screen bg-[#F5F1E6] text-[#11211A] font-sans antialiased selection:bg-[#E8A317]/30 pb-16 overflow-x-hidden">
       <PwaUpdateBanner lang={lang} />
 
       {/* Upper Navigation Bar */}
-      <header className="bg-white border-b border-amber-100/80 sticky top-0 z-40 shadow-sm backdrop-blur-md bg-white/95">
+      <header className="sticky top-0 z-40 bg-[#F5F1E6]/90 backdrop-blur-md border-b border-amber-900/10">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between h-20 items-center">
-            {/* Logo */}
-            <div className="flex items-center gap-3">
-              <img
-                src={brandLogo}
-                alt="OneVillage Logo"
-                className="w-12 h-12 object-contain rounded-xl shadow-sm border border-amber-100"
-                referrerPolicy="no-referrer"
-              />
-              <div>
-                <h1 className="font-extrabold text-amber-900 tracking-tight text-xl sm:text-2xl font-sans">
-                  {t.appName}
-                </h1>
-                <p className="text-[10px] sm:text-xs font-semibold text-amber-800/80 uppercase tracking-wider">
-                  {t.appTagline}
-                </p>
-              </div>
+          <div className="flex justify-between h-16 items-center gap-3">
+            {/* Logo + city */}
+            <div className="flex items-center gap-3 min-w-0">
+              <button
+                onClick={() => { setActiveView("browse"); setSelectedProviderForProfile(null); setActiveChatProvider(null); try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* ignore */ } }}
+                className="flex items-center gap-2.5 shrink-0 cursor-pointer"
+                aria-label="One Village"
+              >
+                <img
+                  src={brandLogo}
+                  alt=""
+                  className="w-9 h-9 object-contain rounded-xl bg-white ring-1 ring-amber-900/10"
+                  referrerPolicy="no-referrer"
+                />
+                <span className="hidden sm:block text-left">
+                  <span className="block font-display text-xl text-amber-950 leading-none">One Village</span>
+                  <span className="block text-[11px] text-amber-800/70 mt-0.5">{t.appTagline}</span>
+                </span>
+              </button>
+              <span className="hidden sm:block w-px h-7 bg-amber-900/10" aria-hidden />
+              <CityChip lang={lang} variant="header" />
             </div>
 
             {/* Desktop Nav Actions — Item 5 redesign: one "Explorer" dropdown groups the four
@@ -1464,7 +1569,7 @@ export default function App() {
               <button
                 onClick={handleAppBarGetService}
                 id="btn-nav-become-provider"
-                className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
+                className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
               >
                 <PlusCircle className="w-4 h-4" />
                 {currentUser?.role === "provider" ? t.navDashboard : t.becomeProviderBtn}
@@ -1620,7 +1725,7 @@ export default function App() {
                 handleAppBarGetService();
                 setMobileMenuOpen(false);
               }}
-              className="w-full bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-bold text-xs py-3 rounded-xl flex items-center justify-center gap-2 shadow-sm cursor-pointer"
+              className="w-full bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-bold text-xs py-3 rounded-xl flex items-center justify-center gap-2 shadow-sm cursor-pointer"
             >
               <PlusCircle className="w-4 h-4" />
               {currentUser?.role === "provider" ? t.navDashboard : t.becomeProviderBtn}
@@ -1663,7 +1768,7 @@ export default function App() {
                   type="button"
                   disabled={roleConfirmSubmitting}
                   onClick={() => handleConfirmRole("client")}
-                  className="flex flex-col items-center gap-2 p-5 rounded-2xl border-2 border-amber-100 hover:border-[#E3A23D] hover:bg-amber-50/50 transition-all cursor-pointer disabled:opacity-50"
+                  className="flex flex-col items-center gap-2 p-5 rounded-2xl border-2 border-amber-100 hover:border-[#E8A317] hover:bg-amber-50/50 transition-all cursor-pointer disabled:opacity-50"
                 >
                   <Search className="w-6 h-6 text-amber-800" />
                   <span className="text-xs font-black text-amber-950">
@@ -1674,7 +1779,7 @@ export default function App() {
                   type="button"
                   disabled={roleConfirmSubmitting}
                   onClick={() => handleConfirmRole("provider")}
-                  className="flex flex-col items-center gap-2 p-5 rounded-2xl border-2 border-amber-100 hover:border-[#E3A23D] hover:bg-amber-50/50 transition-all cursor-pointer disabled:opacity-50"
+                  className="flex flex-col items-center gap-2 p-5 rounded-2xl border-2 border-amber-100 hover:border-[#E8A317] hover:bg-amber-50/50 transition-all cursor-pointer disabled:opacity-50"
                 >
                   <Briefcase className="w-6 h-6 text-amber-800" />
                   <span className="text-xs font-black text-amber-950">
@@ -1736,14 +1841,14 @@ export default function App() {
                       </p>
                       <button
                         onClick={() => setCompactView(false)}
-                        className="shrink-0 text-xs font-bold text-[#241611] bg-[#E3A23D] hover:bg-[#F2B355] px-3 py-2 rounded-xl transition-colors cursor-pointer"
+                        className="shrink-0 text-xs font-bold text-[#11211A] bg-[#E8A317] hover:bg-[#F2B840] px-3 py-2 rounded-xl transition-colors cursor-pointer"
                       >
                         {lang === "fr" ? "Tout explorer" : "Explore everything"}
                       </button>
                     </div>
                   ) : (
                   selectedCategory === "ALL" && selectedNeighborhood === "ALL" && searchQuery === "" && selectedFilterSection === "none" && !selectedProviderForProfile && !activeChatProvider && (
-                    <div className="hidden lg:block space-y-8 bg-[#FBF7F0] border border-amber-200/40 rounded-3xl p-6 sm:p-8 shadow-sm">
+                    <div className="hidden lg:block space-y-8 bg-[#F5F1E6] border border-amber-200/40 rounded-3xl p-6 sm:p-8 shadow-sm">
                       <div className="border-b border-amber-100 pb-3 flex items-center justify-between">
                         <div>
                           <h3 className="text-base sm:text-lg font-black text-amber-950 uppercase tracking-tight">
@@ -1751,8 +1856,8 @@ export default function App() {
                           </h3>
                           <p className="text-[11px] text-amber-800/80 font-serif">
                             {lang === "fr" 
-                              ? "Recommandations et prestataires populaires mis à jour à Bertoua" 
-                              : "Recommendations and trending providers updated daily in Bertoua"}
+                              ? `Recommandations et prestataires populaires ${cityIn}`
+                              : `Recommendations and trending providers ${cityIn}`}
                           </p>
                         </div>
                         <span className="text-[9px] font-black uppercase bg-amber-800 text-amber-100 px-2.5 py-1 rounded-full">
@@ -1974,16 +2079,16 @@ export default function App() {
                     </div>
                   )
                   )
-                ) : (
+                ) : trendingProviders.length === 0 ? null : (
                   /* Guest Hero Trending Card */
                   <motion.div
                     initial={{ opacity: 0, y: 24 }}
                     whileInView={{ opacity: 1, y: 0 }}
                     viewport={{ once: true, amount: 0.2 }}
                     transition={{ duration: 0.4, ease: "easeOut" }}
-                    className="relative bg-gradient-to-r from-[#FBF7F0] to-[#F5E6D3] border border-amber-100 rounded-3xl p-6 sm:p-8 shadow-sm overflow-hidden"
+                    className="relative bg-gradient-to-r from-[#F5F1E6] to-[#EEE4CC] border border-amber-100 rounded-3xl p-6 sm:p-8 shadow-sm overflow-hidden"
                   >
-                    <div className="absolute -top-16 -right-16 w-56 h-56 bg-[#E3A23D]/15 rounded-full blur-3xl pointer-events-none" />
+                    <div className="absolute -top-16 -right-16 w-56 h-56 bg-[#E8A317]/15 rounded-full blur-3xl pointer-events-none" />
                     <div className="relative flex items-center gap-2 mb-1">
                       <span className="text-xl">🔥</span>
                       <h3 className="text-base sm:text-lg font-black text-amber-950 uppercase tracking-tight">
@@ -2035,7 +2140,7 @@ export default function App() {
                                     setActiveBookingProvider(p);
                                   }
                                 }}
-                                className="text-[10px] bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-bold px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+                                className="text-[10px] bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-bold px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
                               >
                                 {lang === "fr" ? "Contacter" : "Contact"}
                               </button>
@@ -2070,11 +2175,11 @@ export default function App() {
                       whileInView={{ opacity: 1, y: 0 }}
                       viewport={{ once: true, amount: 0.3 }}
                       transition={{ duration: 0.4, ease: "easeOut" }}
-                      className="bg-gradient-to-br from-[#0F1B2E] via-[#16243D] to-[#1A2942] text-amber-50 rounded-3xl p-6 shadow-md space-y-4 relative overflow-hidden"
+                      className="bg-gradient-to-br from-[#0C1F16] via-[#11291E] to-[#163425] text-amber-50 rounded-3xl p-6 shadow-md space-y-4 relative overflow-hidden"
                     >
-                      <div className="absolute top-0 right-0 w-40 h-40 bg-[#E3A23D]/15 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
-                      <div className="absolute bottom-0 left-0 w-32 h-32 bg-[#3E8467]/15 rounded-full blur-3xl -ml-10 -mb-10 pointer-events-none" />
-                      <h4 className="font-black text-xs uppercase tracking-wider text-[#F2B355] flex items-center gap-2 relative z-10">
+                      <div className="absolute top-0 right-0 w-40 h-40 bg-[#E8A317]/15 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
+                      <div className="absolute bottom-0 left-0 w-32 h-32 bg-[#3C8562]/15 rounded-full blur-3xl -ml-10 -mb-10 pointer-events-none" />
+                      <h4 className="font-black text-xs uppercase tracking-wider text-[#F2B840] flex items-center gap-2 relative z-10">
                         {t.aiSearchTitle}
                       </h4>
                       <div className="flex flex-col sm:flex-row gap-2 relative z-10">
@@ -2083,7 +2188,7 @@ export default function App() {
                           value={aiSearchQuery}
                           onChange={(e) => setAiSearchQuery(e.target.value)}
                           placeholder={t.aiSearchPlaceholder}
-                          className="flex-1 bg-white/10 backdrop-blur-sm border border-white/20 rounded-xl py-3 px-4 text-xs text-white placeholder-amber-200/50 focus:outline-none focus:ring-1 focus:ring-[#F2B355]"
+                          className="flex-1 bg-white/10 backdrop-blur-sm border border-white/20 rounded-xl py-3 px-4 text-xs text-white placeholder-amber-200/50 focus:outline-none focus:ring-1 focus:ring-[#F2B840]"
                           onKeyDown={(e) => { if (e.key === "Enter") handleAISearch(); }}
                         />
                         <motion.button
@@ -2092,7 +2197,7 @@ export default function App() {
                           transition={{ duration: 0.15 }}
                           onClick={handleAISearch}
                           disabled={aiSearching}
-                          className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-5 py-3 rounded-xl shadow-sm cursor-pointer disabled:opacity-50 shrink-0 flex items-center justify-center gap-1.5"
+                          className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-5 py-3 rounded-xl shadow-sm cursor-pointer disabled:opacity-50 shrink-0 flex items-center justify-center gap-1.5"
                         >
                           {aiSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
                           {aiSearching ? (lang === "fr" ? "Réflexion..." : "Thinking...") : t.aiSearchBtn}
@@ -2156,8 +2261,8 @@ export default function App() {
                               onClick={() => { setSelectedCategory(cat.slug); setSelectedSubcategory(null); }}
                               className={`flex flex-col items-center justify-center gap-1.5 sm:gap-1 py-4 sm:py-2.5 px-2 rounded-2xl border transition-colors cursor-pointer ${
                                 isSelected
-                                  ? "bg-[#E3A23D] border-[#E3A23D] text-[#241611]"
-                                  : "bg-[#FBF7F0] border-amber-200/50 text-amber-900 hover:bg-amber-100/50 hover:border-amber-300/60"
+                                  ? "bg-[#E8A317] border-[#E8A317] text-[#11211A]"
+                                  : "bg-[#F5F1E6] border-amber-200/50 text-amber-900 hover:bg-amber-100/50 hover:border-amber-300/60"
                               }`}
                             >
                               <Icon className="w-6 h-6 sm:w-4 sm:h-4 shrink-0" />
@@ -2179,7 +2284,7 @@ export default function App() {
                           value={searchQuery}
                           onChange={(e) => setSearchQuery(e.target.value)}
                           placeholder={t.searchPlaceholder}
-                          className="w-full bg-[#FBF7F0] border border-amber-200/80 rounded-2xl py-3.5 pl-12 pr-4 text-sm text-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-800/40"
+                          className="w-full bg-[#F5F1E6] border border-amber-200/80 rounded-2xl py-3.5 pl-12 pr-4 text-sm text-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-800/40"
                         />
                       </div>
 
@@ -2200,7 +2305,7 @@ export default function App() {
                                 setSelectedCategory(val);
                               }
                             }}
-                            className="w-full bg-[#FBF7F0] border border-amber-200/80 rounded-xl py-3 px-3.5 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
+                            className="w-full bg-[#F5F1E6] border border-amber-200/80 rounded-xl py-3 px-3.5 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
                           >
                             <option value="ALL">{t.allCategories}</option>
                             {/* Live from service_categories — includes the 8 built-in categories AND
@@ -2227,10 +2332,12 @@ export default function App() {
                           <select
                             value={selectedNeighborhood}
                             onChange={(e) => setSelectedNeighborhood(e.target.value)}
-                            className="w-full bg-[#FBF7F0] border border-amber-200/80 rounded-xl py-3 px-3.5 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
+                            disabled={isAllCities}
+                            title={isAllCities ? (lang === "fr" ? "Choisissez une ville pour filtrer par quartier" : "Pick a city to filter by neighborhood") : undefined}
+                            className="w-full bg-[#F5F1E6] border border-amber-200/80 rounded-xl py-3 px-3.5 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                           >
                             <option value="ALL">{t.allNeighborhoods}</option>
-                            {BERTOUA_NEIGHBORHOODS.map((nh) => (
+                            {cityNeighborhoods.map((nh) => (
                               <option key={nh.id} value={nh.id}>
                                 {nh.name}
                               </option>
@@ -2242,7 +2349,7 @@ export default function App() {
                           <select
                             value={sortOption}
                             onChange={(e) => setSortOption(e.target.value as typeof sortOption)}
-                            className="w-full bg-[#FBF7F0] border border-amber-200/80 rounded-xl py-3 pl-3.5 pr-3.5 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
+                            className="w-full bg-[#F5F1E6] border border-amber-200/80 rounded-xl py-3 pl-3.5 pr-3.5 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
                           >
                             <option value="relevance">{lang === "fr" ? "Pertinence" : "Relevance"}</option>
                             <option value="rating">{lang === "fr" ? "Les mieux notés" : "Top rated"}</option>
@@ -2265,7 +2372,7 @@ export default function App() {
                           onClick={() => { setSelectedCategory("ALL"); setSelectedSubcategory(null); }}
                           className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer hover:scale-105 active:scale-95 ${
                             selectedCategory === "ALL" && !selectedSubcategory
-                              ? "bg-[#E3A23D] text-[#241611]"
+                              ? "bg-[#E8A317] text-[#11211A]"
                               : "bg-amber-50 text-amber-900 border border-amber-200/40 hover:bg-amber-100/40"
                           }`}
                         >
@@ -2284,7 +2391,7 @@ export default function App() {
                               onClick={() => { setSelectedCategory(cat.slug); setSelectedSubcategory(null); }}
                               className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 cursor-pointer hover:scale-105 active:scale-95 ${
                                 isSelected
-                                  ? "bg-[#E3A23D] text-[#241611]"
+                                  ? "bg-[#E8A317] text-[#11211A]"
                                   : "bg-amber-50 text-amber-900 border border-amber-200/40 hover:bg-amber-100/40"
                               }`}
                             >
@@ -2321,7 +2428,7 @@ export default function App() {
                                 }}
                                 className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer hover:scale-105 active:scale-95 ${
                                   isSelected
-                                    ? "bg-[#E3A23D] text-[#241611]"
+                                    ? "bg-[#E8A317] text-[#11211A]"
                                     : "bg-amber-50 text-amber-900 border border-amber-200/40 hover:bg-amber-100/40"
                                 }`}
                               >
@@ -2339,9 +2446,9 @@ export default function App() {
                       whileInView={{ opacity: 1, y: 0 }}
                       viewport={{ once: true, amount: 0.3 }}
                       transition={{ duration: 0.4, ease: "easeOut" }}
-                      className="bg-gradient-to-br from-[#7A3420] to-[#241611] text-white rounded-3xl p-6 shadow-sm relative overflow-hidden group border border-[#7A3420]/30"
+                      className="bg-gradient-to-br from-[#9A3B1F] to-[#11211A] text-white rounded-3xl p-6 shadow-sm relative overflow-hidden group border border-[#9A3B1F]/30"
                     >
-                      <div className="absolute -right-8 -bottom-8 w-36 h-36 bg-[#E3A23D]/15 rounded-full blur-3xl group-hover:scale-110 transition-transform duration-500" />
+                      <div className="absolute -right-8 -bottom-8 w-36 h-36 bg-[#E8A317]/15 rounded-full blur-3xl group-hover:scale-110 transition-transform duration-500" />
                       <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 relative z-10">
                         <div className="flex items-center gap-4">
                           <span className="w-11 h-11 rounded-full bg-amber-100 flex items-center justify-center shadow-md border border-amber-200 select-none overflow-hidden">
@@ -2353,13 +2460,13 @@ export default function App() {
                             />
                           </span>
                           <div>
-                            <h4 className="font-black text-xs uppercase tracking-wide text-[#F2B355] flex items-center gap-1.5">
+                            <h4 className="font-black text-xs uppercase tracking-wide text-[#F2B840] flex items-center gap-1.5">
                               {lang === "fr" ? "Assistant One Village" : "One Village Assistant"}
                             </h4>
                             <p className="text-xs text-amber-100/95 leading-relaxed font-serif mt-1 max-w-lg">
                               {lang === "fr"
-                                ? "Discutez avec notre assistant pour traduire vos phrases en Gbaya/Makaa/Fulfulde, ou estimer un prix juste à Bertoua."
-                                : "Chat with our assistant to translate to local dialects or estimate a fair trade rate in Bertoua."}
+                                ? `Discutez avec notre assistant pour traduire vos phrases en langue locale, ou estimer un prix juste ${cityIn}.`
+                                : `Chat with our assistant to translate into local languages or estimate a fair price ${cityIn}.`}
                             </p>
                           </div>
                         </div>
@@ -2371,16 +2478,16 @@ export default function App() {
                             const widget = document.getElementById("ai-guide-widget");
                             if (widget) {
                               widget.scrollIntoView({ behavior: "smooth" });
-                              widget.classList.add("ring-4", "ring-[#E3A23D]", "ring-opacity-50");
+                              widget.classList.add("ring-4", "ring-[#E8A317]", "ring-opacity-50");
                               // Also focus input
                               const aiInput = widget.querySelector("input");
                               if (aiInput) aiInput.focus();
                               setTimeout(() => {
-                                widget.classList.remove("ring-4", "ring-[#E3A23D]", "ring-opacity-50");
+                                widget.classList.remove("ring-4", "ring-[#E8A317]", "ring-opacity-50");
                               }, 2000);
                             }
                           }}
-                          className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-5 py-3 rounded-xl shadow-sm cursor-pointer whitespace-nowrap self-stretch sm:self-auto text-center"
+                          className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-5 py-3 rounded-xl shadow-sm cursor-pointer whitespace-nowrap self-stretch sm:self-auto text-center"
                         >
                           {lang === "fr" ? "Discuter avec l'Assistant" : "Chat with the Assistant"}
                         </motion.button>
@@ -2423,16 +2530,28 @@ export default function App() {
                           )}
                           {/* Item 4: toggle between the single filtered grid and a section-per-category
                               browse view — both read from the same live realProviders/allCategories data. */}
+                          <button
+                            onClick={() => { setShowSavedOnly((v) => !v); setBrowseMode("filtered"); }}
+                            aria-pressed={showSavedOnly}
+                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
+                              showSavedOnly ? "bg-orange-600 text-white" : "bg-white ring-1 ring-amber-900/15 text-amber-900 hover:bg-amber-50"
+                            }`}
+                          >
+                            <svg viewBox="0 0 24 24" className={`w-3.5 h-3.5 ${showSavedOnly ? "fill-current" : "fill-none"}`} stroke="currentColor" strokeWidth={2} aria-hidden>
+                              <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
+                            </svg>
+                            {lang === "fr" ? "Favoris" : "Saved"} {favoriteIds.length > 0 && <span className="opacity-75">({favoriteIds.length})</span>}
+                          </button>
                           <div className="flex items-center bg-amber-50 border border-amber-200 rounded-xl p-0.5 text-[10px] font-bold">
                             <button
                               onClick={() => setBrowseMode("filtered")}
-                              className={`px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${browseMode === "filtered" ? "bg-[#E3A23D] text-[#241611]" : "text-amber-900 hover:bg-amber-100/60"}`}
+                              className={`px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${browseMode === "filtered" ? "bg-[#E8A317] text-[#11211A]" : "text-amber-900 hover:bg-amber-100/60"}`}
                             >
                               {lang === "fr" ? "Liste" : "List"}
                             </button>
                             <button
                               onClick={() => setBrowseMode("byCategory")}
-                              className={`px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${browseMode === "byCategory" ? "bg-[#E3A23D] text-[#241611]" : "text-amber-900 hover:bg-amber-100/60"}`}
+                              className={`px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${browseMode === "byCategory" ? "bg-[#E8A317] text-[#11211A]" : "text-amber-900 hover:bg-amber-100/60"}`}
                             >
                               {lang === "fr" ? "Par catégorie" : "By Category"}
                             </button>
@@ -2548,8 +2667,46 @@ export default function App() {
                       <div className="space-y-6">
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                           {filteredProviders.length === 0 ? (
-                            <div className="col-span-full bg-white border border-dashed border-amber-200 rounded-3xl p-16 text-center text-xs text-amber-900">
-                              {t.noProviders}
+                            <div className="col-span-full bg-white border border-dashed border-amber-300/70 rounded-3xl px-6 py-14 sm:p-16 text-center">
+                              <MapPin className="w-8 h-8 text-orange-600 mx-auto" />
+                              <h3 className="font-display text-2xl text-amber-950 mt-4">
+                                {showSavedOnly
+                                  ? (lang === "fr" ? "Aucun favori pour l'instant" : "No saved providers yet")
+                                  : cityProvidersCount === 0 && !isAllCities
+                                  ? (lang === "fr" ? `One Village arrive à ${activeCity}` : `One Village is coming to ${activeCity}`)
+                                  : (lang === "fr" ? "Rien pour ces filtres" : "Nothing for these filters")}
+                              </h3>
+                              <p className="text-sm text-amber-800/75 mt-2 max-w-md mx-auto leading-relaxed">
+                                {showSavedOnly
+                                  ? (lang === "fr" ? "Touchez le cœur sur un prestataire pour le retrouver ici." : "Tap the heart on any provider to keep them here.")
+                                  : cityProvidersCount === 0 && !isAllCities
+                                  ? (lang === "fr"
+                                      ? `Aucun prestataire n'est encore inscrit à ${activeCity}. Soyez le premier — ou publiez votre besoin sur le tableau d'annonces.`
+                                      : `No providers have joined in ${activeCity} yet. Be the first — or post what you need on the community board.`)
+                                  : t.noProviders}
+                              </p>
+                              <div className="mt-6 flex flex-col sm:flex-row items-center justify-center gap-2.5">
+                                {cityProvidersCount === 0 && !isAllCities && !showSavedOnly ? (
+                                  <>
+                                    <button onClick={handleAppBarGetService} className="bg-amber-950 hover:bg-amber-900 text-white text-sm font-semibold px-5 py-2.5 rounded-full cursor-pointer transition-colors">
+                                      {lang === "fr" ? "Proposer mes services ici" : "Offer my services here"}
+                                    </button>
+                                    <button onClick={() => setActiveView("ads")} className="text-sm font-semibold text-amber-950 px-5 py-2.5 rounded-full border border-amber-300 hover:bg-amber-50 cursor-pointer transition-colors">
+                                      {lang === "fr" ? "Publier une annonce" : "Post a request"}
+                                    </button>
+                                    <button onClick={() => setActiveCity(ALL_CITIES)} className="text-sm font-semibold text-orange-700 px-3 py-2.5 cursor-pointer link-draw">
+                                      {lang === "fr" ? "Voir tout le Cameroun" : "See all of Cameroon"}
+                                    </button>
+                                  </>
+                                ) : (
+                                  <button
+                                    onClick={() => { setSearchQuery(""); setSelectedCategory("ALL"); setSelectedSubcategory(null); setSelectedNeighborhood("ALL"); setSelectedFilterSection("none"); setShowSavedOnly(false); }}
+                                    className="text-sm font-semibold text-amber-950 px-5 py-2.5 rounded-full border border-amber-300 hover:bg-amber-50 cursor-pointer transition-colors"
+                                  >
+                                    {lang === "fr" ? "Effacer les filtres" : "Clear filters"}
+                                  </button>
+                                )}
+                              </div>
                             </div>
                           ) : (
                             filteredProviders
@@ -2593,7 +2750,7 @@ export default function App() {
                                 onClick={() => setCurrentPage(page)}
                                 className={`w-9 h-9 rounded-xl text-xs font-black transition-colors cursor-pointer ${
                                   currentPage === page
-                                    ? "bg-[#E3A23D] text-[#241611]"
+                                    ? "bg-[#E8A317] text-[#11211A]"
                                     : "bg-white border border-amber-200 text-amber-950 hover:bg-amber-50"
                                 }`}
                               >
@@ -2618,7 +2775,7 @@ export default function App() {
                         {matchingProfessionalProfiles.length > 0 && (
                           <div className="space-y-3 pt-2">
                             <h3 className="text-sm font-black text-amber-950 uppercase tracking-wide flex items-center gap-2">
-                              <Briefcase className="w-4 h-4 text-[#245C46]" />
+                              <Briefcase className="w-4 h-4 text-[#1E5B40]" />
                               {lang === "fr" ? "Profils Professionnels" : "Professional Profiles"} ({matchingProfessionalProfiles.length})
                             </h3>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2650,7 +2807,7 @@ export default function App() {
                         {matchingJobPostings.length > 0 && (
                           <div className="space-y-3 pt-2">
                             <h3 className="text-sm font-black text-amber-950 uppercase tracking-wide flex items-center gap-2">
-                              <ClipboardList className="w-4 h-4 text-[#7A3420]" />
+                              <ClipboardList className="w-4 h-4 text-[#9A3B1F]" />
                               {lang === "fr" ? "Offres d'Emploi" : "Job Postings"} ({matchingJobPostings.length})
                             </h3>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -2675,16 +2832,48 @@ export default function App() {
 
                   {/* Right Column: local info (AI assistant moved to its own dedicated tab) */}
                   <div className="lg:col-span-4 space-y-6">
-                    {/* Bertoua Info box */}
-                    <div className="bg-white border border-amber-100 rounded-2xl p-5 shadow-sm space-y-3.5">
-                      <h4 className="font-bold text-amber-950 text-xs uppercase tracking-wider flex items-center gap-1.5">
-                        <MapPin className="w-4 h-4 text-amber-700" />
-                        La Région de l'Est du Cameroun
-                      </h4>
-                      <p className="text-[11px] text-amber-900/80 leading-relaxed font-serif">
-                        Bertoua est le chef-lieu de la région de l'Est, une zone d'une grande diversité culturelle et d'une richesse agricole remarquable (manioc, cacao, maïs). 
-                        <strong> One Village</strong> rapproche les prestataires de Mokolo, Tigaza, Kano et Ndouan pour dynamiser l'économie locale solidaire et équitable.
-                      </p>
+                    {/* Your city */}
+                    <div className="bg-amber-950 text-white rounded-3xl p-6 shadow-sm relative overflow-hidden">
+                      <div className="absolute inset-0 weave opacity-60 pointer-events-none" />
+                      <div className="relative">
+                        <p className="text-[11px] uppercase tracking-[0.16em] text-yellow-400 font-semibold">
+                          {isAllCities
+                            ? (lang === "fr" ? "Cameroun" : "Cameroon")
+                            : (lang === "fr" ? `Région ${getRegionForCity(activeCity)?.nameFR || ""}` : `${getRegionForCity(activeCity)?.nameEN || ""} Region`)}
+                        </p>
+                        <h4 className="font-display text-3xl mt-2 leading-tight">{isAllCities ? (lang === "fr" ? "Tout le pays" : "The whole country") : activeCity}</h4>
+                        <dl className="mt-5 grid grid-cols-2 gap-4">
+                          <div>
+                            <dt className="text-[11px] text-amber-200/70">{lang === "fr" ? "Prestataires" : "Providers"}</dt>
+                            <dd className="font-display text-2xl">{cityProvidersCount}</dd>
+                          </div>
+                          <div>
+                            <dt className="text-[11px] text-amber-200/70">{lang === "fr" ? "Quartiers" : "Neighborhoods"}</dt>
+                            <dd className="font-display text-2xl">{isAllCities ? "—" : cityNeighborhoods.length}</dd>
+                          </div>
+                        </dl>
+                        <div className="mt-5 flex flex-wrap gap-2">
+                          <CityChip lang={lang} variant="dark" />
+                        </div>
+                        <p className="mt-5 text-xs text-amber-100/75 leading-relaxed">
+                          {lang === "fr"
+                            ? "Votre ville n'a pas encore beaucoup de prestataires ? Invitez ceux que vous connaissez : chaque profil vérifié rend le village plus fort."
+                            : "Not many providers in your city yet? Invite the ones you know — every verified profile makes the village stronger."}
+                        </p>
+                        <button
+                          onClick={() => {
+                            const url = window.location.origin;
+                            const text = lang === "fr"
+                              ? `Rejoins One Village ${cityIn} pour trouver ou proposer des services de confiance : ${url}`
+                              : `Join One Village ${cityIn} to find or offer trusted local services: ${url}`;
+                            if ((navigator as any).share) (navigator as any).share({ title: "One Village", text, url }).catch(() => {});
+                            else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
+                          }}
+                          className="mt-4 w-full bg-[#E8A317] hover:bg-[#F2B840] text-amber-950 text-sm font-semibold py-2.5 rounded-full cursor-pointer transition-colors"
+                        >
+                          {lang === "fr" ? "Inviter sur WhatsApp" : "Invite on WhatsApp"}
+                        </button>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2770,7 +2959,7 @@ export default function App() {
       {/* FOOTER */}
       <footer className="bg-white border-t border-amber-100/75 mt-16 py-8">
         <div className="max-w-7xl mx-auto px-4 text-center space-y-2 text-xs text-amber-900/60 font-medium">
-          <p>© 2026 ONE VILLAGE — Bertoua. Tous droits réservés.</p>
+          <p>© {new Date().getFullYear()} One Village — {lang === "fr" ? "Fait au Cameroun, pour tout le Cameroun." : "Made in Cameroon, for all of Cameroon."}</p>
           <p className="font-serif italic">"Un village fort, une communauté prospère • On est ensemble."</p>
           <button
             onClick={() => setShowLandingPage(true)}
@@ -2865,7 +3054,7 @@ export default function App() {
                   onClick={() => { setAuthTab("signin"); setErrorMsg(""); setSuccessMsg(""); }}
                   className={`flex-1 py-2.5 text-center text-xs font-black uppercase tracking-wider cursor-pointer border-b-2 transition-all ${
                     authTab === "signin"
-                      ? "border-[#E3A23D] text-amber-950"
+                      ? "border-[#E8A317] text-amber-950"
                       : "border-transparent text-amber-800/60 hover:text-amber-950"
                   }`}
                 >
@@ -2875,7 +3064,7 @@ export default function App() {
                   onClick={() => { setAuthTab("signup"); setErrorMsg(""); setSuccessMsg(""); }}
                   className={`flex-1 py-2.5 text-center text-xs font-black uppercase tracking-wider cursor-pointer border-b-2 transition-all ${
                     authTab === "signup"
-                      ? "border-[#E3A23D] text-amber-950"
+                      ? "border-[#E8A317] text-amber-950"
                       : "border-transparent text-amber-800/60 hover:text-amber-950"
                   }`}
                 >
@@ -2920,12 +3109,12 @@ export default function App() {
                     value={otpCode}
                     onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, OTP_MAX_LENGTH))}
                     placeholder={lang === "fr" ? "Code reçu par e-mail" : "Code from your email"}
-                    className="w-full text-center tracking-[0.4em] text-lg font-mono bg-[#FBF7F0] border border-amber-200 rounded-xl px-4 py-3 text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
+                    className="w-full text-center tracking-[0.4em] text-lg font-mono bg-[#F5F1E6] border border-amber-200 rounded-xl px-4 py-3 text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
                   />
                   <button
                     type="submit"
                     disabled={otpSubmitting || otpCode.trim().length < OTP_MIN_LENGTH}
-                    className="w-full py-3 bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] text-xs font-black uppercase tracking-wider rounded-xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                    className="w-full py-3 bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] text-xs font-black uppercase tracking-wider rounded-xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                   >
                     {otpSubmitting ? (
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -3017,7 +3206,7 @@ export default function App() {
                     value={authName}
                     onChange={(e) => setAuthName(e.target.value)}
                     placeholder="e.g. Fidèle Ndembou"
-                    className="w-full bg-[#FBF7F0] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
+                    className="w-full bg-[#F5F1E6] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
                   />
                 </div>
 
@@ -3030,8 +3219,36 @@ export default function App() {
                     value={authPhone}
                     onChange={(e) => setAuthPhone(e.target.value)}
                     placeholder="e.g. +237 677 88 99 00"
-                    className="w-full bg-[#FBF7F0] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
+                    className="w-full bg-[#F5F1E6] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
                   />
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <CitySelectField
+                    lang={lang}
+                    value={authCity}
+                    onChange={(c) => { setAuthCity(c); setAuthNeighborhood(""); }}
+                    required
+                    label={lang === "fr" ? "Ville de résidence" : "City you live in"}
+                  />
+                  <div>
+                    <label className="block text-xs font-bold text-amber-900 mb-1.5">
+                      {lang === "fr" ? "Quartier" : "Neighborhood"} <span className="font-normal text-amber-700/60">({lang === "fr" ? "facultatif" : "optional"})</span>
+                    </label>
+                    <input
+                      type="text"
+                      list="signup-neighborhoods"
+                      value={authNeighborhood}
+                      onChange={(e) => setAuthNeighborhood(e.target.value)}
+                      placeholder={getNeighborhoodsForCity(authCity)[0]?.name || (lang === "fr" ? "ex : Centre-ville" : "e.g. Downtown")}
+                      className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl py-3 px-3.5 text-sm text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
+                    />
+                    <datalist id="signup-neighborhoods">
+                      {getNeighborhoodsForCity(authCity).map((n) => (
+                        <option key={n.id} value={n.name} />
+                      ))}
+                    </datalist>
+                  </div>
                 </div>
 
                 <div className="space-y-1.5">
@@ -3044,7 +3261,7 @@ export default function App() {
                     value={authEmail}
                     onChange={(e) => setAuthEmail(e.target.value)}
                     placeholder="e.g. mon_email@yahoo.fr"
-                    className="w-full bg-[#FBF7F0] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
+                    className="w-full bg-[#F5F1E6] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
                   />
                 </div>
 
@@ -3059,14 +3276,14 @@ export default function App() {
                     value={authPassword}
                     onChange={(e) => setAuthPassword(e.target.value)}
                     placeholder={lang === "fr" ? "6 caractères minimum" : "Minimum 6 characters"}
-                    className="w-full bg-[#FBF7F0] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
+                    className="w-full bg-[#F5F1E6] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={authSubmitting}
-                  className="w-full py-3 bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] text-xs font-black uppercase tracking-wider rounded-xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="w-full py-3 bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] text-xs font-black uppercase tracking-wider rounded-xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
                   {lang === "fr" ? "Créer mon compte" : "Create My Account"}
@@ -3084,7 +3301,7 @@ export default function App() {
                     value={authEmail}
                     onChange={(e) => setAuthEmail(e.target.value)}
                     placeholder="e.g. mon_email@yahoo.fr"
-                    className="w-full bg-[#FBF7F0] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
+                    className="w-full bg-[#F5F1E6] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
                   />
                 </div>
 
@@ -3098,14 +3315,14 @@ export default function App() {
                     value={authPassword}
                     onChange={(e) => setAuthPassword(e.target.value)}
                     placeholder="••••••••"
-                    className="w-full bg-[#FBF7F0] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
+                    className="w-full bg-[#F5F1E6] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
                   />
                 </div>
 
                 <button
                   type="submit"
                   disabled={authSubmitting}
-                  className="w-full py-3 bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] text-xs font-black uppercase tracking-wider rounded-xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
+                  className="w-full py-3 bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] text-xs font-black uppercase tracking-wider rounded-xl transition-all shadow-md cursor-pointer flex items-center justify-center gap-1.5 disabled:opacity-50"
                 >
                   <Send className="w-3.5 h-3.5" />
                   {lang === "fr" ? "Se connecter" : "Sign In"}
@@ -3117,6 +3334,17 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* One-time "where do you live?" for accounts created before One Village went nationwide */}
+      <CityPickerSheet
+        open={showCityPrompt}
+        onClose={() => setShowCityPrompt(false)}
+        lang={lang}
+        allowAll={false}
+        value={currentUser?.city || ""}
+        onSelect={(c) => { saveHomeCity(c); }}
+        title={lang === "fr" ? "Dans quelle ville habitez-vous ?" : "Which city do you live in?"}
+      />
 
       {/* Booking Modal Overlay */}
       {activeBookingProvider && currentUser && (

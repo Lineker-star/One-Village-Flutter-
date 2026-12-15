@@ -20,11 +20,13 @@ import {
   Sparkles,
 } from "lucide-react";
 
+import { cityText, useActiveCity } from "../lib/city.ts";
+
 const CV_ACCEPT = "application/pdf";
 
 const AVAILABILITY_OPTIONS: Array<{ value: "open_to_work" | "employed" | "not_looking"; labelFR: string; labelEN: string; color: string }> = [
-  { value: "open_to_work", labelFR: "Ouvert aux opportunités", labelEN: "Open to work", color: "#3E8467" },
-  { value: "employed", labelFR: "En poste", labelEN: "Employed", color: "#E3A23D" },
+  { value: "open_to_work", labelFR: "Ouvert aux opportunités", labelEN: "Open to work", color: "#3C8562" },
+  { value: "employed", labelFR: "En poste", labelEN: "Employed", color: "#E8A317" },
   { value: "not_looking", labelFR: "Ne cherche pas", labelEN: "Not looking", color: "#8A8478" },
 ];
 
@@ -34,6 +36,7 @@ interface ProfessionalProfileEditorProps {
 }
 
 export default function ProfessionalProfileEditor({ lang, userId }: ProfessionalProfileEditorProps) {
+  useActiveCity(); // re-render when the city changes
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
   const [exists, setExists] = useState(false);
@@ -263,10 +266,10 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.25 }}
-        className="text-center py-10 px-4 space-y-4 border border-dashed border-amber-200 rounded-2xl bg-[#FAF8F5]"
+        className="text-center py-10 px-4 space-y-4 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]"
       >
-        <div className="w-12 h-12 mx-auto rounded-full bg-[#E3A23D]/15 flex items-center justify-center">
-          <Briefcase className="w-6 h-6 text-[#7A3420]" />
+        <div className="w-12 h-12 mx-auto rounded-full bg-[#E8A317]/15 flex items-center justify-center">
+          <Briefcase className="w-6 h-6 text-[#9A3B1F]" />
         </div>
         <div>
           <h4 className="font-black text-amber-950 text-sm">
@@ -281,7 +284,7 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
         <button
           type="button"
           onClick={() => setShowForm(true)}
-          className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-5 py-3 rounded-xl inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
+          className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-5 py-3 rounded-xl inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-sm"
         >
           <Plus className="w-4 h-4" />
           {lang === "fr" ? "Créer mon profil professionnel" : "Create your professional profile"}
@@ -321,9 +324,9 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
           type="text"
           value={headline}
           onChange={(e) => { setHeadline(e.target.value); if (fieldErrors.headline) setFieldErrors((prev) => ({ ...prev, headline: undefined })); }}
-          placeholder={lang === "fr" ? "ex: Développeur web & mobile à Bertoua" : "ex: Web & mobile developer in Bertoua"}
-          className={`w-full bg-[#FAF8F5] border rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 ${
-            fieldErrors.headline ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E3A23D]"
+          placeholder={lang === "fr" ? `ex: Développeur web & mobile à ${cityText(lang)}` : `ex: Web & mobile developer in ${cityText(lang)}`}
+          className={`w-full bg-[#F7F4EC] border rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 ${
+            fieldErrors.headline ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E8A317]"
           }`}
         />
         {fieldErrors.headline && <p className="text-[11px] text-red-700 font-bold">{fieldErrors.headline}</p>}
@@ -339,8 +342,8 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
           value={bio}
           onChange={(e) => { setBio(e.target.value); if (fieldErrors.bio) setFieldErrors((prev) => ({ ...prev, bio: undefined })); }}
           placeholder={lang === "fr" ? "Décrivez votre parcours et vos compétences..." : "Describe your background and skills..."}
-          className={`w-full bg-[#FAF8F5] border rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 font-serif ${
-            fieldErrors.bio ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E3A23D]"
+          className={`w-full bg-[#F7F4EC] border rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 font-serif ${
+            fieldErrors.bio ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E8A317]"
           }`}
         />
         {fieldErrors.bio && <p className="text-[11px] text-red-700 font-bold">{fieldErrors.bio}</p>}
@@ -365,7 +368,7 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
                 type="button"
                 onClick={() => setAvailabilityStatus(opt.value)}
                 className={`px-3 py-2.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-all text-center ${
-                  isSelected ? "text-white shadow-sm" : "bg-[#FAF8F5] border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
+                  isSelected ? "text-white shadow-sm" : "bg-[#F7F4EC] border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
                 }`}
                 style={isSelected ? { backgroundColor: opt.color, borderColor: opt.color } : undefined}
               >
@@ -387,7 +390,7 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
             value={yearsExperience}
             onChange={(e) => setYearsExperience(e.target.value)}
             placeholder="ex: 3"
-            className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D]"
+            className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317]"
           />
         </div>
       </div>
@@ -410,12 +413,12 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
               }
             }}
             placeholder={lang === "fr" ? "ex: Plomberie, Excel, Menuiserie..." : "ex: Plumbing, Excel, Carpentry..."}
-            className="flex-1 bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D]"
+            className="flex-1 bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317]"
           />
           <button
             type="button"
             onClick={addSkill}
-            className="px-4 py-2.5 bg-[#245C46] hover:bg-[#3E8467] text-white font-bold text-xs rounded-xl cursor-pointer transition-colors shrink-0"
+            className="px-4 py-2.5 bg-[#1E5B40] hover:bg-[#3C8562] text-white font-bold text-xs rounded-xl cursor-pointer transition-colors shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -453,19 +456,19 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
             value={portfolioLabelInput}
             onChange={(e) => setPortfolioLabelInput(e.target.value)}
             placeholder={lang === "fr" ? "ex: Portfolio, GitHub..." : "ex: Portfolio, GitHub..."}
-            className="bg-[#FAF8F5] border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D]"
+            className="bg-[#F7F4EC] border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317]"
           />
           <input
             type="url"
             value={portfolioUrlInput}
             onChange={(e) => setPortfolioUrlInput(e.target.value)}
             placeholder="https://..."
-            className="bg-[#FAF8F5] border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D]"
+            className="bg-[#F7F4EC] border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317]"
           />
           <button
             type="button"
             onClick={addPortfolioLink}
-            className="px-4 py-2.5 bg-[#245C46] hover:bg-[#3E8467] text-white font-bold text-xs rounded-xl cursor-pointer transition-colors shrink-0"
+            className="px-4 py-2.5 bg-[#1E5B40] hover:bg-[#3C8562] text-white font-bold text-xs rounded-xl cursor-pointer transition-colors shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -473,7 +476,7 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
         {portfolioLinks.length > 0 && (
           <div className="space-y-1.5 pt-1">
             {portfolioLinks.map((link, idx) => (
-              <div key={idx} className="flex items-center justify-between gap-2 bg-[#FAF8F5] border border-amber-100 rounded-xl px-3.5 py-2 text-xs">
+              <div key={idx} className="flex items-center justify-between gap-2 bg-[#F7F4EC] border border-amber-100 rounded-xl px-3.5 py-2 text-xs">
                 {/* Part C fix: a long unbroken URL has no spaces to wrap on — without min-w-0 +
                     break-all, it forced this flex row past the screen width on narrow viewports. */}
                 <span className="font-bold text-amber-950 min-w-0 break-words">
@@ -493,7 +496,7 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
       </div>
 
       {/* CV upload */}
-      <div className="border border-amber-100 p-4 rounded-xl bg-[#FAF8F5] space-y-2.5">
+      <div className="border border-amber-100 p-4 rounded-xl bg-[#F7F4EC] space-y-2.5">
         <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
           {lang === "fr" ? "CV (PDF, optionnel)" : "CV (PDF, optional)"}
         </span>
@@ -560,7 +563,7 @@ export default function ProfessionalProfileEditor({ lang, userId }: Professional
         <button
           type="submit"
           disabled={saving}
-          className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-6 py-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-50"
+          className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-6 py-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-50"
         >
           {saving ? (
             <>

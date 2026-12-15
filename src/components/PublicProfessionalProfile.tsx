@@ -19,8 +19,8 @@ import {
 } from "lucide-react";
 
 const AVAILABILITY_META: Record<string, { labelFR: string; labelEN: string; color: string }> = {
-  open_to_work: { labelFR: "Ouvert aux opportunités", labelEN: "Open to work", color: "#3E8467" },
-  employed: { labelFR: "En poste", labelEN: "Employed", color: "#E3A23D" },
+  open_to_work: { labelFR: "Ouvert aux opportunités", labelEN: "Open to work", color: "#3C8562" },
+  employed: { labelFR: "En poste", labelEN: "Employed", color: "#E8A317" },
   not_looking: { labelFR: "Ne cherche pas", labelEN: "Not looking", color: "#8A8478" },
 };
 
@@ -48,7 +48,7 @@ export default function PublicProfessionalProfile({ userId, lang }: PublicProfes
   const availability = profile ? AVAILABILITY_META[profile.availabilityStatus] : null;
 
   return (
-    <div className="min-h-screen bg-[#FBF7F0] flex flex-col">
+    <div className="min-h-screen bg-[#F5F1E6] flex flex-col">
       <header className="bg-white border-b border-amber-100/80 shadow-sm">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
           <a href="/" className="flex items-center gap-2.5">
@@ -100,10 +100,10 @@ export default function PublicProfessionalProfile({ userId, lang }: PublicProfes
             className="bg-white border border-amber-100 rounded-3xl shadow-sm overflow-hidden"
           >
             {/* Hero band */}
-            <div className="bg-gradient-to-br from-[#241611] via-[#7A3420] to-[#241611] p-6 sm:p-8 relative overflow-hidden">
-              <div className="absolute top-0 right-0 w-40 h-40 bg-[#E3A23D]/15 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
+            <div className="bg-gradient-to-br from-[#11211A] via-[#9A3B1F] to-[#11211A] p-6 sm:p-8 relative overflow-hidden">
+              <div className="absolute top-0 right-0 w-40 h-40 bg-[#E8A317]/15 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
               <div className="relative z-10 flex items-center gap-4">
-                <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-full bg-amber-50 border-2 border-[#E3A23D]/60 overflow-hidden flex items-center justify-center shadow-md">
+                <div className="w-16 h-16 sm:w-20 sm:h-20 shrink-0 rounded-full bg-amber-50 border-2 border-[#E8A317]/60 overflow-hidden flex items-center justify-center shadow-md">
                   {profile.avatarUrl ? (
                     <img src={profile.avatarUrl} alt={profile.fullName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                   ) : (
@@ -112,7 +112,7 @@ export default function PublicProfessionalProfile({ userId, lang }: PublicProfes
                 </div>
                 <div className="min-w-0">
                   <h1 className="text-white font-black text-lg sm:text-xl truncate">{profile.fullName}</h1>
-                  <p className="text-[#F2B355] font-bold text-sm mt-0.5 leading-snug break-words">{profile.headline}</p>
+                  <p className="text-[#F2B840] font-bold text-sm mt-0.5 leading-snug break-words">{profile.headline}</p>
                   {availability && (
                     <span
                       className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-1 rounded-full text-[10px] font-black uppercase tracking-wider text-white"
@@ -177,7 +177,7 @@ export default function PublicProfessionalProfile({ userId, lang }: PublicProfes
                         href={link.url}
                         target="_blank"
                         rel="noreferrer"
-                        className="flex items-center gap-1.5 bg-[#FAF8F5] border border-amber-200 hover:bg-amber-100/50 text-amber-950 text-xs font-bold px-3.5 py-2 rounded-xl transition-colors"
+                        className="flex items-center gap-1.5 bg-[#F7F4EC] border border-amber-200 hover:bg-amber-100/50 text-amber-950 text-xs font-bold px-3.5 py-2 rounded-xl transition-colors"
                       >
                         <ExternalLink className="w-3.5 h-3.5 text-amber-700" />
                         {link.label}
@@ -193,7 +193,7 @@ export default function PublicProfessionalProfile({ userId, lang }: PublicProfes
                   href={profile.cvSignedUrl}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-2 bg-[#245C46] hover:bg-[#3E8467] text-white font-bold text-xs px-4 py-3 rounded-xl transition-colors shadow-sm"
+                  className="inline-flex items-center gap-2 bg-[#1E5B40] hover:bg-[#3C8562] text-white font-bold text-xs px-4 py-3 rounded-xl transition-colors shadow-sm"
                 >
                   <Download className="w-4 h-4" />
                   {lang === "fr" ? "Télécharger le CV" : "Download CV"}
@@ -205,7 +205,7 @@ export default function PublicProfessionalProfile({ userId, lang }: PublicProfes
                 <div className="border-t border-amber-50 pt-5">
                   <a
                     href={`/?providerId=${userId}`}
-                    className="flex items-center justify-center gap-2 bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-4 py-3 rounded-xl transition-colors shadow-sm w-full sm:w-auto"
+                    className="flex items-center justify-center gap-2 bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl transition-colors shadow-sm w-full sm:w-auto"
                   >
                     <Star className="w-4 h-4" />
                     {lang === "fr" ? "Voir son profil de prestataire de services" : "View their service provider profile"}

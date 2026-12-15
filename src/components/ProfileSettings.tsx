@@ -225,7 +225,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                 type="button"
                 onClick={() => setActiveSettingsTab(tab.id)}
                 className={`flex-1 flex items-center justify-center gap-1.5 px-2.5 py-2.5 rounded-xl text-[10px] sm:text-[11px] font-black uppercase tracking-wide cursor-pointer transition-colors whitespace-nowrap ${
-                  isActive ? "bg-[#E3A23D] text-[#241611] shadow-sm" : "text-amber-900 hover:bg-amber-100/60"
+                  isActive ? "bg-[#E8A317] text-[#11211A] shadow-sm" : "text-amber-900 hover:bg-amber-100/60"
                 }`}
               >
                 <Icon className="w-3.5 h-3.5 shrink-0" />
@@ -310,7 +310,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                 type="text"
                 value={fullName}
                 onChange={(e) => setFullName(e.target.value)}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
               />
             </div>
             <div className="space-y-1.5">
@@ -320,7 +320,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
               <select
                 value={preferredLanguage}
                 onChange={(e) => setPreferredLanguage(e.target.value as "fr" | "en")}
-                className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
               >
                 <option value="fr">Français</option>
                 <option value="en">English</option>
@@ -337,7 +337,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
               value={bio}
               onChange={(e) => setBio(e.target.value)}
               placeholder={lang === "fr" ? "Parlez un peu de vous..." : "Tell us a bit about yourself..."}
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-serif"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-serif"
             />
           </div>
 
@@ -364,7 +364,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                       type="text"
                       value={businessName}
                       onChange={(e) => setBusinessName(e.target.value)}
-                      className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
+                      className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
                     />
                   </div>
 
@@ -376,7 +376,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                       rows={3}
                       value={descriptionFR}
                       onChange={(e) => setDescriptionFR(e.target.value)}
-                      className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-serif"
+                      className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-serif"
                     />
                   </div>
 
@@ -388,7 +388,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                       rows={3}
                       value={descriptionEN}
                       onChange={(e) => setDescriptionEN(e.target.value)}
-                      className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-serif"
+                      className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-serif"
                     />
                   </div>
 
@@ -401,7 +401,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                         type="number"
                         value={rateFCFA}
                         onChange={(e) => setRateFCFA(e.target.value)}
-                        className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
+                        className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
                       />
                     </div>
                     <div className="space-y-1.5">
@@ -411,7 +411,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                       <select
                         value={rateUnit}
                         onChange={(e) => setRateUnit(e.target.value)}
-                        className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
+                        className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none"
                       >
                         <option value="jour">Jour / Day</option>
                         <option value="heure">Heure / Hour</option>
@@ -436,7 +436,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                             className={`px-3 py-2 rounded-lg border text-[11px] font-bold cursor-pointer transition-all ${
                               isSelected
                                 ? "bg-amber-800 border-amber-800 text-white shadow-sm"
-                                : "bg-[#FAF8F5] border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
+                                : "bg-[#F7F4EC] border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
                             }`}
                           >
                             {l}
@@ -448,7 +448,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
 
                   {/* ID Card management */}
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-amber-50">
-                    <div className="border border-amber-100 p-4 rounded-xl bg-[#FAF8F5] text-center space-y-2.5">
+                    <div className="border border-amber-100 p-4 rounded-xl bg-[#F7F4EC] text-center space-y-2.5">
                       <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
                         {lang === "fr" ? "CNI Recto" : "ID Card (Front)"}
                       </span>
@@ -491,7 +491,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                       </div>
                     </div>
 
-                    <div className="border border-amber-100 p-4 rounded-xl bg-[#FAF8F5] text-center space-y-2.5">
+                    <div className="border border-amber-100 p-4 rounded-xl bg-[#F7F4EC] text-center space-y-2.5">
                       <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
                         {lang === "fr" ? "CNI Verso" : "ID Card (Back)"}
                       </span>
@@ -536,7 +536,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                   </div>
 
                   {/* CV / Resume */}
-                  <div className="border border-amber-100 p-4 rounded-xl bg-[#FAF8F5] space-y-2.5">
+                  <div className="border border-amber-100 p-4 rounded-xl bg-[#F7F4EC] space-y-2.5">
                     <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
                       {lang === "fr" ? "CV / Résumé (Optionnel)" : "CV / Resume (Optional)"}
                     </span>

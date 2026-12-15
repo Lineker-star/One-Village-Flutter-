@@ -5,8 +5,9 @@
 
 import React, { useState } from "react";
 import { ServiceCategory } from "../types.ts";
-import { BERTOUA_NEIGHBORHOODS } from "../data/bertouaData.ts";
 import { Sparkles, Loader2, X, AlertCircle } from "lucide-react";
+
+import { cityText, writableCityNeighborhoods, useActiveCity } from "../lib/city.ts";
 
 interface AddServiceModalProps {
   lang: "fr" | "en";
@@ -15,6 +16,7 @@ interface AddServiceModalProps {
 }
 
 export default function AddServiceModal({ lang, onClose, onSuccess }: AddServiceModalProps) {
+  useActiveCity(); // re-render when the city changes
   const [name, setName] = useState("");
   const [phone, setPhone] = useState("+237 ");
   const [category, setCategory] = useState<ServiceCategory>(ServiceCategory.AGRICULTURE);
@@ -32,11 +34,11 @@ export default function AddServiceModal({ lang, onClose, onSuccess }: AddService
   const t = {
     fr: {
       title: "Devenir Prestataire de services",
-      desc: "Rejoignez la communauté One Village à Bertoua et commencez à recevoir des demandes de travail.",
+      desc: `Rejoignez la communauté One Village à ${cityText(lang)} et commencez à recevoir des demandes de travail.`,
       nameLabel: "Nom complet",
       phoneLabel: "Numéro de téléphone (+237)",
       categoryLabel: "Catégorie d'activité",
-      neighborhoodLabel: "Votre quartier à Bertoua",
+      neighborhoodLabel: `Votre quartier à ${cityText(lang)}`,
       rateLabel: "Votre tarif (FCFA)",
       rateUnitLabel: "Par unité",
       descLabel: "Description de vos compétences",
@@ -49,11 +51,11 @@ export default function AddServiceModal({ lang, onClose, onSuccess }: AddService
     },
     en: {
       title: "Become a Service Provider",
-      desc: "Join the One Village community in Bertoua and start receiving service booking requests.",
+      desc: `Join the One Village community in ${cityText(lang)} and start receiving service booking requests.`,
       nameLabel: "Full Name",
       phoneLabel: "Phone Number (+237)",
       categoryLabel: "Activity Category",
-      neighborhoodLabel: "Your neighborhood in Bertoua",
+      neighborhoodLabel: `Your neighborhood in ${cityText(lang)}`,
       rateLabel: "Your rate (FCFA)",
       rateUnitLabel: "Per unit",
       descLabel: "Description of your skills",
@@ -200,7 +202,7 @@ export default function AddServiceModal({ lang, onClose, onSuccess }: AddService
                     onChange={(e) => setNeighborhoodId(e.target.value)}
                     className="w-full bg-amber-50/50 border border-amber-200 rounded-xl p-3 text-sm text-amber-950 focus:outline-none"
                   >
-                    {BERTOUA_NEIGHBORHOODS.map((nh) => (
+                    {writableCityNeighborhoods().map((nh) => (
                       <option key={nh.id} value={nh.id}>
                         {nh.name}
                       </option>

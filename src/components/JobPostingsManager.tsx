@@ -88,7 +88,7 @@ export default function JobPostingsManager({ lang, userId }: JobPostingsManagerP
         <button
           type="button"
           onClick={() => setMode({ kind: "create" })}
-          className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-[11px] px-3.5 py-2.5 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-sm shrink-0"
+          className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-[11px] px-3.5 py-2.5 rounded-xl flex items-center justify-center gap-1.5 cursor-pointer transition-colors shadow-sm shrink-0"
         >
           <Plus className="w-3.5 h-3.5" />
           {lang === "fr" ? "Publier une offre" : "Post a job"}
@@ -101,7 +101,7 @@ export default function JobPostingsManager({ lang, userId }: JobPostingsManagerP
           {lang === "fr" ? "Chargement..." : "Loading..."}
         </div>
       ) : postings.length === 0 ? (
-        <div className="text-center py-10 px-4 border border-dashed border-amber-200 rounded-2xl bg-[#FAF8F5]">
+        <div className="text-center py-10 px-4 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]">
           <Briefcase className="w-8 h-8 text-amber-800/30 mx-auto mb-2" />
           <p className="text-xs text-amber-800/80 font-serif">
             {lang === "fr" ? "Vous n'avez pas encore publié d'offre d'emploi." : "You haven't posted a job yet."}
@@ -112,7 +112,7 @@ export default function JobPostingsManager({ lang, userId }: JobPostingsManagerP
           {postings.map((p) => (
             <div
               key={p.id}
-              className="flex items-center gap-3 border border-amber-100 bg-[#FAF8F5]/50 rounded-xl p-3 hover:border-amber-200 hover:shadow-sm transition-all"
+              className="flex items-center gap-3 border border-amber-100 bg-[#F7F4EC]/50 rounded-xl p-3 hover:border-amber-200 hover:shadow-sm transition-all"
             >
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">

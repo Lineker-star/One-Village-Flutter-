@@ -1,0 +1,15 @@
+{
+  "appId": "site.onevillage.app",
+  "appName": "One Village",
+  "webDir": "dist",
+  "server": {
+    "url": "https://www.onevillage.site",
+    "cleartext": false,
+    "androidScheme": "https",
+    "allowNavigation": ["www.onevillage.site", "onevillage.site", "*.supabase.co", "accounts.google.com"]
+  },
+  "android": {
+    "backgroundColor": "#F5F1E6",
+    "allowMixedContent": false
+  }
+}

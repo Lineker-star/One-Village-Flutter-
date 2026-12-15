@@ -30,6 +30,8 @@ import {
   Bot,
 } from "lucide-react";
 
+import { cityText, useActiveCity } from "../lib/city.ts";
+
 interface AIGuideProps {
   onApplyPolishedDescription?: (text: string) => void;
   lang: "fr" | "en";
@@ -45,6 +47,7 @@ const localPhrases = [
 ];
 
 export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuideProps) {
+  useActiveCity(); // re-render when the city changes
   const [activeTab, setActiveTab] = useState<"translate" | "polish" | "pricing" | "chat" | "video">("chat");
   const [inputText, setInputText] = useState("");
   const [targetLang, setTargetLang] = useState("Gbaya");
@@ -297,8 +300,8 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
   const t = {
     fr: {
       title: "Assistant One Village",
-      subtitle: "Trouvez un service, traduisez une demande ou estimez un tarif à Bertoua",
-      chatPlaceholder: "Posez-moi une question sur Bertoua, les langues locales ou One Village...",
+      subtitle: `Trouvez un service, traduisez une demande ou estimez un tarif à ${cityText(lang)}`,
+      chatPlaceholder: `Posez-moi une question sur ${cityText(lang)}, les langues locales ou One Village...`,
       translatePlaceholder: "Entrez votre phrase en français ou anglais...",
       polishPlaceholder: "Décrivez votre service brièvement (ex: je lave le manioc, rapide, Mokolo, 3000f)...",
       pricingPlaceholder: "Quel service souhaitez-vous tarifer ? (ex: Moto-taxi, Maçon, Ménage...)",
@@ -316,20 +319,20 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
       thinking: "L'assistant réfléchit...",
       audioPrompt: "Écouter la prononciation locale (Phonétique)",
       unsupportedAudio: "Audio bientôt disponible pour ce dialecte spécifique !",
-      offlinePhrasesTitle: "Phrases courantes de Bertoua (Traduction Instantanée)",
+      offlinePhrasesTitle: `Phrases courantes de ${cityText(lang)} (Traduction Instantanée)`,
       listening: "Écoute en cours... parlez maintenant",
       voiceUnavailable: "La dictée vocale n'est pas activée sur ce navigateur.",
       videoTitle: "Recherche par Guide Vidéo",
       videoSubtitle: "Bientôt disponible (Phase post-lancement)",
-      videoDesc: "Enregistrez ou téléchargez une courte vidéo montrant votre panne ou votre besoin. Notre IA l'analysera pour vous proposer les meilleurs prestataires de Bertoua !",
+      videoDesc: `Enregistrez ou téléchargez une courte vidéo montrant votre panne ou votre besoin. Notre IA l'analysera pour vous proposer les meilleurs prestataires de ${cityText(lang)} !`,
       startVideo: "Activer la caméra",
       speakResponse: "Lire à voix haute",
       stopSpeech: "Arrêter la lecture"
     },
     en: {
       title: "One Village Assistant",
-      subtitle: "Find a service, translate a request, or estimate a fair price in Bertoua",
-      chatPlaceholder: "Ask me a question about Bertoua, local languages or One Village...",
+      subtitle: `Find a service, translate a request, or estimate a fair price in ${cityText(lang)}`,
+      chatPlaceholder: `Ask me a question about ${cityText(lang)}, local languages or One Village...`,
       translatePlaceholder: "Enter your sentence in English or French...",
       polishPlaceholder: "Describe your service briefly (e.g. I clear fields, fast work, Mokolo, 5000f)...",
       pricingPlaceholder: "What service do you want to price? (e.g. Moto-taxi, Mason, Housework...)",
@@ -347,12 +350,12 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
       thinking: "The assistant is thinking...",
       audioPrompt: "Listen to local pronunciation (Phonetic)",
       unsupportedAudio: "Audio coming soon for this specific dialect!",
-      offlinePhrasesTitle: "Common Bertoua Phrases (Instant Match)",
+      offlinePhrasesTitle: `Common ${cityText(lang)} Phrases (Instant Match)`,
       listening: "Listening... speak now",
       voiceUnavailable: "Voice recognition is not supported on this browser.",
       videoTitle: "Video Guide Search",
       videoSubtitle: "Coming Soon (Post-launch Phase)",
-      videoDesc: "Record or upload a short video showing your technical issue or project. Our AI will analyze it to suggest the best local providers in Bertoua!",
+      videoDesc: `Record or upload a short video showing your technical issue or project. Our AI will analyze it to suggest the best local providers in ${cityText(lang)}!`,
       startVideo: "Activate camera",
       speakResponse: "Read response aloud",
       stopSpeech: "Stop reading"
@@ -510,7 +513,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
   };
 
   return (
-    <div id="ai-guide-widget" className="bg-white/55 border border-[#E3A23D]/25 rounded-2xl p-6 shadow-xl overflow-hidden backdrop-blur-md">
+    <div id="ai-guide-widget" className="bg-white/55 border border-[#E8A317]/25 rounded-2xl p-6 shadow-xl overflow-hidden backdrop-blur-md">
       {/* AI availability banner: replaces the old silent failure where users typed, got no
           answer, and were left wondering why. Shown until the probe resolves, then only while
           the service is actually down. The offline phrasebook below still works without it. */}
@@ -580,7 +583,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
               }}
               className={`flex-initial sm:flex-1 flex items-center justify-center gap-1.5 py-2 px-2.5 rounded-lg text-[11px] sm:text-xs font-semibold whitespace-nowrap transition-all duration-150 hover:scale-[1.03] active:scale-[0.97] cursor-pointer ${
                 activeTab === tab
-                  ? "bg-[#E3A23D] text-[#241611] shadow-sm"
+                  ? "bg-[#E8A317] text-[#11211A] shadow-sm"
                   : "text-amber-800 hover:bg-amber-200/40"
               }`}
             >
@@ -653,8 +656,8 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                       </p>
                       <p className="text-xs text-amber-800/70 mt-1">
                         {lang === "fr"
-                          ? "Posez une question sur les services à Bertoua. Je me souviendrai de notre conversation."
-                          : "Ask about services in Bertoua. I'll remember our conversation."}
+                          ? `Posez une question sur les services à ${cityText(lang)}. Je me souviendrai de notre conversation.`
+                          : `Ask about services in ${cityText(lang)}. I'll remember our conversation.`}
                       </p>
                     </div>
                     <div className="flex flex-wrap justify-center gap-1.5 max-w-sm">
@@ -687,7 +690,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                         <div
                           className={`px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed shadow-sm ${
                             isUser
-                              ? "bg-[#E3A23D] text-[#241611] rounded-tr-sm"
+                              ? "bg-[#E8A317] text-[#11211A] rounded-tr-sm"
                               : "bg-white text-amber-950 border border-amber-100 rounded-tl-sm"
                           }`}
                         >
@@ -881,7 +884,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                   type="submit"
                   disabled={(activeTab === "chat" ? chatLoading : loading) || !inputText.trim()}
                   id="btn-ai-submit"
-                  className="p-2 bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] rounded-lg disabled:opacity-45 transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
+                  className="p-2 bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] rounded-lg disabled:opacity-45 transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
                 >
                   {(activeTab === "chat" ? chatLoading : loading) ? (
                     <Loader2 className="w-4 h-4 animate-spin" />
@@ -958,7 +961,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                         onApplyPolishedDescription(cleanText);
                       }
                     }}
-                    className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 hover:scale-105 active:scale-95 shadow-sm"
+                    className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium transition-all duration-150 hover:scale-105 active:scale-95 shadow-sm"
                   >
                     <FileText className="w-3.5 h-3.5" />
                     {t.applyBtn}

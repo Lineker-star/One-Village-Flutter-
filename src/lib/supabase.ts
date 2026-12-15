@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { getWritableCity } from "./city.ts";
 import { UserProfile, ServiceProvider, ServiceCategory, RealBooking, RealBookingStatus, RealPaymentMethod, ChatMessage, Review } from "../types.ts";
 
 const SUPABASE_URL = (import.meta as any).env?.VITE_SUPABASE_URL || "";
@@ -37,6 +38,8 @@ function mapDbProfileToUserProfile(row: any, email?: string | null): UserProfile
     // database — i.e. before 20260724000000_google_oauth_role_confirmation.sql has been applied —
     // rather than risk blocking every existing user behind a screen that shouldn't apply to them.
     roleConfirmed: row.role_confirmed !== false,
+    city: row.city || undefined,
+    neighborhood: row.neighborhood || undefined,
   };
 }
 
@@ -348,6 +351,12 @@ class MockSupabaseService {
 
 export const mockSupabase = new MockSupabaseService();
 
+// City to stamp on newly-created ads/jobs/companies: the active city, or Bertoua when the user is
+// browsing "All Cameroon" (a listing always belongs to one concrete place).
+function writableCity(): string {
+  return getWritableCity();
+}
+
 // Unified service API matching the real / mock capabilities seamlessly
 export const supabaseService = {
   isRealConnected(): boolean {
@@ -365,6 +374,8 @@ export const supabaseService = {
     phone?: string;
     role: "client" | "provider";
     preferredLanguage: "fr" | "en";
+    city?: string;
+    neighborhood?: string;
   }): Promise<{ success: boolean; user?: UserProfile; message: string; needsVerification?: boolean }> {
     if (!supabaseClient) {
       return { success: false, message: "Supabase n'est pas configuré. Contactez l'administrateur." };
@@ -379,6 +390,8 @@ export const supabaseService = {
             phone: params.phone || null,
             role: params.role,
             preferred_language: params.preferredLanguage,
+            city: params.city || null,
+            neighborhood: params.neighborhood || null,
           },
         },
       });
@@ -1042,6 +1055,8 @@ export const supabaseService = {
     if (profile.preferredLanguage !== undefined) dbPatch.preferred_language = profile.preferredLanguage;
     if (profile.avatarUrl !== undefined) dbPatch.avatar_url = profile.avatarUrl;
     if (profile.role !== undefined) dbPatch.role = profile.role;
+    if (profile.city !== undefined) dbPatch.city = profile.city;
+    if (profile.neighborhood !== undefined) dbPatch.neighborhood = profile.neighborhood;
 
     // profile.referredBy holds the short referral CODE the caller typed in (e.g. "OV-123"), not a
     // UUID — referred_by is a FK to another profile's id, so it must be resolved first. Throws
@@ -1491,6 +1506,7 @@ export const supabaseService = {
         description: input.description || null,
         industry: input.industry || null,
         neighborhood_id: input.neighborhoodId || null,
+        city: writableCity(),
         website: input.website || null,
         logo_url: input.logoUrl || null,
         cover_image_url: input.coverImageUrl || null,
@@ -1603,6 +1619,7 @@ export const supabaseService = {
     categoryNameEn: string | null;
     customCategory: string | null;
     neighborhoodId: string | null;
+    city: string;
     employmentType: "full_time" | "part_time" | "contract" | "gig";
     salaryRange: string | null;
     createdAt: string;
@@ -1611,7 +1628,7 @@ export const supabaseService = {
     const { data, error } = await supabaseClient
       .from("job_postings")
       .select(`
-        id, title, description, posted_by, neighborhood_id, employment_type, salary_range, created_at,
+        id, title, description, posted_by, neighborhood_id, city, employment_type, salary_range, created_at,
         custom_category,
         companies ( name, logo_url ),
         service_categories ( slug, name_fr, name_en )
@@ -1637,6 +1654,7 @@ export const supabaseService = {
         categoryNameEn: category?.name_en || null,
         customCategory: row.custom_category || null,
         neighborhoodId: row.neighborhood_id,
+        city: row.city || "Bertoua",
         employmentType: row.employment_type,
         salaryRange: row.salary_range,
         createdAt: row.created_at,
@@ -1842,6 +1860,7 @@ export const supabaseService = {
         category_id: input.categoryId,
         custom_category: input.customCategory || null,
         neighborhood_id: input.neighborhoodId || null,
+        city: writableCity(),
         employment_type: input.employmentType,
         salary_range: input.salaryRange || null,
       })
@@ -2154,6 +2173,7 @@ export const supabaseService = {
     categoryNameFr: string | null;
     categoryNameEn: string | null;
     neighborhoodId: string | null;
+    city: string;
     budgetProposed: number | null;
     urgency: "low" | "medium" | "high";
     status: "open" | "fulfilled" | "closed";
@@ -2163,7 +2183,7 @@ export const supabaseService = {
     const { data, error } = await supabaseClient
       .from("community_ads")
       .select(`
-        id, poster_id, title, description, neighborhood_id, budget_proposed, urgency, status, created_at,
+        id, poster_id, title, description, neighborhood_id, city, budget_proposed, urgency, status, created_at,
         profiles ( full_name, phone, whatsapp_number ),
         service_categories ( slug, name_fr, name_en )
       `)
@@ -2187,6 +2207,7 @@ export const supabaseService = {
         categoryNameFr: category?.name_fr || null,
         categoryNameEn: category?.name_en || null,
         neighborhoodId: row.neighborhood_id,
+        city: row.city || "Bertoua",
         budgetProposed: row.budget_proposed != null ? Number(row.budget_proposed) : null,
         urgency: row.urgency,
         status: row.status,
@@ -2215,6 +2236,7 @@ export const supabaseService = {
         description: input.description,
         category_id: input.categoryId,
         neighborhood_id: input.neighborhoodId || null,
+        city: writableCity(),
         budget_proposed: input.budgetProposed,
         urgency: input.urgency,
       })

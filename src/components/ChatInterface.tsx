@@ -382,7 +382,7 @@ const handleSendMessage = async (e: React.FormEvent) => {
           onChange={(e) => setInputText(e.target.value)}
           placeholder={`${t.placeholder} ${provider.name}...`}
           disabled={loadingHistory}
-          className="flex-1 bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 placeholder-amber-900/35 focus:outline-none focus:ring-1.5 focus:ring-amber-700 disabled:opacity-50"
+          className="flex-1 bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 placeholder-amber-900/35 focus:outline-none focus:ring-1.5 focus:ring-amber-700 disabled:opacity-50"
         />
 
         <button

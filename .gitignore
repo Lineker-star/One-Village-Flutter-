@@ -8,3 +8,9 @@ coverage/
 *.log
 .env*
 !.env.example
+
+# Android release signing key (never commit)
+android-signing/
+*.p12
+*.jks
+*.keystore

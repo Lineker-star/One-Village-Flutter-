@@ -10,6 +10,8 @@ import fallbackPlumber from "../assets/images/misc/Plumbers 2.jpg";
 import fallbackTvRepairer from "../assets/images/misc/TV repairer.jpg";
 import fallbackTrashCollector from "../assets/images/misc/Trash collectors.jpg";
 
+import { cityText, useActiveCity } from "../lib/city.ts";
+
 // Item 3: last-resort visual for a real, approved provider who never uploaded a banner/avatar —
 // picked per-provider (via a stable hash of their id) so the fallback rotation still varies image
 // to image. These used to be generic Unsplash stock photos with no connection to Bertoua or the
@@ -76,6 +78,7 @@ export default function PromotedAdsCarousel({
   realProviders,
   onViewProviderProfile,
 }: PromotedAdsCarouselProps) {
+  useActiveCity(); // re-render when the city changes
   const [paidAds, setPaidAds] = useState<PromotedAd[]>([]);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -288,8 +291,8 @@ export default function PromotedAdsCarousel({
 
         <p className="text-xs sm:text-sm text-amber-100 font-serif leading-relaxed line-clamp-2">
           {lang === "fr"
-            ? `Découvrez les services exceptionnels et tarifs compétitifs de ${activeAd.providerName} à Bertoua. Cliquez pour consulter son profil complet et réserver !`
-            : `Discover top quality local services and competitive rates by ${activeAd.providerName} in Bertoua. Click to view full profile and book now!`}
+            ? `Découvrez les services exceptionnels et tarifs compétitifs de ${activeAd.providerName} à ${cityText(lang)}. Cliquez pour consulter son profil complet et réserver !`
+            : `Discover top quality local services and competitive rates by ${activeAd.providerName} in ${cityText(lang)}. Click to view full profile and book now!`}
         </p>
       </div>
 

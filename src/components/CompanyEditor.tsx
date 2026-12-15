@@ -6,7 +6,6 @@
 import React, { useState, useEffect, useRef } from "react";
 import { motion } from "motion/react";
 import { supabaseService } from "../lib/supabase.ts";
-import { BERTOUA_NEIGHBORHOODS } from "../data/bertouaData.ts";
 import {
   Building2,
   Upload,
@@ -18,6 +17,9 @@ import {
   Link as LinkIcon,
   X,
 } from "lucide-react";
+
+import { cityText, writableCityNeighborhoods, useActiveCity } from "../lib/city.ts";
+import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
 
 const IMAGE_ACCEPT = "image/jpeg,image/jpg,image/png,image/webp,image/heic,image/heif,.heic,.heif";
 
@@ -45,6 +47,7 @@ interface CompanyEditorProps {
 }
 
 export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCancel, onDeleted }: CompanyEditorProps) {
+  useActiveCity(); // re-render when the city changes
   const isEditing = !!companyId;
   const [loading, setLoading] = useState(isEditing);
   const [loadError, setLoadError] = useState(false);
@@ -105,7 +108,7 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
         } else {
           setIndustry(record.industry);
         }
-        const knownNeighborhood = BERTOUA_NEIGHBORHOODS.some((n) => n.id === record.neighborhoodId);
+        const knownNeighborhood = ALL_NEIGHBORHOODS.some((n) => n.id === record.neighborhoodId);
         if (record.neighborhoodId && !knownNeighborhood) {
           setUseFreeTextNeighborhood(true);
           setNeighborhoodFreeText(record.neighborhoodId);
@@ -277,7 +280,7 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
         <label className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
           {lang === "fr" ? "Image de couverture" : "Cover Image"}
         </label>
-        <div className="h-28 sm:h-36 bg-[#FAF8F5] border border-amber-200 rounded-xl overflow-hidden flex items-center justify-center relative">
+        <div className="h-28 sm:h-36 bg-[#F7F4EC] border border-amber-200 rounded-xl overflow-hidden flex items-center justify-center relative">
           {coverFile ? (
             <img src={URL.createObjectURL(coverFile)} alt="cover" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
           ) : coverUrl && !removeCover ? (
@@ -319,7 +322,7 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
 
       {/* Logo + Name */}
       <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
-        <div className="w-20 h-20 shrink-0 bg-[#FAF8F5] border border-amber-200 rounded-2xl flex items-center justify-center overflow-hidden">
+        <div className="w-20 h-20 shrink-0 bg-[#F7F4EC] border border-amber-200 rounded-2xl flex items-center justify-center overflow-hidden">
           {logoFile ? (
             <img src={URL.createObjectURL(logoFile)} alt="logo" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
           ) : logoUrl && !removeLogo ? (
@@ -368,8 +371,8 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
           value={name}
           onChange={(e) => { setName(e.target.value); if (fieldErrors.name) setFieldErrors({}); }}
           placeholder={lang === "fr" ? "ex: Menuiserie de l'Est" : "ex: East Region Carpentry"}
-          className={`w-full bg-[#FAF8F5] border rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 ${
-            fieldErrors.name ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E3A23D]"
+          className={`w-full bg-[#F7F4EC] border rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 ${
+            fieldErrors.name ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E8A317]"
           }`}
         />
         {fieldErrors.name && <p className="text-[11px] text-red-700 font-bold mt-1">{fieldErrors.name}</p>}
@@ -384,7 +387,7 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder={lang === "fr" ? "Décrivez votre entreprise..." : "Describe your company..."}
-          className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D] font-serif"
+          className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317] font-serif"
         />
       </div>
 
@@ -404,7 +407,7 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
                 setIndustry(e.target.value);
               }
             }}
-            className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-3 py-3 text-xs text-amber-950 focus:outline-none"
+            className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-3 text-xs text-amber-950 focus:outline-none"
           >
             <option value="">{lang === "fr" ? "-- Choisir --" : "-- Select --"}</option>
             {INDUSTRIES.map((ind) => (
@@ -419,14 +422,14 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
               value={industry}
               onChange={(e) => setIndustry(e.target.value)}
               placeholder={lang === "fr" ? "Précisez le secteur" : "Specify industry"}
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none mt-2"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none mt-2"
             />
           )}
         </div>
 
         <div className="space-y-1.5">
           <label className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
-            {lang === "fr" ? "Quartier de Bertoua" : "Bertoua Neighborhood"}
+            {lang === "fr" ? `Quartier de ${cityText(lang)}` : `${cityText(lang)} Neighborhood`}
           </label>
           <select
             value={useFreeTextNeighborhood ? "OTHER" : neighborhoodId}
@@ -438,9 +441,9 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
                 setNeighborhoodId(e.target.value);
               }
             }}
-            className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-3 py-3 text-xs text-amber-950 focus:outline-none"
+            className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-3 text-xs text-amber-950 focus:outline-none"
           >
-            {BERTOUA_NEIGHBORHOODS.map((nh) => (
+            {writableCityNeighborhoods().map((nh) => (
               <option key={nh.id} value={nh.id}>
                 {nh.name}
               </option>
@@ -453,7 +456,7 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
               value={neighborhoodFreeText}
               onChange={(e) => setNeighborhoodFreeText(e.target.value)}
               placeholder={lang === "fr" ? "Nom du quartier" : "Neighborhood name"}
-              className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none mt-2"
+              className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs text-amber-950 focus:outline-none mt-2"
             />
           )}
         </div>
@@ -468,7 +471,7 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
           value={website}
           onChange={(e) => setWebsite(e.target.value)}
           placeholder="https://..."
-          className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D]"
+          className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317]"
         />
       </div>
 
@@ -484,19 +487,19 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
             value={socialLabelInput}
             onChange={(e) => setSocialLabelInput(e.target.value)}
             placeholder={lang === "fr" ? "ex: Facebook, Instagram..." : "ex: Facebook, Instagram..."}
-            className="bg-[#FAF8F5] border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D]"
+            className="bg-[#F7F4EC] border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317]"
           />
           <input
             type="url"
             value={socialUrlInput}
             onChange={(e) => setSocialUrlInput(e.target.value)}
             placeholder="https://..."
-            className="bg-[#FAF8F5] border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E3A23D]"
+            className="bg-[#F7F4EC] border border-amber-200 rounded-xl px-3.5 py-2.5 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-[#E8A317]"
           />
           <button
             type="button"
             onClick={addSocialLink}
-            className="px-4 py-2.5 bg-[#245C46] hover:bg-[#3E8467] text-white font-bold text-xs rounded-xl cursor-pointer transition-colors shrink-0"
+            className="px-4 py-2.5 bg-[#1E5B40] hover:bg-[#3C8562] text-white font-bold text-xs rounded-xl cursor-pointer transition-colors shrink-0"
           >
             <Plus className="w-3.5 h-3.5" />
           </button>
@@ -504,7 +507,7 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
         {socialLinks.length > 0 && (
           <div className="space-y-1.5 pt-1">
             {socialLinks.map((link, idx) => (
-              <div key={idx} className="flex items-center justify-between gap-2 bg-[#FAF8F5] border border-amber-100 rounded-xl px-3.5 py-2 text-xs">
+              <div key={idx} className="flex items-center justify-between gap-2 bg-[#F7F4EC] border border-amber-100 rounded-xl px-3.5 py-2 text-xs">
                 {/* Part C fix: a long unbroken URL has no spaces to wrap on — without min-w-0 +
                     break-all, it forced this flex row past the screen width on narrow viewports. */}
                 <span className="font-bold text-amber-950 min-w-0 break-words">
@@ -547,7 +550,7 @@ export default function CompanyEditor({ lang, ownerId, companyId, onSaved, onCan
         <button
           type="submit"
           disabled={saving}
-          className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-6 py-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-50"
+          className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-6 py-3 rounded-xl flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-sm disabled:opacity-50"
         >
           {saving ? (
             <>

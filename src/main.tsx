@@ -6,6 +6,10 @@ import OfflineBanner from './components/OfflineBanner.tsx';
 import {isMedianApp} from './lib/platform.ts';
 import {useAppLifecycle} from './hooks/useAppLifecycle.ts';
 import './index.css';
+import {installCityHeaderOnFetch} from './lib/city.ts';
+
+// Every /api/* call carries the user's active city so the assistant answers for the right town.
+installCityHeaderOnFetch();
 
 // Rendered as a true sibling of <App/> at the actual React root, not from inside App itself — App
 // has several mutually-exclusive early returns (session-check blank frame, landing page, standalone

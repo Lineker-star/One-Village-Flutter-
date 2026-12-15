@@ -6,7 +6,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { motion } from "motion/react";
 import { supabaseService } from "../lib/supabase.ts";
-import { BERTOUA_NEIGHBORHOODS } from "../data/bertouaData.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 import JobPostingEditor from "./JobPostingEditor.tsx";
 import {
@@ -19,6 +18,9 @@ import {
   X,
   Loader2,
 } from "lucide-react";
+
+import { cityText, writableCityNeighborhoods, useActiveCity } from "../lib/city.ts";
+import { ALL_NEIGHBORHOODS, ALL_CITIES, sameCity } from "../data/cameroonCities.ts";
 
 const EMPLOYMENT_TYPE_LABELS: Record<string, { labelFR: string; labelEN: string }> = {
   full_time: { labelFR: "Temps plein", labelEN: "Full-time" },
@@ -33,6 +35,7 @@ interface JobsBrowsePageProps {
 }
 
 export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePageProps) {
+  const activeCity = useActiveCity();
   const [loading, setLoading] = useState(true);
   const [jobs, setJobs] = useState<Awaited<ReturnType<typeof supabaseService.getOpenJobPostings>>>([]);
   const [categories, setCategories] = useState<Array<{ id: number; slug: string; nameFr: string; nameEn: string }>>([]);
@@ -56,12 +59,13 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
 
   const filteredJobs = useMemo(() => {
     return jobs.filter((j) => {
+      if (activeCity !== ALL_CITIES && !sameCity(j.city, activeCity)) return false;
       if (filterCategory !== "ALL" && j.categorySlug !== filterCategory) return false;
       if (filterNeighborhood !== "ALL" && j.neighborhoodId !== filterNeighborhood) return false;
       if (filterEmploymentType !== "ALL" && j.employmentType !== filterEmploymentType) return false;
       return true;
     });
-  }, [jobs, filterCategory, filterNeighborhood, filterEmploymentType]);
+  }, [jobs, filterCategory, filterNeighborhood, filterEmploymentType, activeCity]);
 
   return (
     <div className="space-y-6">
@@ -73,14 +77,14 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
           </h3>
           <p className="text-xs text-amber-800 mt-1 max-w-xl">
             {lang === "fr"
-              ? "Parcourez les offres d'emploi publiées par les habitants et entreprises de Bertoua."
-              : "Browse job openings posted by Bertoua residents and businesses."}
+              ? `Parcourez les offres d'emploi publiées par les habitants et entreprises de ${cityText(lang)}.`
+              : `Browse job openings posted by ${cityText(lang)} residents and businesses.`}
           </p>
         </div>
         {currentUserId && (
           <button
             onClick={() => setShowPostModal(true)}
-            className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-2 transition-colors cursor-pointer shadow-sm shrink-0"
+            className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-2 transition-colors cursor-pointer shadow-sm shrink-0"
           >
             <PlusCircle className="w-4 h-4" />
             {lang === "fr" ? "Publier une Offre d'Emploi" : "Post a Job"}
@@ -108,7 +112,7 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
           className="bg-white border border-amber-200 rounded-xl px-3.5 py-3 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
         >
           <option value="ALL">{lang === "fr" ? "Tous les quartiers" : "All neighborhoods"}</option>
-          {BERTOUA_NEIGHBORHOODS.map((n) => (
+          {writableCityNeighborhoods().map((n) => (
             <option key={n.id} value={n.id}>
               {n.name}
             </option>
@@ -143,7 +147,7 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
           {filteredJobs.map((job, idx) => {
             const employmentLabel = EMPLOYMENT_TYPE_LABELS[job.employmentType];
             const neighborhoodName = job.neighborhoodId
-              ? BERTOUA_NEIGHBORHOODS.find((n) => n.id === job.neighborhoodId)?.name || toTitleCase(job.neighborhoodId)
+              ? ALL_NEIGHBORHOODS.find((n) => n.id === job.neighborhoodId)?.name || toTitleCase(job.neighborhoodId)
               : null;
             return (
               <motion.a
@@ -160,7 +164,7 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
               >
                 <div className="flex items-start justify-between gap-3">
                   <h4 className="font-bold text-amber-950 text-sm leading-snug">{job.title}</h4>
-                  <span className="bg-[#E3A23D]/15 text-[#7A3420] text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-full shrink-0">
+                  <span className="bg-[#E8A317]/15 text-[#9A3B1F] text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-full shrink-0">
                     {lang === "fr" ? employmentLabel?.labelFR : employmentLabel?.labelEN}
                   </span>
                 </div>
@@ -219,8 +223,8 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
               </h3>
               <p className="text-xs text-amber-800 mb-3">
                 {lang === "fr"
-                  ? "Décrivez le poste à pourvoir pour la communauté de Bertoua."
-                  : "Describe the open position for the Bertoua community."}
+                  ? `Décrivez le poste à pourvoir pour la communauté de ${cityText(lang)}.`
+                  : `Describe the open position for the ${cityText(lang)} community.`}
               </p>
               {currentUserId && (
                 <JobPostingEditor

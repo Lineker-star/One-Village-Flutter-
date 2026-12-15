@@ -6,7 +6,6 @@
 import React, { useState, useEffect } from "react";
 import { motion } from "motion/react";
 import { supabaseService } from "../lib/supabase.ts";
-import { BERTOUA_NEIGHBORHOODS } from "../data/bertouaData.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 import CompanyEditor from "./CompanyEditor.tsx";
 import brandLogo from "../assets/images/one_village_logo_1784027088635.jpg";
@@ -23,6 +22,9 @@ import {
   Clock,
 } from "lucide-react";
 
+import { useActiveCity } from "../lib/city.ts";
+import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
+
 const EMPLOYMENT_TYPE_LABELS: Record<string, { labelFR: string; labelEN: string }> = {
   full_time: { labelFR: "Temps plein", labelEN: "Full-time" },
   part_time: { labelFR: "Temps partiel", labelEN: "Part-time" },
@@ -37,6 +39,7 @@ interface PublicCompanyPageProps {
 }
 
 export default function PublicCompanyPage({ companyId, lang, currentUserId }: PublicCompanyPageProps) {
+  useActiveCity(); // re-render when the city changes
   const [loading, setLoading] = useState(true);
   const [company, setCompany] = useState<Awaited<ReturnType<typeof supabaseService.getPublicCompany>>>(null);
   const [openJobs, setOpenJobs] = useState<Awaited<ReturnType<typeof supabaseService.getCompanyOpenJobPostings>>>([]);
@@ -86,7 +89,7 @@ export default function PublicCompanyPage({ companyId, lang, currentUserId }: Pu
   };
 
   return (
-    <div className="min-h-screen bg-[#FBF7F0] flex flex-col">
+    <div className="min-h-screen bg-[#F5F1E6] flex flex-col">
       <header className="bg-white border-b border-amber-100/80 shadow-sm">
         <div className="max-w-3xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
           <a href="/" className="flex items-center gap-2.5">
@@ -150,7 +153,7 @@ export default function PublicCompanyPage({ companyId, lang, currentUserId }: Pu
           >
             {/* Cover + logo, lightweight Facebook/LinkedIn-style page header */}
             <div className="relative">
-              <div className="h-40 sm:h-56 bg-gradient-to-br from-[#241611] via-[#7A3420] to-[#241611] overflow-hidden">
+              <div className="h-40 sm:h-56 bg-gradient-to-br from-[#11211A] via-[#9A3B1F] to-[#11211A] overflow-hidden">
                 {company.coverImageUrl && (
                   <img src={company.coverImageUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
                 )}
@@ -189,14 +192,14 @@ export default function PublicCompanyPage({ companyId, lang, currentUserId }: Pu
                 <h1 className="font-black text-amber-950 text-lg sm:text-xl">{company.name}</h1>
                 <div className="flex flex-wrap items-center gap-2 mt-1.5">
                   {company.industry && (
-                    <span className="bg-[#E3A23D]/15 text-[#7A3420] text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full">
+                    <span className="bg-[#E8A317]/15 text-[#9A3B1F] text-[10px] font-black uppercase tracking-wider px-2.5 py-1 rounded-full">
                       {company.industry}
                     </span>
                   )}
                   {company.neighborhoodId && (
                     <span className="flex items-center gap-1 text-[11px] text-amber-800 font-medium">
                       <MapPin className="w-3.5 h-3.5" />
-                      {BERTOUA_NEIGHBORHOODS.find((n) => n.id === company.neighborhoodId)?.name || toTitleCase(company.neighborhoodId)}
+                      {ALL_NEIGHBORHOODS.find((n) => n.id === company.neighborhoodId)?.name || toTitleCase(company.neighborhoodId)}
                     </span>
                   )}
                 </div>
@@ -213,7 +216,7 @@ export default function PublicCompanyPage({ companyId, lang, currentUserId }: Pu
                       href={company.website}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center gap-1.5 bg-[#FAF8F5] border border-amber-200 hover:bg-amber-100/50 text-amber-950 text-xs font-bold px-3.5 py-2 rounded-xl transition-colors"
+                      className="flex items-center gap-1.5 bg-[#F7F4EC] border border-amber-200 hover:bg-amber-100/50 text-amber-950 text-xs font-bold px-3.5 py-2 rounded-xl transition-colors"
                     >
                       <Globe className="w-3.5 h-3.5 text-amber-700" />
                       {lang === "fr" ? "Site Web" : "Website"}
@@ -225,7 +228,7 @@ export default function PublicCompanyPage({ companyId, lang, currentUserId }: Pu
                       href={link.url}
                       target="_blank"
                       rel="noreferrer"
-                      className="flex items-center gap-1.5 bg-[#FAF8F5] border border-amber-200 hover:bg-amber-100/50 text-amber-950 text-xs font-bold px-3.5 py-2 rounded-xl transition-colors"
+                      className="flex items-center gap-1.5 bg-[#F7F4EC] border border-amber-200 hover:bg-amber-100/50 text-amber-950 text-xs font-bold px-3.5 py-2 rounded-xl transition-colors"
                     >
                       <LinkIcon className="w-3.5 h-3.5 text-amber-700" />
                       {link.label}
@@ -245,7 +248,7 @@ export default function PublicCompanyPage({ companyId, lang, currentUserId }: Pu
                   {lang === "fr" ? `Offres d'emploi (${openJobs.length})` : `Job Openings (${openJobs.length})`}
                 </h3>
                 {openJobs.length === 0 ? (
-                  <div className="text-center py-8 border border-dashed border-amber-200 rounded-2xl bg-[#FAF8F5]">
+                  <div className="text-center py-8 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]">
                     <p className="text-xs text-amber-800/70 font-serif italic">
                       {lang === "fr" ? "Aucune offre pour le moment" : "No openings yet"}
                     </p>
@@ -255,7 +258,7 @@ export default function PublicCompanyPage({ companyId, lang, currentUserId }: Pu
                     {openJobs.map((job) => {
                       const employmentLabel = EMPLOYMENT_TYPE_LABELS[job.employmentType];
                       const neighborhoodName = job.neighborhoodId
-                        ? BERTOUA_NEIGHBORHOODS.find((n) => n.id === job.neighborhoodId)?.name || toTitleCase(job.neighborhoodId)
+                        ? ALL_NEIGHBORHOODS.find((n) => n.id === job.neighborhoodId)?.name || toTitleCase(job.neighborhoodId)
                         : null;
                       return (
                         <a
@@ -263,7 +266,7 @@ export default function PublicCompanyPage({ companyId, lang, currentUserId }: Pu
                           href={`/job/${job.id}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="flex items-center justify-between gap-3 bg-[#FAF8F5] border border-amber-100 hover:border-amber-200 hover:shadow-sm rounded-xl px-4 py-3 transition-all"
+                          className="flex items-center justify-between gap-3 bg-[#F7F4EC] border border-amber-100 hover:border-amber-200 hover:shadow-sm rounded-xl px-4 py-3 transition-all"
                         >
                           <div className="min-w-0">
                             <p className="font-bold text-amber-950 text-xs truncate">{job.title}</p>

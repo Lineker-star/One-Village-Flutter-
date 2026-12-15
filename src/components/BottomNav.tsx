@@ -39,14 +39,14 @@ export default function BottomNav({ lang, active, onNavigate, onAI, onOffer }: B
   const fr = lang === "fr";
 
   const left: NavItem[] = [
-    { key: "ai", label: fr ? "Assistant" : "Assistant", icon: Sparkles },
-    { key: "dashboard", label: fr ? "Compte" : "Account", icon: LayoutDashboard },
+    { key: "browse", label: fr ? "Accueil" : "Home", icon: Store },
     { key: "jobs", label: fr ? "Emplois" : "Jobs", icon: Briefcase },
+    { key: "ads", label: fr ? "Annonces" : "Requests", icon: Megaphone },
   ];
   const right: NavItem[] = [
-    { key: "browse", label: "Services", icon: Store },
-    { key: "professionals", label: fr ? "Profils" : "Pros", icon: Users },
-    { key: "ads", label: fr ? "Annonces" : "Ads", icon: Megaphone },
+    { key: "professionals", label: fr ? "Talents" : "Talent", icon: Users },
+    { key: "ai", label: fr ? "Assistant" : "Assistant", icon: Sparkles },
+    { key: "dashboard", label: fr ? "Compte" : "Account", icon: LayoutDashboard },
   ];
 
   const renderItem = (item: NavItem) => {
@@ -64,25 +64,21 @@ export default function BottomNav({ lang, active, onNavigate, onAI, onOffer }: B
         <span
           className={`relative flex items-center justify-center w-9 h-9 rounded-2xl transition-all duration-200 ${
             isActive
-              ? "bg-amber-100 text-amber-800"
-              : "text-amber-700/65 group-hover:text-amber-900 group-hover:bg-amber-50"
+              ? "bg-amber-950 text-[#F2B840]"
+              : "text-amber-800/60 group-hover:text-amber-950 group-hover:bg-amber-100/70"
           }`}
         >
           <Icon className="w-[21px] h-[21px]" strokeWidth={isActive ? 2.4 : 2} />
         </span>
         <span
-          className={`text-[9px] font-semibold leading-none max-w-[62px] truncate transition-colors ${
-            isActive ? "text-amber-950" : "text-amber-800/55 group-hover:text-amber-900"
+          className={`text-[10px] font-semibold leading-none max-w-[62px] truncate transition-colors ${
+            isActive ? "text-amber-950" : "text-amber-800/60 group-hover:text-amber-950"
           }`}
         >
           {item.label}
         </span>
         {/* Active indicator dot */}
-        <span
-          className={`absolute -top-0.5 h-1 w-1 rounded-full bg-amber-600 transition-opacity ${
-            isActive ? "opacity-100" : "opacity-0"
-          }`}
-        />
+
       </button>
     );
   };
@@ -93,7 +89,7 @@ export default function BottomNav({ lang, active, onNavigate, onAI, onOffer }: B
       className="fixed inset-x-0 bottom-0 z-40 lg:bottom-4 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:w-auto"
     >
       <div
-        className="bg-white/95 backdrop-blur-xl border-t border-amber-100 shadow-[0_-6px_24px_-6px_rgba(8,16,38,0.14)] lg:rounded-full lg:border lg:border-amber-100 lg:shadow-2xl px-1.5 pt-1.5 lg:px-3 lg:py-1.5"
+        className="bg-[#FBF9F3]/95 backdrop-blur-xl border-t border-amber-900/10 shadow-[0_-6px_24px_-10px_rgba(17,33,26,0.18)] lg:rounded-full lg:border lg:border-amber-900/10 lg:shadow-2xl px-1.5 pt-1.5 lg:px-3 lg:py-1.5"
         style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 6px)" }}
       >
         <div className="flex items-end justify-between gap-0.5 lg:gap-1">
@@ -105,7 +101,7 @@ export default function BottomNav({ lang, active, onNavigate, onAI, onOffer }: B
               type="button"
               onClick={onOffer}
               aria-label={fr ? "Proposer un service" : "Offer a service"}
-              className="-mt-6 lg:-mt-7 flex h-14 w-14 lg:h-[58px] lg:w-[58px] items-center justify-center rounded-full bg-gradient-to-br from-amber-500 to-amber-700 text-white shadow-lg ring-4 ring-white active:scale-95 transition-transform duration-150"
+              className="-mt-6 lg:-mt-7 flex h-14 w-14 lg:h-[58px] lg:w-[58px] items-center justify-center rounded-full bg-[#E8A317] hover:bg-[#F2B840] text-amber-950 shadow-[0_8px_20px_-6px_rgba(232,163,23,0.7)] ring-4 ring-[#FBF9F3] active:scale-95 transition-all duration-150"
             >
               <Plus className="h-7 w-7 lg:h-8 lg:w-8" strokeWidth={2.6} />
             </button>

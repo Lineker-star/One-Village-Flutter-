@@ -46,7 +46,7 @@ export default function LaunchSplash({ onComplete, lang = "fr" }: LaunchSplashPr
         <motion.div
           key="launch-splash"
           className="fixed inset-0 z-[9999] overflow-hidden"
-          style={{ background: "linear-gradient(160deg,#FBF7F0 0%,#F6EFE3 55%,#F3E9D7 100%)" }}
+          style={{ background: "linear-gradient(160deg,#F5F1E6 0%,#F1EBDC 55%,#EEE5D1 100%)" }}
           initial={{ opacity: 1 }}
           exit={
             reduce
@@ -58,7 +58,7 @@ export default function LaunchSplash({ onComplete, lang = "fr" }: LaunchSplashPr
           <motion.div
             aria-hidden
             className="absolute -top-24 -left-24 w-[420px] h-[420px] rounded-full blur-3xl"
-            style={{ background: "radial-gradient(circle, rgba(227,162,61,0.20), rgba(227,162,61,0) 70%)" }}
+            style={{ background: "radial-gradient(circle, rgba(232,163,23,0.20), rgba(232,163,23,0) 70%)" }}
             animate={reduce ? undefined : { x: [0, 40, 0], y: [0, 30, 0] }}
             transition={{ duration: 9, repeat: Infinity, ease: "easeInOut" }}
           />
@@ -77,7 +77,7 @@ export default function LaunchSplash({ onComplete, lang = "fr" }: LaunchSplashPr
               <motion.div
                 aria-hidden
                 className="absolute inset-0 -m-10 rounded-full pointer-events-none"
-                style={{ background: "radial-gradient(circle, rgba(227,162,61,0.45) 0%, rgba(227,162,61,0) 70%)" }}
+                style={{ background: "radial-gradient(circle, rgba(232,163,23,0.45) 0%, rgba(232,163,23,0) 70%)" }}
                 initial={{ opacity: 0, scale: 0.4 }}
                 animate={reduce ? { opacity: 0 } : { opacity: [0, 0.9, 0.25], scale: [0.4, 1.5, 2] }}
                 transition={{ duration: 1.2, times: [0, 0.4, 1], ease: "easeOut" }}

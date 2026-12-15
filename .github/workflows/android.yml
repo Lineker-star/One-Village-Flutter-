@@ -1,0 +1,100 @@
+name: Android APK
+
+# Builds the installable One Village Android app (Capacitor shell around https://www.onevillage.site)
+# and publishes it to the rolling "android-latest" GitHub release. The website's download button
+# points at /download/android, which redirects to that release asset (see vercel.json).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "android/**"
+      - "assets/**"
+      - "capacitor.config.json"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install dependencies
+        run: npm ci
+
+      # The app loads the live site (server.url), so the bundled web dir only needs to exist.
+      - name: Prepare web dir
+        run: |
+          mkdir -p dist
+          [ -f dist/index.html ] || echo '<!doctype html><meta http-equiv="refresh" content="0;url=https://www.onevillage.site">' > dist/index.html
+
+      - name: Generate launcher icons & splash
+        run: |
+          npx --yes @capacitor/assets@3 generate --android \
+            --iconBackgroundColor "#F5F1E6" --iconBackgroundColorDark "#0C1F16" \
+            --splashBackgroundColor "#F5F1E6" --splashBackgroundColorDark "#0C1F16" || echo "asset generation skipped"
+
+      - name: Sync Capacitor
+        run: npx cap sync android
+
+      - name: Restore signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+            echo "Signing with release key"
+          else
+            echo "No ANDROID_KEYSTORE_BASE64 secret - building with the debug key"
+          fi
+
+      - name: Build APK
+        working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: "2.0.${{ github.run_number }}"
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon --stacktrace
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/OneVillage.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OneVillage-apk
+          path: OneVillage.apk
+
+      - name: Publish to android-latest release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: android-latest
+          name: "One Village for Android (latest)"
+          body: |
+            Install One Village on Android:
+            1. Download **OneVillage.apk** below (or from https://www.onevillage.site/download/android).
+            2. Open it and allow "Install unknown apps" for your browser when asked.
+            3. Launch One Village from your home screen.
+
+            Build ${{ github.run_number }} from ${{ github.sha }}.
+          files: OneVillage.apk
+          make_latest: true

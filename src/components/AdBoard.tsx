@@ -6,7 +6,6 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion } from "motion/react";
 import { ServiceProvider, UserProfile } from "../types.ts";
-import { BERTOUA_NEIGHBORHOODS } from "../data/bertouaData.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 import { supabaseService } from "../lib/supabase.ts";
 import ChatInterface from "./ChatInterface.tsx";
@@ -25,6 +24,9 @@ import {
   Trash2,
 } from "lucide-react";
 
+import { cityText, writableCityNeighborhoods, useActiveCity } from "../lib/city.ts";
+import { ALL_NEIGHBORHOODS, ALL_CITIES, sameCity } from "../data/cameroonCities.ts";
+
 type CommunityAdRow = Awaited<ReturnType<typeof supabaseService.getCommunityAds>>[number];
 
 const URGENCY_STYLES: Record<string, string> = {
@@ -39,6 +41,7 @@ interface AdBoardProps {
 }
 
 export default function AdBoard({ lang, currentUser }: AdBoardProps) {
+  const activeCity = useActiveCity();
   const [ads, setAds] = useState<CommunityAdRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [categories, setCategories] = useState<Array<{ id: number; slug: string; nameFr: string; nameEn: string }>>([]);
@@ -82,7 +85,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
   const t = {
     fr: {
       boardTitle: "Annonces d'Entraide Communautaire",
-      boardDesc: "Découvrez les besoins urgents des habitants de Bertoua ou postez votre propre demande de coup de main.",
+      boardDesc: `Découvrez les besoins urgents des habitants de ${cityText(lang)} ou postez votre propre demande de coup de main.`,
       postBtn: "Poster une annonce d'entraide",
       signInPrompt: "Connectez-vous pour poster une annonce.",
       showClosed: "Afficher les annonces fermées",
@@ -105,7 +108,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
     },
     en: {
       boardTitle: "Community Help Ads",
-      boardDesc: "Discover urgent needs from Bertoua residents or post your own request for assistance.",
+      boardDesc: `Discover urgent needs from ${cityText(lang)} residents or post your own request for assistance.`,
       postBtn: "Post a Help Request",
       signInPrompt: "Sign in to post an ad.",
       showClosed: "Show closed ads",
@@ -141,7 +144,15 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
     supabaseService.getAllServiceCategories().then(setCategories);
   }, []);
 
-  const visibleAds = useMemo(() => ads.filter((ad) => (showClosedAds ? true : ad.status === "open")), [ads, showClosedAds]);
+  const visibleAds = useMemo(
+    () =>
+      ads.filter(
+        (ad) =>
+          (showClosedAds ? true : ad.status === "open") &&
+          (activeCity === ALL_CITIES || sameCity(ad.city, activeCity) || ad.posterId === currentUser?.id)
+      ),
+    [ads, showClosedAds, activeCity, currentUser?.id]
+  );
 
   const resetForm = () => {
     setTitle("");
@@ -173,7 +184,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
     setTitle(ad.title);
     setDescription(ad.description);
     setCategorySlug(ad.categorySlug || "");
-    const knownNeighborhood = BERTOUA_NEIGHBORHOODS.some((n) => n.id === ad.neighborhoodId);
+    const knownNeighborhood = ALL_NEIGHBORHOODS.some((n) => n.id === ad.neighborhoodId);
     if (ad.neighborhoodId && !knownNeighborhood) {
       setUseFreeTextNeighborhood(true);
       setNeighborhoodFreeText(ad.neighborhoodId);
@@ -285,7 +296,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
     // works for any two real accounts.
     const posterAsProvider: ServiceProvider = {
       id: ad.posterId,
-      name: ad.posterName || (lang === "fr" ? "Habitant de Bertoua" : "Bertoua resident"),
+      name: ad.posterName || (lang === "fr" ? `Habitant de ${cityText(lang)}` : `${cityText(lang)} resident`),
       phone: ad.posterPhone,
       whatsappNumber: ad.posterWhatsapp,
       category: ad.categorySlug || "",
@@ -353,7 +364,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
           <button
             onClick={openCreateModal}
             id="btn-post-ad"
-            className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-2 transition-colors cursor-pointer shadow-sm shrink-0"
+            className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-2 transition-colors cursor-pointer shadow-sm shrink-0"
           >
             <PlusCircle className="w-4 h-4" />
             {t.postBtn}
@@ -369,7 +380,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
           type="checkbox"
           checked={showClosedAds}
           onChange={(e) => setShowClosedAds(e.target.checked)}
-          className="w-4 h-4 rounded border-amber-300 text-[#245C46] focus:ring-[#245C46]"
+          className="w-4 h-4 rounded border-amber-300 text-[#1E5B40] focus:ring-[#1E5B40]"
         />
         {t.showClosed}
       </label>
@@ -386,7 +397,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {visibleAds.map((ad, idx) => {
-            const nh = ad.neighborhoodId ? BERTOUA_NEIGHBORHOODS.find((n) => n.id === ad.neighborhoodId) : null;
+            const nh = ad.neighborhoodId ? ALL_NEIGHBORHOODS.find((n) => n.id === ad.neighborhoodId) : null;
             const isOwnAd = !!currentUser && ad.posterId === currentUser.id;
             return (
               <motion.div
@@ -444,7 +455,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
                         value={ad.status}
                         disabled={statusUpdatingId === ad.id}
                         onChange={(e) => handleStatusChange(ad.id, e.target.value as "open" | "fulfilled" | "closed")}
-                        className="bg-[#FAF8F5] border border-amber-200 rounded-lg px-2.5 py-2 text-[11px] font-bold text-amber-950 focus:outline-none cursor-pointer disabled:opacity-50"
+                        className="bg-[#F7F4EC] border border-amber-200 rounded-lg px-2.5 py-2 text-[11px] font-bold text-amber-950 focus:outline-none cursor-pointer disabled:opacity-50"
                       >
                         <option value="open">{lang === "fr" ? "Ouverte" : "Open"}</option>
                         <option value="fulfilled">{lang === "fr" ? "Comblée" : "Fulfilled"}</option>
@@ -484,7 +495,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
                           href={buildWhatsAppUrl(ad)}
                           target="_blank"
                           rel="noreferrer"
-                          className="flex-1 flex items-center justify-center gap-1.5 bg-[#3E8467] hover:bg-[#245C46] text-white text-xs font-bold px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer"
+                          className="flex-1 flex items-center justify-center gap-1.5 bg-[#3C8562] hover:bg-[#1E5B40] text-white text-xs font-bold px-3.5 py-2.5 rounded-xl transition-colors cursor-pointer"
                         >
                           <MessageCircle className="w-3.5 h-3.5" />
                           WhatsApp
@@ -543,7 +554,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
                     onChange={(e) => { setTitle(e.target.value); if (fieldErrors.title) setFieldErrors((prev) => ({ ...prev, title: undefined })); }}
                     placeholder="ex: Recherche labour à Ndouan"
                     className={`w-full bg-amber-50/50 border rounded-xl p-3 text-sm text-amber-950 focus:outline-none focus:ring-1 ${
-                      fieldErrors.title ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E3A23D]"
+                      fieldErrors.title ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E8A317]"
                     }`}
                   />
                   {fieldErrors.title && <p className="text-[11px] text-red-700 font-bold mt-1">{fieldErrors.title}</p>}
@@ -557,7 +568,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
                     onChange={(e) => { setDescription(e.target.value); if (fieldErrors.description) setFieldErrors((prev) => ({ ...prev, description: undefined })); }}
                     placeholder="Expliquez ce qu'il y a à faire..."
                     className={`w-full min-h-[80px] max-h-[140px] bg-amber-50/50 border rounded-xl p-3 text-sm text-amber-950 focus:outline-none focus:ring-1 ${
-                      fieldErrors.description ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E3A23D]"
+                      fieldErrors.description ? "border-red-300 focus:ring-red-400" : "border-amber-200 focus:ring-[#E8A317]"
                     }`}
                   />
                   {fieldErrors.description && <p className="text-[11px] text-red-700 font-bold mt-1">{fieldErrors.description}</p>}
@@ -593,7 +604,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
                       }}
                       className="w-full bg-amber-50/50 border border-amber-200 rounded-xl p-3 text-sm text-amber-950 focus:outline-none"
                     >
-                      {BERTOUA_NEIGHBORHOODS.map((nh) => (
+                      {writableCityNeighborhoods().map((nh) => (
                         <option key={nh.id} value={nh.id}>
                           {nh.name}
                         </option>
@@ -632,7 +643,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
                         type="button"
                         onClick={() => setUrgency(level)}
                         className={`px-3 py-2.5 rounded-xl border text-[11px] font-bold cursor-pointer transition-all text-center ${
-                          urgency === level ? "bg-[#E3A23D] border-[#E3A23D] text-[#241611]" : "bg-amber-50/50 border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
+                          urgency === level ? "bg-[#E8A317] border-[#E8A317] text-[#11211A]" : "bg-amber-50/50 border-amber-200/60 text-amber-950 hover:bg-amber-100/30"
                         }`}
                       >
                         {lang === "fr"
@@ -656,7 +667,7 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
                   type="submit"
                   disabled={saving}
                   id="btn-submit-ad"
-                  className="flex-1 bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black rounded-xl text-sm py-3 transition-colors shadow-sm cursor-pointer disabled:opacity-50"
+                  className="flex-1 bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black rounded-xl text-sm py-3 transition-colors shadow-sm cursor-pointer disabled:opacity-50"
                 >
                   {saving ? <Loader2 className="w-4 h-4 animate-spin mx-auto" /> : (editingAd ? t.saveBtn : t.submitBtn)}
                 </button>

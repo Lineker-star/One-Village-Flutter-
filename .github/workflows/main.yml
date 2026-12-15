@@ -38,10 +38,10 @@ jobs:
           set -e
           # NODE_ENV=production skips the Vite dev middleware (server.ts:1579) and serves
           # the static dist/ instead — exactly what the Docker image / Render runtime does.
-          NODE_ENV=PORT=3099 node -e "
+          node -e "
             const http = require('http');
             const cp = require('child_process');
-            const server = cp.spawn('node', ['dist/server.cjs'], {
+            const server = cp.spawn('node', ['server.bundle.cjs'], {
               env: { ...process.env, NODE_ENV: 'production', PORT: '3099' },
               stdio: 'pipe',
             });

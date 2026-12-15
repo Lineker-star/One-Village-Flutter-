@@ -46,7 +46,7 @@ export default function InstallAppButton({ lang, variant }: InstallAppButtonProp
       <div className="relative">
         <button
           onClick={handleClick}
-          className="bg-white/95 hover:bg-white text-[#241611] font-black text-sm px-6 py-3.5 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg w-full sm:w-auto"
+          className="bg-white/95 hover:bg-white text-[#11211A] font-black text-sm px-6 py-3.5 rounded-2xl flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg w-full sm:w-auto"
         >
           <Download className="w-4.5 h-4.5" />
           {label}
@@ -133,7 +133,7 @@ export default function InstallAppButton({ lang, variant }: InstallAppButtonProp
 
   // "banner"
   return (
-    <div className="bg-[#245C46] text-white rounded-2xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
+    <div className="bg-[#1E5B40] text-white rounded-2xl px-4 py-3 flex items-center justify-between gap-3 flex-wrap">
       <div className="flex items-center gap-2.5 text-xs sm:text-sm font-bold">
         <Download className="w-4 h-4 shrink-0" />
         <span>
@@ -145,7 +145,7 @@ export default function InstallAppButton({ lang, variant }: InstallAppButtonProp
       <div className="flex items-center gap-2 shrink-0">
         <button
           onClick={handleClick}
-          className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-4 py-2 rounded-xl transition-colors cursor-pointer"
+          className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-2 rounded-xl transition-colors cursor-pointer"
         >
           {label}
         </button>

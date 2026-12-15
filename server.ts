@@ -10,6 +10,8 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
 import { ServiceProvider, ServiceCategory, PromotedAd } from "./src/types.ts";
 import { CATEGORY_DETAILS, SUB_CATEGORIES, BERTOUA_NEIGHBORHOODS } from "./src/data/bertouaData.ts";
+import { getNeighborhoodsForCity, getRegionForCity, resolveCityName } from "./src/data/cameroonCities.ts";
+import { AsyncLocalStorage } from "node:async_hooks";
 
 // Plain dotenv.config() only ever loads a file literally named ".env", which doesn't exist in
 // this project — GEMINI_API_KEY (and everything else) actually lives in .env.local, matching
@@ -25,6 +27,37 @@ const app = express();
 const PORT = Number(process.env.PORT) || 3000;
 
 app.use(express.json());
+
+// --- Per-request city (One Village is nationwide) ---------------------------------------
+// The client sends its active city as `x-ov-city` (URI-encoded). Everything the assistant says is
+// grounded in that city instead of assuming Bertoua. AsyncLocalStorage keeps it request-scoped
+// across awaits without threading a parameter through every helper.
+const cityStore = new AsyncLocalStorage<string>();
+app.use((req, _res, next) => {
+  let raw = "";
+  try {
+    raw = decodeURIComponent(String(req.headers["x-ov-city"] || "")).slice(0, 60);
+  } catch {
+    raw = "";
+  }
+  const cleaned = raw.replace(/[^\p{L}\p{N}\s'’.-]/gu, "").trim();
+  const city = cleaned === "ALL" ? "ALL" : resolveCityName(cleaned) || "Bertoua";
+  cityStore.run(city, next);
+});
+/** Active city for prompts — "le Cameroun" when browsing nationwide. */
+function cityNow(): string {
+  const c = cityStore.getStore() || "Bertoua";
+  return c === "ALL" ? "Cameroun" : c;
+}
+function regionLabel(lang: "fr" | "en"): string {
+  const r = getRegionForCity(cityStore.getStore());
+  if (!r) return lang === "en" ? "Cameroon" : "Cameroun";
+  return lang === "en" ? `${r.nameEN} Region, Cameroon` : `région ${r.nameFR === "Est" || r.nameFR === "Ouest" || r.nameFR === "Extrême-Nord" ? "de l'" : "du "}${r.nameFR}, Cameroun`.replace("du Extrême", "de l'Extrême");
+}
+function regionLanguages(): string {
+  const r = getRegionForCity(cityStore.getStore());
+  return (r ? r.languages : ["Pidgin", "Ewondo", "Duala", "Fulfulde"]).join(", ");
+}
 
 // Lazy-loaded Supabase admin client, using the service role key (server-only — it must never be
 // VITE_-prefixed or it would get bundled into the client). Used to verify the caller's JWT and look
@@ -249,10 +282,13 @@ async function fetchLiveProviderSample(
   const admin = getSupabaseAdmin();
   if (!admin) return [];
   try {
-    const { data, error } = await admin
+    const city = cityStore.getStore() || "Bertoua";
+    let q = admin
       .from("public_provider_cards")
       .select("provider_name, business_name, description_fr, category_slugs, neighborhood_id")
       .limit(limit);
+    if (city !== "ALL") q = q.ilike("city", city);
+    const { data, error } = await q;
     if (error || !data) return [];
     return data.map((row: any) => ({
       name: row.provider_name,
@@ -530,7 +566,7 @@ app.post("/api/ai-search", async (req, res) => {
     fallbackExplanation = "C'est parfait ! Notre guide suggère la catégorie Agriculture pour préparer vos sols ou cultiver vos parcelles.";
   } else if (queryLower.match(/(moto|taxi|course|livr|transport|bagage|moto-taxi|camion|déplace|colis|marchandise)/)) {
     categoryMatch = "TRANSPORT";
-    fallbackExplanation = "En route ! Notre guide suggère la catégorie Transport & Moto-Taxi pour vos courses rapides à Bertoua.";
+    fallbackExplanation = `En route ! Notre guide suggère la catégorie Transport & Moto-Taxi pour vos courses rapides à ${cityNow()}.`;
   } else if (queryLower.match(/(ménage|nettoy|lessive|blanchisserie|pressing|cuisine|ordure|poubelle|déchet)/)) {
     categoryMatch = "HOME_HELP";
     fallbackExplanation = "Notre guide suggère la catégorie Aide à domicile & Ménage pour ce type de besoin.";
@@ -565,8 +601,8 @@ app.post("/api/ai-search", async (req, res) => {
       const liveProviderSample = await fetchLiveProviderSample(5);
       const validCategorySlugs = liveCategories.length > 0 ? liveCategories.map((c) => c.slug) : Object.values(ServiceCategory);
       const categoryContext = buildCategoryContextBlock(liveCategories);
-      const providerSample = buildProviderSampleBlock(liveProviderSample.length > 0 ? liveProviderSample : providers);
-      const systemInstruction = `Tu es "Assistant One Village" à Bertoua. Ton rôle est de faire correspondre la requête de l'utilisateur avec l'une des catégories RÉELLES de la plateforme, listées ci-dessous avec leurs métiers spécifiques :
+      const providerSample = buildProviderSampleBlock(liveProviderSample.length > 0 ? liveProviderSample : cityNow() === "Bertoua" ? providers : []);
+      const systemInstruction = `Tu es "Assistant One Village" à ${cityNow()}. Ton rôle est de faire correspondre la requête de l'utilisateur avec l'une des catégories RÉELLES de la plateforme, listées ci-dessous avec leurs métiers spécifiques :
 ${categoryContext}
 
 Voici un échantillon de prestataires réellement inscrits sur la plateforme, pour t'aider à donner des réponses concrètes plutôt que génériques :
@@ -887,13 +923,13 @@ app.post("/api/ai-guide", async (req, res) => {
     // Elegant fallbacks if API Key is not yet configured or fails
     let fallbackText = "";
     if (task === "translate") {
-      fallbackText = `[Mode Simulation - Clé API non configurée]\nTraduction de votre message en ${targetLang || "langue locale"} :\n"${prompt}" s'exprime couramment dans cette langue pour dire que vous demandez de l'aide pour un travail local à Bertoua.`;
+      fallbackText = `[Mode Simulation - Clé API non configurée]\nTraduction de votre message en ${targetLang || "langue locale"} :\n"${prompt}" s'exprime couramment dans cette langue pour dire que vous demandez de l'aide pour un travail local à ${cityNow()}.`;
     } else if (task === "polish") {
-      fallbackText = `[Mode Simulation - Clé API non configurée]\nVoici une description professionnelle générée :\n"Je propose mes services professionnels de qualité supérieure à Bertoua. Sérieux, ponctuel et disponible immédiatement pour répondre à vos besoins. Tarif compétitif à convenir."`;
+      fallbackText = `[Mode Simulation - Clé API non configurée]\nVoici une description professionnelle générée :\n"Je propose mes services professionnels de qualité supérieure à ${cityNow()}. Sérieux, ponctuel et disponible immédiatement pour répondre à vos besoins. Tarif compétitif à convenir."`;
     } else if (task === "pricing") {
-      fallbackText = `[Mode Simulation - Clé API non configurée]\nÀ Bertoua et dans la région de l'Est :\n- Les petits trajets en Moto-Taxi coûtent généralement entre 200 FCFA et 500 FCFA.\n- Les services agricoles se négocient entre 3 000 FCFA et 6 000 FCFA par jour de travail.\n- Les travaux de maçonnerie/bâtiment vont de 5 000 FCFA à 8 000 FCFA par jour selon la complexité.`;
+      fallbackText = `[Mode Simulation - Clé API non configurée]\nÀ ${cityNow()} et dans sa région :\n- Les petits trajets en Moto-Taxi coûtent généralement entre 200 FCFA et 500 FCFA.\n- Les services agricoles se négocient entre 3 000 FCFA et 6 000 FCFA par jour de travail.\n- Les travaux de maçonnerie/bâtiment vont de 5 000 FCFA à 8 000 FCFA par jour selon la complexité.`;
     } else {
-      fallbackText = `Bonjour, je suis Assistant One Village. Je peux traduire vos demandes en Gbaya, Makaa ou Fulfulde, ou vous donner une idée des tarifs justes à Bertoua. Que puis-je faire pour vous ?`;
+      fallbackText = `Bonjour, je suis Assistant One Village. Je peux traduire vos demandes en ${regionLanguages()}, ou vous donner une idée des tarifs justes à ${cityNow()}. Que puis-je faire pour vous ?`;
     }
     return res.json({ text: fallbackText });
   }
@@ -911,7 +947,7 @@ app.post("/api/ai-guide", async (req, res) => {
     // regardless of topic, which meant an extra DB round-trip and ~500-700 extra prompt
     // characters on every message, even ones with nothing to do with jobs. Also capped at 5 (was 6).
     const jobSample = isJobRelatedQuery(prompt) ? await fetchOpenJobSample(5) : [];
-    let systemInstruction = `Tu es "Assistant One Village", l'assistant IA de la plateforme One Village à Bertoua (région de l'Est du Cameroun). Tu aides les habitants à trouver des services locaux fiables et les prestataires à mieux présenter leur activité.
+    let systemInstruction = `Tu es "Assistant One Village", l'assistant IA de la plateforme One Village à ${cityNow()} (${regionLabel("fr")}). Tu aides les habitants à trouver des services locaux fiables et les prestataires à mieux présenter leur activité.
 
 RÈGLES DE TON ET DE STYLE (à respecter strictement) :
 - Ton chaleureux, amical et professionnel — comme un assistant local compétent et sympathique. Ce n'est PAS un sage, un prédicateur ou un ancien du village.
@@ -920,7 +956,7 @@ RÈGLES DE TON ET DE STYLE (à respecter strictement) :
 - Formatage minimal : évite le gras excessif et les longues listes à puces pour une réponse courte — c'est un chat, pas un document formel.
 - Si la catégorie demandée n'existe pas encore sur la plateforme, dis-le clairement et brièvement, puis propose au maximum UNE catégorie alternative pertinente si cela a vraiment du sens. N'ajoute pas plusieurs suggestions sans rapport juste pour paraître complet.
 
-Tu parles couramment français et anglais, et tu connais les langues locales majeures de l'Est : Gbaya, Makaa, Fulfulde.
+Tu parles couramment français et anglais, et tu connais les langues locales majeures de la région : ${regionLanguages()}.
 
 Voici les catégories et métiers RÉELLEMENT disponibles sur la plateforme One Village — appuie-toi dessus pour donner des réponses concrètes et précises plutôt que des conseils génériques :
 ${buildCategoryContextBlock(liveCategories)}${jobSample.length > 0 ? `
@@ -937,9 +973,9 @@ ${buildJobContextBlock(jobSample)}` : ""}`;
     } else if (task === "polish") {
       systemInstruction += `\nTACHE : Reçois les notes brutes d'un prestataire de service local qui veut lister son service sur One Village. Rédige un titre accrocheur et une description professionnelle claire et engageante (3-5 phrases maximum), rédigée à la première personne ("Je..."), mettant en valeur ses compétences. Reste concis — ce n'est pas un roman.`;
     } else if (task === "pricing") {
-      systemInstruction += `\nTACHE : L'utilisateur demande des conseils sur les prix pratiqués à Bertoua pour un type de service. Donne la fourchette de prix moyenne (en FCFA) en 2-4 phrases, avec au besoin un conseil de négociation bref. Pas de longue liste de conseils annexes.`;
+      systemInstruction += `\nTACHE : L'utilisateur demande des conseils sur les prix pratiqués à ${cityNow()} pour un type de service. Donne la fourchette de prix moyenne (en FCFA) en 2-4 phrases, avec au besoin un conseil de négociation bref. Pas de longue liste de conseils annexes.`;
     } else {
-      systemInstruction += `\nTACHE : Réponds de manière brève et directe aux questions sur les services, la vie de quartier à Bertoua, ou l'utilisation de l'application One Village. Si la question porte sur un besoin précis, indique la catégorie et le métier concernés dans la liste ci-dessus en 2-4 phrases maximum, sans énumérer d'options non demandées.`;
+      systemInstruction += `\nTACHE : Réponds de manière brève et directe aux questions sur les services, la vie de quartier à ${cityNow()}, ou l'utilisation de l'application One Village. Si la question porte sur un besoin précis, indique la catégorie et le métier concernés dans la liste ci-dessus en 2-4 phrases maximum, sans énumérer d'options non demandées.`;
     }
 
     // Part A, Items 2-4: hard 18s timeout + one retry for transient failures (not quota errors).
@@ -1009,32 +1045,36 @@ let knowledgeCache: { at: number; byLang: Record<string, string> } = { at: 0, by
 const KNOWLEDGE_TTL_MS = 4 * 60 * 1000;
 
 async function fetchProviderDirectory(): Promise<Array<{ name: string; business: string; category: string; neighborhood: string; rate: number; unit: string; verified: boolean; available: boolean; rating: number }>> {
+  const city = cityStore.getStore() || "Bertoua";
   const admin = getSupabaseAdmin();
   if (admin) {
     try {
-      // public_provider_cards is the safe (phone-masked) view used by the public directory.
-      const { data, error } = await admin
+      // public_provider_cards is the safe (no phone/ID) view used by the public directory.
+      let q = admin
         .from("public_provider_cards")
-        .select("name, business_name, category, neighborhood_id, rate_fcfa, rate_unit, verified, available, rating")
+        .select("provider_name, business_name, category_slugs, neighborhood_id, city, base_price, has_fixed_pricing, rate_unit, is_verified, average_rating")
         .limit(100);
-      if (!error && Array.isArray(data) && data.length > 0) {
+      if (city !== "ALL") q = q.ilike("city", city);
+      const { data, error } = await q;
+      if (!error && Array.isArray(data)) {
         return data.map((r: any) => ({
-          name: r.name || "",
+          name: r.provider_name || "",
           business: r.business_name || "",
-          category: r.category || "",
-          neighborhood: r.neighborhood_id || "",
-          rate: r.rate_fcfa || 0,
+          category: (r.category_slugs || [])[0] || "",
+          neighborhood: r.neighborhood_id ? `${r.neighborhood_id}${city === "ALL" && r.city ? ` (${r.city})` : ""}` : r.city || "",
+          rate: r.has_fixed_pricing ? Number(r.base_price) || 0 : 0,
           unit: r.rate_unit || "",
-          verified: !!r.verified,
-          available: r.available !== false,
-          rating: r.rating || 0,
+          verified: !!r.is_verified,
+          available: true,
+          rating: Number(r.average_rating) || 0,
         }));
       }
     } catch {
-      /* fall through to seeds */
+      /* fall through */
     }
   }
-  // Fallback: the in-memory seed providers.
+  // No database: only the Bertoua demo seeds exist, so never present them as another city's providers.
+  if (city !== "Bertoua") return [];
   return providers.map((p) => ({
     name: p.name,
     business: (p as any).businessName || "",
@@ -1050,32 +1090,33 @@ async function fetchProviderDirectory(): Promise<Array<{ name: string; business:
 
 async function getKnowledgeSnapshot(lang: "fr" | "en"): Promise<string> {
   const now = Date.now();
-  if (knowledgeCache.at && now - knowledgeCache.at < KNOWLEDGE_TTL_MS && knowledgeCache.byLang[lang]) {
-    return knowledgeCache.byLang[lang];
+  const cacheKey = `${lang}:${cityStore.getStore() || "Bertoua"}`;
+  if (knowledgeCache.at && now - knowledgeCache.at < KNOWLEDGE_TTL_MS && knowledgeCache.byLang[cacheKey]) {
+    return knowledgeCache.byLang[cacheKey];
   }
 
   const [directory, neighborhoods] = await Promise.all([
     fetchProviderDirectory(),
-    Promise.resolve(BERTOUA_NEIGHBORHOODS || []),
+    Promise.resolve(getNeighborhoodsForCity(cityNow()) || []),
   ]);
 
   const hoodBlock = neighborhoods.length
     ? (lang === "en"
-        ? `Neighborhoods of Bertoua: ${neighborhoods.map((n: any) => n.name || n.label || n.id).filter(Boolean).join(", ")}.`
-        : `Quartiers de Bertoua : ${neighborhoods.map((n: any) => n.name || n.label || n.id).filter(Boolean).join(", ")}.`)
+        ? `Neighborhoods of ${cityNow()}: ${neighborhoods.map((n: any) => n.name || n.label || n.id).filter(Boolean).join(", ")}.`
+        : `Quartiers de ${cityNow()} : ${neighborhoods.map((n: any) => n.name || n.label || n.id).filter(Boolean).join(", ")}.`)
     : "";
 
   const dirLines = directory.slice(0, 60).map((p) => {
     const status = p.available ? (lang === "en" ? "available" : "disponible") : (lang === "en" ? "busy" : "occupé");
     const ver = p.verified ? " ✓" : "";
-    return `- ${p.name}${p.business ? ` (${p.business})` : ""} — ${p.category}, ${p.neighborhood || "Bertoua"}, ${p.rate} FCFA/${p.unit}, ${p.rating ? p.rating + "★" : ""}, ${status}${ver}`;
+    return `- ${p.name}${p.business ? ` (${p.business})` : ""} — ${p.category}, ${p.neighborhood || cityNow()}, ${p.rate} FCFA/${p.unit}, ${p.rating ? p.rating + "★" : ""}, ${status}${ver}`;
   });
 
   const block = lang === "en"
     ? `\n\nLIVE PROVIDER DIRECTORY (use real names/services/prices when recommending):\n${hoodBlock}\n${dirLines.join("\n")}`
     : `\n\nANNUAIRE DES PRESTATAIRES EN DIRECT (utilise les vrais noms/services/tarifs pour recommander) :\n${hoodBlock}\n${dirLines.join("\n")}`;
 
-  knowledgeCache = { at: now, byLang: { ...knowledgeCache.byLang, [lang]: block } };
+  knowledgeCache = { at: now, byLang: { ...knowledgeCache.byLang, [cacheKey]: block } };
   return block;
 }
 
@@ -1083,8 +1124,8 @@ async function getKnowledgeSnapshot(lang: "fr" | "en"): Promise<string> {
 async function buildChatSystemInstruction(lang: "fr" | "en"): Promise<string> {
   const liveCategories = await fetchLiveCategories();
   const intro = lang === "en"
-    ? `You are "One Village Assistant", the friendly local AI helper for the One Village platform in Bertoua (East Region, Cameroon). You help residents find reliable local services and help providers present their work. You are warm, concise and professional — NOT a preacher or elder. Never use religious blessings or terms like "my child". Keep simple answers to 2-4 sentences; go longer only if the user asks for detail. You remember the conversation so far and answer follow-up questions naturally (e.g. "yes, she's available" or "that would cost around 3000 FCFA"). You speak French and English fluently and know the main local languages: Gbaya, Makaa, Fulfulde. You also have a live directory of ALL providers on the platform — use real names, services, neighborhoods and prices when recommending someone.`
-    : `Tu es "Assistant One Village", l'assistant IA local et sympathique de la plateforme One Village à Bertoua (région de l'Est du Cameroun). Tu aides les habitants à trouver des services locaux fiables et les prestataires à mieux présenter leur activité. Ton chaleureux, amical et professionnel — ce n'est PAS un sage, un prédicateur ou un ancien du village. N'utilise JAMAIS de formules religieuses, de bénédictions, ou d'expressions comme "mon enfant". Réponses COURTES par défaut : 2 à 4 phrases pour une question simple. Tu te SOUVIENS de la conversation et réponds naturellement aux questions de suivi (ex. "oui, elle est disponible", "ça coûterait environ 3000 FCFA"). Tu parles couramment français et anglais, et tu connais les langues locales majeures de l'Est : Gbaya, Makaa, Fulfulde. Tu disposes aussi d'un annuaire EN DIRECT de TOUS les prestataires de la plateforme — utilise les vrais noms, services, quartiers et tarifs pour recommander quelqu'un de précis.`;
+    ? `You are "One Village Assistant", the friendly local AI helper for the One Village platform in ${cityNow()} (${regionLabel("en")}). You help residents find reliable local services and help providers present their work. You are warm, concise and professional — NOT a preacher or elder. Never use religious blessings or terms like "my child". Keep simple answers to 2-4 sentences; go longer only if the user asks for detail. You remember the conversation so far and answer follow-up questions naturally (e.g. "yes, she's available" or "that would cost around 3000 FCFA"). You speak French and English fluently and know the main local languages of the region: ${regionLanguages()}. If no provider in the directory matches, say so honestly and suggest posting a request on the community board. You also have a live directory of ALL providers on the platform — use real names, services, neighborhoods and prices when recommending someone.`
+    : `Tu es "Assistant One Village", l'assistant IA local et sympathique de la plateforme One Village à ${cityNow()} (${regionLabel("fr")}). Tu aides les habitants à trouver des services locaux fiables et les prestataires à mieux présenter leur activité. Ton chaleureux, amical et professionnel — ce n'est PAS un sage, un prédicateur ou un ancien du village. N'utilise JAMAIS de formules religieuses, de bénédictions, ou d'expressions comme "mon enfant". Réponses COURTES par défaut : 2 à 4 phrases pour une question simple. Tu te SOUVIENS de la conversation et réponds naturellement aux questions de suivi (ex. "oui, elle est disponible", "ça coûterait environ 3000 FCFA"). Tu parles couramment français et anglais, et tu connais les langues locales majeures de la région : ${regionLanguages()}. Tu disposes aussi d'un annuaire EN DIRECT de TOUS les prestataires de la plateforme — utilise les vrais noms, services, quartiers et tarifs pour recommander quelqu'un de précis.`;
 
   const knowledge = await getKnowledgeSnapshot(lang);
 
@@ -1120,7 +1161,7 @@ app.post("/api/chat", async (req, res) => {
   try {
     systemInstruction = await buildChatSystemInstruction(effectiveLang);
   } catch {
-    systemInstruction = `Tu es "Assistant One Village", l'assistant IA de Bertoua. Réponds brièvement et avec bienveillance.`;
+    systemInstruction = `Tu es "Assistant One Village", l'assistant IA de ${cityNow()}. Réponds brièvement et avec bienveillance.`;
   }
   if (jobSample.length > 0) {
     systemInstruction += `\n\nVoici quelques offres d'emploi RÉELLEMENT ouvertes en ce moment — si l'utilisateur cherche du travail, mentionne une offre pertinente :\n${buildJobContextBlock(jobSample)}`;
@@ -1225,7 +1266,7 @@ app.post("/api/chat/stream", async (req, res) => {
   try {
     systemInstruction = await buildChatSystemInstruction(effectiveLang);
   } catch {
-    systemInstruction = `Tu es "Assistant One Village", l'assistant IA de Bertoua. Réponds brièvement.`;
+    systemInstruction = `Tu es "Assistant One Village", l'assistant IA de ${cityNow()}. Réponds brièvement.`;
   }
   const lastUser = turns[turns.length - 1].content;
   if (isJobRelatedQuery(lastUser)) {
@@ -1320,8 +1361,8 @@ app.post("/api/ai-vision", async (req, res) => {
     ],
   }];
   const systemInstruction = effectiveLang === "en"
-    ? 'You are "One Village Assistant" in Bertoua, Cameroon. Analyze the image helpfully and briefly.'
-    : 'Tu es "Assistant One Village" à Bertoua. Analyse l\'image de façon utile et brève.';
+    ? `You are "One Village Assistant" in ${cityNow()}, Cameroon. Analyze the image helpfully and briefly.`
+    : `Tu es "Assistant One Village" à ${cityNow()}. Analyse l'image de façon utile et brève.`;
 
   for (const model of models) {
     try {

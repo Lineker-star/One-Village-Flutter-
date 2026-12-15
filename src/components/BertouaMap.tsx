@@ -1,5 +1,5 @@
 import React, { useMemo } from "react";
-import { MapContainer, TileLayer, Marker, Popup, useMapEvents } from "react-leaflet";
+import { MapContainer, TileLayer, Marker, Popup, useMapEvents, useMap } from "react-leaflet";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -25,8 +25,8 @@ function pinIcon(color: string) {
   });
 }
 
-const providerPin = pinIcon("#92400e"); // amber-800
-const landmarkPin = pinIcon("#059669"); // emerald-600
+const providerPin = pinIcon("#B2482A"); // clay
+const landmarkPin = pinIcon("#1E5B40"); // forest
 
 const LANDMARKS = [
   { name: "Marché Mokolo", lat: 4.5798, lng: 13.6804 },
@@ -34,6 +34,17 @@ const LANDMARKS = [
   { name: "Carrefour Kano", lat: 4.5772, lng: 13.6862 },
   { name: "Champs de Ndouan", lat: 4.574, lng: 13.679 },
 ];
+
+// The map is used for every city now; when the pin jumps far (e.g. a different city was chosen),
+// pan the view to follow it. Small drags/clicks don't move the viewport.
+function FollowPin({ lat, lng }: { lat: number; lng: number }) {
+  const map = useMap();
+  React.useEffect(() => {
+    const c = map.getCenter();
+    if (Math.abs(c.lat - lat) > 0.05 || Math.abs(c.lng - lng) > 0.05) map.setView([lat, lng], 14);
+  }, [lat, lng, map]);
+  return null;
+}
 
 function ClickToMove({ onChange }: { onChange: (lat: number, lng: number) => void }) {
   useMapEvents({
@@ -55,8 +66,9 @@ export default function BertouaMap({ lat, lng, onChange, lang }: BertouaMapProps
           url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
         />
         <ClickToMove onChange={onChange} />
+        <FollowPin lat={lat} lng={lng} />
 
-        {LANDMARKS.map((lm) => (
+        {Math.abs(lat - 4.577) < 0.2 && Math.abs(lng - 13.684) < 0.2 && LANDMARKS.map((lm) => (
           <Marker key={lm.name} position={[lm.lat, lm.lng]} icon={landmarkPin}>
             <Popup>{lm.name}</Popup>
           </Marker>

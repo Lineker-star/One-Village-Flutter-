@@ -13,6 +13,8 @@ import {
   Gift,
 } from "lucide-react";
 
+import { cityText, useActiveCity } from "../lib/city.ts";
+
 interface OnboardingFlowProps {
   lang: "fr" | "en";
   setLang: (lang: "fr" | "en") => void;
@@ -30,6 +32,7 @@ export default function OnboardingFlow({
   userEmail = "",
   onComplete,
 }: OnboardingFlowProps) {
+  useActiveCity(); // re-render when the city changes
   const [step, setStep] = useState<"role_select" | "client_form" | "provider_wizard">("role_select");
 
   // Client path fields
@@ -150,8 +153,8 @@ export default function OnboardingFlow({
               </h2>
               <p className="text-xs text-amber-800 font-serif max-w-md mx-auto">
                 {lang === "fr"
-                  ? "Choisissez votre voie pour continuer vers la communauté locale de Bertoua."
-                  : "Choose your path to connect with the local community in Bertoua."}
+                  ? `Choisissez votre voie pour continuer vers la communauté locale de ${cityText(lang)}.`
+                  : `Choose your path to connect with the local community in ${cityText(lang)}.`}
               </p>
             </div>
 
@@ -160,7 +163,7 @@ export default function OnboardingFlow({
               <button
                 onClick={() => handleRoleSelection("client")}
                 id="select-role-client"
-                className="group border border-amber-200 hover:border-amber-800 rounded-2xl p-6 bg-[#FAF8F5] text-center hover:bg-amber-50/20 transition-all cursor-pointer flex flex-col items-center space-y-4"
+                className="group border border-amber-200 hover:border-amber-800 rounded-2xl p-6 bg-[#F7F4EC] text-center hover:bg-amber-50/20 transition-all cursor-pointer flex flex-col items-center space-y-4"
               >
                 <div className="w-14 h-14 bg-amber-100/60 rounded-2xl flex items-center justify-center group-hover:scale-105 transition-transform">
                   <User className="w-7 h-7 text-amber-800" />
@@ -171,7 +174,7 @@ export default function OnboardingFlow({
                   </span>
                   <span className="text-[10px] text-amber-800/70 font-serif leading-relaxed block">
                     {lang === "fr"
-                      ? "Trouver des réparateurs, aides ménagères, moto-taxis, enseignants d'ici à Bertoua."
+                      ? `Trouver des réparateurs, aides ménagères, moto-taxis, enseignants d'ici à ${cityText(lang)}.`
                       : "Find local repair, transport, childcare, masonry and farm labor services."}
                   </span>
                 </div>
@@ -181,7 +184,7 @@ export default function OnboardingFlow({
               <button
                 onClick={() => handleRoleSelection("provider")}
                 id="select-role-provider"
-                className="group border border-amber-200 hover:border-amber-800 rounded-2xl p-6 bg-[#FAF8F5] text-center hover:bg-amber-50/20 transition-all cursor-pointer flex flex-col items-center space-y-4"
+                className="group border border-amber-200 hover:border-amber-800 rounded-2xl p-6 bg-[#F7F4EC] text-center hover:bg-amber-50/20 transition-all cursor-pointer flex flex-col items-center space-y-4"
               >
                 <div className="w-14 h-14 bg-amber-100/60 rounded-2xl flex items-center justify-center group-hover:scale-105 transition-transform">
                   <Briefcase className="w-7 h-7 text-amber-800" />
@@ -231,7 +234,7 @@ export default function OnboardingFlow({
                   value={fullName}
                   onChange={(e) => setFullName(e.target.value)}
                   placeholder="e.g. Marie Ndembou"
-                  className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
+                  className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800"
                 />
               </div>
 
@@ -244,7 +247,7 @@ export default function OnboardingFlow({
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
                   placeholder="+237 6xx xx xx xx"
-                  className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono focus:ring-1 focus:ring-amber-800"
+                  className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none font-mono focus:ring-1 focus:ring-amber-800"
                 />
               </div>
 
@@ -258,7 +261,7 @@ export default function OnboardingFlow({
                     value={referralCode}
                     onChange={(e) => setReferralCode(e.target.value)}
                     placeholder="e.g. VILLAGE100"
-                    className="w-full bg-[#FAF8F5] border border-amber-200 rounded-xl pl-10 pr-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
+                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl pl-10 pr-4 py-3 text-xs text-amber-950 focus:outline-none font-mono"
                   />
                   <Gift className="w-4 h-4 text-amber-700 absolute left-3.5 top-1/2 -translate-y-1/2" />
                 </div>

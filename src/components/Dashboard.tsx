@@ -8,6 +8,8 @@ import { Booking, ServiceProvider, BookingStatus, ServiceCategory, RealBooking, 
 import { BookOpen, User, Gift, MapPin, Calendar, Clock, DollarSign, MessageSquare, Check, RefreshCw, Award, Copy, Share2, X, Megaphone, Info } from "lucide-react";
 import { supabaseService } from "../lib/supabase.ts";
 
+import { cityText, useActiveCity } from "../lib/city.ts";
+
 interface DashboardProps {
   lang: "fr" | "en";
   activeChatProvider: ServiceProvider | null;
@@ -17,6 +19,7 @@ interface DashboardProps {
 }
 
 export default function Dashboard({ lang, activeChatProvider, setActiveChatProvider, currentUser, setCurrentUser }: DashboardProps) {
+  useActiveCity(); // re-render when the city changes
   const [activeTab, setActiveTab] = useState<"bookings" | "provider" | "referral" | "advertising">("bookings");
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [isProviderMode, setIsProviderMode] = useState(false);
@@ -295,7 +298,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
       earnings: "Gains totaux",
       jobs: "Travaux terminés",
       rating: "Note moyenne",
-      referralTitle: "Parrainez vos voisins à Bertoua",
+      referralTitle: `Parrainez vos voisins à ${cityText(lang)}`,
       referralDesc: "Partagez votre code de recommandation. Lorsque vos amis effectuent leur premier paiement Mobile Money sur One Village, vous gagnez 100 points de confiance et un badge communautaire !",
       shareCode: "Votre Code de Parrainage",
       copyBtn: "Copier le code",
@@ -303,7 +306,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
       statsShares: "Partages réussis",
       statsPoints: "Points accumulés",
       badgesTitle: "Vos Badges de Confiance Communautaire",
-      badgePioneer: "Pionnier de Bertoua",
+      badgePioneer: `Pionnier de ${cityText(lang)}`,
       badgePioneerDesc: "Rejoint les premiers membres du village.",
       badgeSage: "Sage Solidaire",
       badgeSageDesc: "A parrainé au moins 3 personnes.",
@@ -327,7 +330,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
       earnings: "Total earnings",
       jobs: "Jobs completed",
       rating: "Average rating",
-      referralTitle: "Refer your neighbors in Bertoua",
+      referralTitle: `Refer your neighbors in ${cityText(lang)}`,
       referralDesc: "Share your recommendation code. When your friends make their first Mobile Money payment on One Village, you earn 100 trust points and a community badge!",
       shareCode: "Your Referral Code",
       copyBtn: "Copy code",
@@ -335,7 +338,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
       statsShares: "Successful shares",
       statsPoints: "Points accumulated",
       badgesTitle: "Your Community Trust Badges",
-      badgePioneer: "Bertoua Pioneer",
+      badgePioneer: `${cityText(lang)} Pioneer`,
       badgePioneerDesc: "Joined the very first members of the village.",
       badgeSage: "Solidarity Sage",
       badgeSageDesc: "Referred at least 3 people.",
@@ -874,7 +877,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
               <div className="space-y-1">
                 <h4 className="font-bold text-amber-950 text-base flex items-center gap-2">
                   <Gift className="w-5 h-5 text-amber-800" />
-                  {lang === "fr" ? "Parrainez vos voisins à Bertoua" : "Refer your neighbors in Bertoua"}
+                  {lang === "fr" ? `Parrainez vos voisins à ${cityText(lang)}` : `Refer your neighbors in ${cityText(lang)}`}
                 </h4>
                 <p className="text-xs text-amber-800 font-serif leading-relaxed">
                   {lang === "fr" 
@@ -893,7 +896,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
             </div>
 
             {/* Code copying utility & WhatsApp Share */}
-            <div className="bg-[#FAF8F5] border border-amber-200/60 rounded-2xl p-4 space-y-4">
+            <div className="bg-[#F7F4EC] border border-amber-200/60 rounded-2xl p-4 space-y-4">
               <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
                 <div className="text-center sm:text-left">
                   <div className="text-[10px] uppercase font-bold text-amber-800">{t.shareCode}</div>
@@ -914,8 +917,8 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                   <a
                     href={`https://wa.me/?text=${encodeURIComponent(
                       lang === "fr" 
-                        ? `Salut ! Rejoins-moi sur One Village à Bertoua pour trouver des prestataires de confiance ou proposer tes services. Utilise mon code de parrainage lors de ton inscription : ${currentUser?.referralCode || "ONE-VILLAGE-237"} pour recevoir 1 000 FCFA de crédit !` 
-                        : `Hi! Join me on One Village in Bertoua to find trusted local services or offer your skills. Enter my referral code when onboarding: ${currentUser?.referralCode || "ONE-VILLAGE-237"} to receive 1,000 FCFA credit!`
+                        ? `Salut ! Rejoins-moi sur One Village à ${cityText(lang)} pour trouver des prestataires de confiance ou proposer tes services. Utilise mon code de parrainage lors de ton inscription : ${currentUser?.referralCode || "ONE-VILLAGE-237"} pour recevoir 1 000 FCFA de crédit !` 
+                        : `Hi! Join me on One Village in ${cityText(lang)} to find trusted local services or offer your skills. Enter my referral code when onboarding: ${currentUser?.referralCode || "ONE-VILLAGE-237"} to receive 1,000 FCFA credit!`
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -955,7 +958,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                 <span>{lang === "fr" ? "Chargement des parrainages..." : "Loading referrals..."}</span>
               </div>
             ) : referralsList.length === 0 ? (
-              <div className="text-center py-8 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#FAF8F5]">
+              <div className="text-center py-8 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]">
                 {lang === "fr" 
                   ? "Vous n'avez pas encore invité de voisins. Partagez votre code pour commencer !" 
                   : "You haven't invited any neighbors yet. Share your code to get started!"}
@@ -999,7 +1002,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
             const earnsTrustedBadge = clientCompleted >= 1;
 
             return (
-              <div className="bg-gradient-to-br from-amber-50 to-[#FAF8F5] border border-amber-200/80 p-5 rounded-3xl space-y-3.5 shadow-sm">
+              <div className="bg-gradient-to-br from-amber-50 to-[#F7F4EC] border border-amber-200/80 p-5 rounded-3xl space-y-3.5 shadow-sm">
                 <div className="flex items-center justify-between">
                   <h4 className="font-black text-amber-950 text-xs uppercase tracking-wider flex items-center gap-1.5">
                     <Award className="w-4 h-4 text-amber-700" />
@@ -1019,8 +1022,8 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
 
                 <p className="text-[11px] text-amber-900 leading-relaxed font-serif">
                   {lang === "fr" 
-                    ? "Pour garantir la fiabilité des avis sur One Village Bertoua, nous décernons un badge 'Évaluateur de Confiance' aux membres ayant effectué au moins une prestation réelle. Ce badge est affiché automatiquement à côté de tous vos commentaires publics !" 
-                    : "To ensure review reliability on One Village Bertoua, we award a 'Trusted Reviewer' badge to members with at least one completed real booking. This badge is displayed automatically next to all your public feedback comments!"}
+                    ? `Pour garantir la fiabilité des avis sur One Village ${cityText(lang)}, nous décernons un badge 'Évaluateur de Confiance' aux membres ayant effectué au moins une prestation réelle. Ce badge est affiché automatiquement à côté de tous vos commentaires publics !` 
+                    : `To ensure review reliability on One Village ${cityText(lang)}, we award a 'Trusted Reviewer' badge to members with at least one completed real booking. This badge is displayed automatically next to all your public feedback comments!`}
                 </p>
 
                 <div className="border-t border-amber-200/60 pt-3.5 flex justify-between items-center text-[10px] font-mono text-amber-900/80">
@@ -1107,11 +1110,11 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
             <div className="space-y-1.5">
               <h2 className="text-lg font-black uppercase tracking-wider text-amber-300 flex items-center gap-2">
                 <Megaphone className="w-5 h-5 text-amber-400 shrink-0" />
-                <span>{lang === "fr" ? "Sponsoring & Publicités — Bertoua" : "Sponsorship & Promoted Ads"}</span>
+                <span>{lang === "fr" ? `Sponsoring & Publicités — ${cityText(lang)}` : "Sponsorship & Promoted Ads"}</span>
               </h2>
               <p className="text-xs font-serif text-amber-100/90 max-w-2xl">
                 {lang === "fr"
-                  ? "Propulsez vos services en tête de liste ! Créez des bannières sponsorisées visibles par tout Bertoua sur la page d'accueil ou dans votre catégorie. Payez facilement via Mobile Money."
+                  ? `Propulsez vos services en tête de liste ! Créez des bannières sponsorisées visibles par tout ${cityText(lang)} sur la page d'accueil ou dans votre catégorie. Payez facilement via Mobile Money.`
                   : "Boost your visual reach! Launch sponsor banners pinned on the Home page or inside specific categories. Track real impressions and pay via Mobile Money."}
               </p>
             </div>
@@ -1297,7 +1300,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                   {lang === "fr" ? "Vos Campagnes Publicitaires" : "Your Promotion History"}
                 </h3>
                 <p className="text-[10px] text-amber-700 font-serif leading-relaxed mt-0.5">
-                  {lang === "fr" ? "Suivez les performances de vos bannières actives à Bertoua." : "Monitor results and payments of your promotions."}
+                  {lang === "fr" ? `Suivez les performances de vos bannières actives à ${cityText(lang)}.` : "Monitor results and payments of your promotions."}
                 </p>
               </div>
 
@@ -1414,7 +1417,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
               </h3>
               <p className="text-xs text-amber-800 font-serif leading-relaxed max-w-sm mx-auto">
                 {lang === "fr"
-                  ? `Simulez le paiement Mobile Money de ${payingAd.budgetFCFA?.toLocaleString()} FCFA pour la diffusion à Bertoua.`
+                  ? `Simulez le paiement Mobile Money de ${payingAd.budgetFCFA?.toLocaleString()} FCFA pour la diffusion à ${cityText(lang)}.`
                   : `Simulate the Mobile Money ad campaign payment of ${payingAd.budgetFCFA?.toLocaleString()} FCFA.`}
               </p>
             </div>
@@ -1510,8 +1513,8 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
               </h3>
               <p className="text-xs text-amber-800 leading-relaxed font-serif">
                 {lang === "fr" 
-                  ? `Votre avis sur ${ratingBooking.providerName} aide la communauté de Bertoua à grandir en toute confiance !` 
-                  : `Your review of ${ratingBooking.providerName} helps the Bertoua community grow in trust!`}
+                  ? `Votre avis sur ${ratingBooking.providerName} aide la communauté de ${cityText(lang)} à grandir en toute confiance !` 
+                  : `Your review of ${ratingBooking.providerName} helps the ${cityText(lang)} community grow in trust!`}
               </p>
             </div>
 

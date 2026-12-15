@@ -20,8 +20,8 @@ export default function PwaUpdateBanner({ lang }: PwaUpdateBannerProps) {
   if (!needRefresh) return null;
 
   return (
-    <div className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:right-4 sm:left-auto z-[100] max-w-sm bg-[#241611] text-white rounded-2xl shadow-2xl p-4 flex items-center gap-3 animate-fade-in">
-      <RefreshCw className="w-5 h-5 text-[#F2B355] shrink-0" />
+    <div className="fixed bottom-4 inset-x-4 sm:inset-x-auto sm:right-4 sm:left-auto z-[100] max-w-sm bg-[#11211A] text-white rounded-2xl shadow-2xl p-4 flex items-center gap-3 animate-fade-in">
+      <RefreshCw className="w-5 h-5 text-[#F2B840] shrink-0" />
       <p className="text-xs font-bold flex-1">
         {lang === "fr"
           ? "Une nouvelle version de One Village est disponible."
@@ -29,7 +29,7 @@ export default function PwaUpdateBanner({ lang }: PwaUpdateBannerProps) {
       </p>
       <button
         onClick={applyUpdate}
-        className="bg-[#E3A23D] hover:bg-[#F2B355] text-[#241611] font-black text-xs px-3 py-2 rounded-xl transition-colors cursor-pointer shrink-0"
+        className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-3 py-2 rounded-xl transition-colors cursor-pointer shrink-0"
       >
         {lang === "fr" ? "Actualiser" : "Refresh"}
       </button>
