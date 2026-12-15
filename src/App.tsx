@@ -12,8 +12,11 @@ import ServiceCard from "./components/ServiceCard.tsx";
 import InstallAppButton from "./components/InstallAppButton.tsx";
 import BottomNav from "./components/BottomNav.tsx";
 import type { NavView } from "./components/BottomNav.tsx";
+import { DesktopSidebar, DesktopTopBar, MobileAppBar, MobileMenuSheet, NotificationCenter, LiveToast, VIEW_META, type AppView } from "./components/AppShell.tsx";
+import AppDownloadButtons from "./components/AppDownload.tsx";
+import { addInboxItem, showSystemNotification, syncPushSubscription, disablePushForDevice, installNotificationBridges, type InboxItem } from "./lib/notifications.ts";
 import PwaUpdateBanner from "./components/PwaUpdateBanner.tsx";
-import { isMedianApp } from "./lib/platform.ts";
+import { isMedianApp, isInstalledApp } from "./lib/platform.ts";
 import { requestPushPermission, loginPushUser, logoutPushUser, registerPushTapHandler } from "./lib/push.ts";
 import { navigateToIntent } from "./lib/deepLinks.ts";
 import AIGuide from "./components/AIGuide.tsx";
@@ -91,7 +94,26 @@ import {
   Settings,
   LogOut,
   UserPlus,
+  Sparkles,
+  Heart,
+  LayoutDashboard,
+  LayoutGrid,
+  Users,
+  SlidersHorizontal,
+  ChevronLeft,
+  ChevronRight,
+  Share2,
 } from "lucide-react";
+
+// ?view=<tab> on first load (manifest shortcuts, push taps, shared links).
+const deepLinkedView = (() => {
+  try {
+    const v = new URLSearchParams(window.location.search).get("view");
+    return v && ["browse", "ai", "ads", "jobs", "professionals", "dashboard"].includes(v) ? v : null;
+  } catch {
+    return null;
+  }
+})();
 
 export default function App() {
   const [lang, setLang] = useState<"fr" | "en">("fr");
@@ -122,13 +144,12 @@ export default function App() {
     prevViewRef.current = activeView;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeView]);
-  const viewTransitionVariants = isMedian
-    ? {
-        enter: (direction: number) => ({ opacity: 0, x: direction > 0 ? 28 : -28 }),
-        center: { opacity: 1, x: 0 },
-        exit: (direction: number) => ({ opacity: 0, x: direction > 0 ? -28 : 28 }),
-      }
-    : { enter: {}, center: {}, exit: {} };
+  void isMedian;
+  const viewTransitionVariants = {
+    enter: (direction: number) => ({ opacity: 0, x: direction > 0 ? 18 : -18 }),
+    center: { opacity: 1, x: 0 },
+    exit: (direction: number) => ({ opacity: 0, x: direction > 0 ? -18 : 18 }),
+  };
 
   // Public professional-profile route: a plain "/pro/<userId>" path check, not a full router (this
   // app has none) — computed once from the URL at first render. See the early return further down
@@ -276,6 +297,8 @@ export default function App() {
 
   // Mobile responsiveness
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [showMobileFilters, setShowMobileFilters] = useState(false);
+  const [realProvidersLoaded, setRealProvidersLoaded] = useState(false);
 
   // Header redesign (Item 5): desktop dropdowns — "Explorer" groups the four browse/discovery
   // destinations, and the user/settings menu groups language + compact-view + account actions, so
@@ -398,7 +421,9 @@ export default function App() {
   // real session is confirmed and back to true the moment the user logs out. Defaults to true so
   // a guest sees it first; `sessionChecked` gates the initial render so an already-logged-in
   // returning visitor doesn't flash the landing page while the session check is in flight.
-  const [showLandingPage, setShowLandingPage] = useState(true);
+  // The installed app (home-screen PWA or Android APK) opens straight into the app, like any native
+  // app; the marketing landing page is for first-time web visitors.
+  const [showLandingPage, setShowLandingPage] = useState(() => !isInstalledApp());
   const [sessionChecked, setSessionChecked] = useState(false);
 
   const handleLandingGetStarted = () => {
@@ -413,7 +438,7 @@ export default function App() {
 
   // Pagination (Phase 14 requirement)
   const [currentPage, setCurrentPage] = useState(1);
-  const providersPerPage = 6;
+  const providersPerPage = 12;
 
   // A neighbourhood only makes sense inside its city.
   useEffect(() => {
@@ -448,12 +473,13 @@ export default function App() {
       setCurrentUser(user);
       if (user?.role === "admin") {
         setActiveView("admin");
-      } else if (!user) {
+      } else if (!user && !deepLinkedView) {
         setActiveView("browse");
       }
-      // Session-based landing page visibility (see the state declaration above): logging in
-      // dismisses it for the rest of the session, logging out brings it back immediately.
-      setShowLandingPage(!user);
+      // Session-based landing page visibility: signing in dismisses it; signing out brings it
+      // back on the website — but never inside the installed app or on a ?view= deep link
+      // (manifest shortcuts, notification taps), which should open the app itself.
+      setShowLandingPage(!user && !isInstalledApp() && !deepLinkedView);
     });
 
     return () => {
@@ -496,12 +522,34 @@ export default function App() {
   useEffect(() => {
     if (!currentUser) return;
     loginPushUser(currentUser.id);
-    if (currentUser.onboarding_completed) {
-      // Works on both the Median native build and the PWA/Web Push path; no-ops where unsupported.
+    if (isMedian && currentUser.onboarding_completed) {
       requestPushPermission(currentUser.id);
       supabaseService.registerPushSubscription(currentUser.id);
     }
+    // Web Push: never prompt on load (browsers penalise that, iOS forbids it). If permission was
+    // already granted, silently (re)bind this device to the signed-in user. The prompt itself is
+    // offered from the notification centre, on a tap.
+    supabaseService.getAccessToken().then((token) => syncPushSubscription(token));
+    // Live in-app alerts (and OS notifications when the app is in the background).
+    const off = supabaseService.subscribeToLiveAlerts(currentUser.id, (a) => {
+      addInboxItem({ id: `${a.kind}:${a.id}`, title: a.title, body: a.body, kind: a.kind, view: "dashboard", groupKey: a.groupKey });
+      showSystemNotification(a.title, a.body, { activeView: "dashboard", groupKey: a.groupKey });
+    });
+    return off;
   }, [currentUser?.id, currentUser?.onboarding_completed]);
+
+  // Taps on push / local notifications (service worker → page, Capacitor → page).
+  useEffect(() => {
+    installNotificationBridges((data) => {
+      const views = ["browse", "ai", "ads", "jobs", "professionals", "dashboard", "admin"];
+      if (typeof data.activeView === "string" && views.includes(data.activeView)) {
+        setShowLandingPage(false);
+        setActiveView(data.activeView as any);
+      } else if (typeof data.url === "string" && data.url.startsWith("/") && data.url !== "/") {
+        window.location.href = data.url;
+      }
+    });
+  }, []);
 
   // Notification-tap deep-linking (see src/lib/push.ts + server.ts's /api/admin/push/send, which
   // attaches this same "activeView" key to the notification's data payload). Registered once,
@@ -659,6 +707,8 @@ export default function App() {
       setRealProviders(cards);
     } catch (err) {
       console.error("Error fetching real providers:", err);
+    } finally {
+      setRealProvidersLoaded(true);
     }
   };
 
@@ -980,6 +1030,7 @@ export default function App() {
   // Logout
   const handleLogout = async () => {
     logoutPushUser();
+    await disablePushForDevice();
     await supabaseService.signOut();
     setCurrentUser(null);
     setActiveView("browse");
@@ -992,10 +1043,8 @@ export default function App() {
     } else if (currentUser.role === "provider") {
       setActiveView("dashboard");
     } else {
-      setActiveView("browse");
-      setSelectedCategory("ALL");
-      const el = document.getElementById("search-listings-container");
-      if (el) el.scrollIntoView({ behavior: "smooth" });
+      // A client who wants to offer a service: open the provider listing flow directly.
+      setShowAddServiceModal(true);
     }
   };
 
@@ -1011,6 +1060,38 @@ export default function App() {
     setActiveView(view);
     try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* ignore */ }
   };
+
+  // Navigate to any section from the shell (sidebar, menu sheet, quick tiles).
+  const handleBottomNavigateAny = (view: AppView) => {
+    setShowLandingPage(false);
+    setMobileMenuOpen(false);
+    setActiveChatProvider(null);
+    setSelectedProviderForProfile(null);
+    if (view === "browse") setShowSavedOnly(false);
+    setActiveView(view);
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* ignore */ }
+  };
+  const openSaved = () => {
+    setShowLandingPage(false);
+    setActiveChatProvider(null);
+    setSelectedProviderForProfile(null);
+    setActiveView("browse");
+    setBrowseMode("filtered");
+    setShowSavedOnly((v) => (activeView === "browse" ? !v : true));
+    try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* ignore */ }
+  };
+  const openInboxItem = (item: InboxItem) => {
+    setShowLandingPage(false);
+    if (item.view) setActiveView(item.view as any);
+    else if (item.url && item.url.startsWith("/") && item.url !== "/") window.location.href = item.url;
+  };
+  const openSignIn = () => { setAuthTab("signin"); setErrorMsg(""); setSuccessMsg(""); setShowAuthModal(true); };
+  const openSignUp = () => { setAuthTab("signup"); setErrorMsg(""); setSuccessMsg(""); setShowAuthModal(true); };
+  const homeGreeting = (() => {
+    const h = new Date().getHours();
+    if (lang === "fr") return h < 18 ? "Bonjour" : "Bonsoir";
+    return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+  })();
 
   // AI Assistant tab: dedicated page (no longer a scroll target on the home feed).
   const handleBottomAI = () => {
@@ -1316,6 +1397,36 @@ export default function App() {
 
   const HelpCircleIcon = (props: any) => <HelpCircle {...props} />;
 
+  const pillSelect = "h-[42px] lg:h-10 bg-white ring-1 ring-amber-900/10 rounded-full pl-3.5 pr-8 text-[13px] font-medium text-amber-950 outline-none cursor-pointer appearance-none bg-no-repeat bg-[right_0.75rem_center] bg-[length:14px] disabled:opacity-50";
+  const chevronBg = { backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2311211A' stroke-width='2'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E\")" };
+  const filterControls = (
+    <>
+      <select value={selectedNeighborhood} onChange={(e) => setSelectedNeighborhood(e.target.value)} disabled={isAllCities} className={`${pillSelect} max-w-[190px]`} style={chevronBg} aria-label={lang === "fr" ? "Quartier" : "Neighbourhood"}>
+        <option value="ALL">{lang === "fr" ? "Tous les quartiers" : "All areas"}</option>
+        {cityNeighborhoods.map((nh) => <option key={nh.id} value={nh.id}>{nh.name}</option>)}
+      </select>
+      <select value={sortOption} onChange={(e) => setSortOption(e.target.value as typeof sortOption)} className={pillSelect} style={chevronBg} aria-label={lang === "fr" ? "Trier" : "Sort"}>
+        <option value="relevance">{lang === "fr" ? "Pertinence" : "Relevance"}</option>
+        <option value="rating">{lang === "fr" ? "Mieux notés" : "Top rated"}</option>
+        <option value="newest">{lang === "fr" ? "Plus récents" : "Newest"}</option>
+        <option value="price_asc">{lang === "fr" ? "Prix ↑" : "Price ↑"}</option>
+        <option value="price_desc">{lang === "fr" ? "Prix ↓" : "Price ↓"}</option>
+      </select>
+      <button
+        onClick={() => { setShowSavedOnly((v) => !v); setBrowseMode("filtered"); }}
+        aria-pressed={showSavedOnly}
+        className={`h-[42px] lg:h-10 inline-flex items-center gap-1.5 px-3.5 rounded-full text-[13px] font-medium cursor-pointer transition-colors ${showSavedOnly ? "bg-[#B2482A] text-white" : "bg-white ring-1 ring-amber-900/10 text-amber-950 hover:bg-amber-50"}`}
+      >
+        <Heart className={`w-4 h-4 ${showSavedOnly ? "fill-current" : ""}`} />
+        {lang === "fr" ? "Favoris" : "Saved"}{favoriteIds.length > 0 && <span className="opacity-70">{favoriteIds.length}</span>}
+      </button>
+      <div className="h-[42px] lg:h-10 inline-flex items-center bg-white ring-1 ring-amber-900/10 rounded-full p-1 text-[13px] font-medium">
+        <button onClick={() => setBrowseMode("filtered")} className={`h-full px-3 rounded-full cursor-pointer transition-colors ${browseMode === "filtered" ? "bg-amber-950 text-white" : "text-amber-900"}`}>{lang === "fr" ? "Liste" : "List"}</button>
+        <button onClick={() => setBrowseMode("byCategory")} className={`h-full px-3 rounded-full cursor-pointer transition-colors ${browseMode === "byCategory" ? "bg-amber-950 text-white" : "text-amber-900"}`}>{lang === "fr" ? "Par métier" : "By trade"}</button>
+      </div>
+    </>
+  );
+
   // Admin Approval Action
   const handleAdminApprove = async (providerId: string) => {
     await supabaseService.verifyProvider(providerId, true);
@@ -1383,359 +1494,57 @@ export default function App() {
 
   return (
     <ErrorBoundary lang={lang}>
-      <div className="min-h-screen bg-[#F5F1E6] text-[#11211A] font-sans antialiased selection:bg-[#E8A317]/30 pb-16 overflow-x-hidden">
+      <div className="min-h-screen bg-[#F5F1E6] text-[#11211A] font-sans antialiased selection:bg-[#E8A317]/30 overflow-x-clip">
       <PwaUpdateBanner lang={lang} />
 
-      {/* Upper Navigation Bar */}
-      <header className="sticky top-0 z-40 bg-[#F5F1E6]/90 backdrop-blur-md border-b border-amber-900/10">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between h-16 items-center gap-3">
-            {/* Logo + city */}
-            <div className="flex items-center gap-3 min-w-0">
-              <button
-                onClick={() => { setActiveView("browse"); setSelectedProviderForProfile(null); setActiveChatProvider(null); try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* ignore */ } }}
-                className="flex items-center gap-2.5 shrink-0 cursor-pointer"
-                aria-label="One Village"
-              >
-                <img
-                  src={brandLogo}
-                  alt=""
-                  className="w-9 h-9 object-contain rounded-xl bg-white ring-1 ring-amber-900/10"
-                  referrerPolicy="no-referrer"
-                />
-                <span className="hidden sm:block text-left">
-                  <span className="block font-display text-xl text-amber-950 leading-none">One Village</span>
-                  <span className="block text-[11px] text-amber-800/70 mt-0.5">{t.appTagline}</span>
-                </span>
-              </button>
-              <span className="hidden sm:block w-px h-7 bg-amber-900/10" aria-hidden />
-              <CityChip lang={lang} variant="header" />
-            </div>
+      <DesktopSidebar
+        lang={lang}
+        setLang={setLang}
+        brandLogo={brandLogo}
+        activeView={activeView}
+        onNavigate={handleBottomNavigateAny}
+        currentUser={currentUser}
+        showSavedOnly={showSavedOnly}
+        savedCount={favoriteIds.length}
+        onToggleSaved={openSaved}
+        onOffer={handleAppBarGetService}
+        onSignIn={openSignIn}
+        onSignUp={openSignUp}
+        onLogout={handleLogout}
+        onSettings={() => setShowProfileSettings(true)}
+        onShowWelcome={() => setShowLandingPage(true)}
+      />
 
-            {/* Desktop Nav Actions — Item 5 redesign: one "Explorer" dropdown groups the four
-                browse/discovery destinations instead of listing them all as separate top-level
-                links. */}
-            <nav className="hidden md:flex items-center gap-2 text-sm font-semibold text-amber-900/80">
-              <div className="relative" ref={exploreMenuRef}>
-                <button
-                  onClick={() => { setExploreMenuOpen((v) => !v); setUserMenuOpen(false); }}
-                  className={`flex items-center gap-1.5 py-2 px-3 rounded-xl transition-colors cursor-pointer ${
-                    ["browse", "ads", "jobs", "professionals"].includes(activeView)
-                      ? "bg-amber-50 text-amber-950"
-                      : "hover:bg-amber-50/60 hover:text-amber-950"
-                  }`}
-                >
-                  <Compass className="w-4 h-4" />
-                  {lang === "fr" ? "Explorer" : "Explore"}
-                  <ChevronDown className={`w-3.5 h-3.5 transition-transform ${exploreMenuOpen ? "rotate-180" : ""}`} />
-                </button>
-                {exploreMenuOpen && (
-                  <div className="absolute top-full left-0 mt-2 w-64 bg-white border border-amber-100 rounded-2xl shadow-xl z-50 p-1.5 space-y-0.5 animate-fade-in">
-                    <button
-                      onClick={() => { setActiveView("browse"); setCompactView(false); setActiveChatProvider(null); setExploreMenuOpen(false); }}
-                      className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                        activeView === "browse" ? "bg-amber-50 text-amber-950" : "text-amber-900 hover:bg-amber-50/70"
-                      }`}
-                    >
-                      {t.navBrowse}
-                    </button>
-                    <button
-                      onClick={() => { setActiveView("ads"); setActiveChatProvider(null); setExploreMenuOpen(false); }}
-                      className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                        activeView === "ads" ? "bg-amber-50 text-amber-950" : "text-amber-900 hover:bg-amber-50/70"
-                      }`}
-                    >
-                      {t.navAds}
-                    </button>
-                    <button
-                      onClick={() => { setActiveView("jobs"); setActiveChatProvider(null); setExploreMenuOpen(false); }}
-                      className={`w-full text-left px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                        activeView === "jobs" ? "bg-amber-50 text-amber-950" : "text-amber-900 hover:bg-amber-50/70"
-                      }`}
-                    >
-                      {t.navJobs}
-                    </button>
-                    <div className={`flex items-center gap-1 rounded-xl ${activeView === "professionals" ? "bg-amber-50" : ""}`}>
-                      <button
-                        onClick={() => { setActiveView("professionals"); setActiveChatProvider(null); setExploreMenuOpen(false); }}
-                        className={`flex-1 text-left px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                          activeView === "professionals" ? "text-amber-950" : "text-amber-900 hover:bg-amber-50/70"
-                        }`}
-                      >
-                        {t.navProfessionals}
-                      </button>
-                      <button
-                        onClick={() => { openProfessionalProfileCreation(); setExploreMenuOpen(false); }}
-                        title={lang === "fr" ? "Créer mon Profil Professionnel" : "Create my Professional Profile"}
-                        className="p-2 mr-1 rounded-lg text-amber-700 hover:bg-amber-100/70 hover:text-amber-900 transition-colors cursor-pointer shrink-0"
-                      >
-                        <UserPlus className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </nav>
-
-            {/* User/settings menu + primary CTA — language toggle, compact view, profile settings,
-                and dashboard/admin links now live inside the user dropdown instead of sitting at
-                the top level. */}
-            <div className="hidden md:flex items-center gap-3">
-              {currentUser ? (
-                <div className="relative" ref={userMenuRef}>
-                  <button
-                    onClick={() => { setUserMenuOpen((v) => !v); setExploreMenuOpen(false); }}
-                    className="flex items-center gap-2 bg-amber-50 hover:bg-amber-100/60 border border-amber-100 px-3 py-2 rounded-xl text-xs font-bold text-amber-900 transition-colors cursor-pointer"
-                  >
-                    <User className="w-4 h-4 text-amber-700" />
-                    <span>{currentUser.fullName || currentUser.phone}</span>
-                    <ChevronDown className={`w-3.5 h-3.5 transition-transform ${userMenuOpen ? "rotate-180" : ""}`} />
-                  </button>
-                  {userMenuOpen && (
-                    <div className="absolute top-full right-0 mt-2 w-72 bg-white border border-amber-100 rounded-2xl shadow-xl z-50 p-1.5 space-y-0.5 animate-fade-in">
-                      {currentUser.onboarding_completed && (
-                        <button
-                          onClick={() => { setActiveView("dashboard"); setActiveChatProvider(null); setUserMenuOpen(false); }}
-                          className={`w-full text-left flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                            activeView === "dashboard" ? "bg-amber-50 text-amber-950" : "text-amber-900 hover:bg-amber-50/70"
-                          }`}
-                        >
-                          {t.navDashboard}
-                        </button>
-                      )}
-                      {currentUser.role === "admin" && (
-                        <button
-                          onClick={() => { setActiveView("admin"); setActiveChatProvider(null); setUserMenuOpen(false); }}
-                          className={`w-full text-left flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold transition-colors cursor-pointer ${
-                            activeView === "admin" ? "bg-red-50 text-red-950" : "text-red-800 hover:bg-red-50/70"
-                          }`}
-                        >
-                          <ShieldCheck className="w-4 h-4" />
-                          {t.navAdmin}
-                        </button>
-                      )}
-                      <button
-                        onClick={() => { setShowProfileSettings(true); setUserMenuOpen(false); }}
-                        className="w-full text-left flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-amber-900 hover:bg-amber-50/70 transition-colors cursor-pointer"
-                      >
-                        <Settings className="w-4 h-4 text-amber-700" />
-                        {lang === "fr" ? "Paramètres du profil" : "Profile settings"}
-                      </button>
-                      <button
-                        onClick={() => setCompactView((v) => !v)}
-                        className="w-full text-left flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-amber-900 hover:bg-amber-50/70 transition-colors cursor-pointer"
-                      >
-                        {compactView ? <Eye className="w-4 h-4 text-amber-700" /> : <EyeOff className="w-4 h-4 text-amber-700" />}
-                        {compactView ? (lang === "fr" ? "Vue compacte (activée)" : "Compact view (on)") : (lang === "fr" ? "Vue complète (activée)" : "Full view (on)")}
-                      </button>
-                      <button
-                        onClick={() => setLang(lang === "fr" ? "en" : "fr")}
-                        className="w-full text-left flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-amber-900 hover:bg-amber-50/70 transition-colors cursor-pointer"
-                      >
-                        <Globe className="w-4 h-4 text-amber-700" />
-                        {lang === "fr" ? "English" : "Français"}
-                      </button>
-                      <div className="border-t border-amber-50 my-1" />
-                      <button
-                        onClick={() => { handleLogout(); setUserMenuOpen(false); }}
-                        className="w-full text-left flex items-center gap-2 px-3 py-2.5 rounded-xl text-xs font-bold text-red-700 hover:bg-red-50 transition-colors cursor-pointer"
-                      >
-                        <LogOut className="w-4 h-4" />
-                        {t.logout}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <>
-                  <button
-                    onClick={() => setLang(lang === "fr" ? "en" : "fr")}
-                    className="flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-amber-900 bg-amber-50 rounded-xl border border-amber-200/50 hover:bg-amber-100/60 transition-colors cursor-pointer"
-                  >
-                    <Globe className="w-4 h-4 text-amber-700" />
-                    <span>{lang === "fr" ? "English" : "Français"}</span>
-                  </button>
-                  <button
-                    onClick={() => { setAuthTab("signin"); setErrorMsg(""); setSuccessMsg(""); setShowAuthModal(true); }}
-                    className="text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200/50 hover:bg-amber-100 px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
-                  >
-                    {t.signIn}
-                  </button>
-                </>
-              )}
-
-              <InstallAppButton lang={lang} variant="compact" />
-
-              <button
-                onClick={handleAppBarGetService}
-                id="btn-nav-become-provider"
-                className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-1.5 transition-all shadow-sm cursor-pointer"
-              >
-                <PlusCircle className="w-4 h-4" />
-                {currentUser?.role === "provider" ? t.navDashboard : t.becomeProviderBtn}
-              </button>
-            </div>
-
-            {/* Mobile Hamburger menu — language toggle now lives inside the menu itself (Item 5),
-                so only the single hamburger trigger sits at the top level on mobile. */}
-            <div className="flex items-center gap-3 md:hidden">
-              <button
-                onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-                className="p-2 text-amber-900 hover:bg-amber-50 rounded-lg transition-colors cursor-pointer"
-              >
-                {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-              </button>
-            </div>
-          </div>
-        </div>
-
-        {/* Mobile menu view — Item 5 redesign: same "Explorer" vs "Compte" grouping as desktop,
-            with section labels instead of one flat list of every destination. */}
-        {mobileMenuOpen && (
-          <div className="md:hidden border-t border-amber-100 bg-white px-4 pt-4 pb-6 space-y-4 shadow-lg absolute w-full left-0 animate-fade-in max-h-[calc(100vh-4.5rem)] overflow-y-auto">
-            <div className="space-y-1.5">
-              <p className="text-[10px] font-black text-amber-800/60 uppercase tracking-wider px-3">
-                {lang === "fr" ? "Explorer" : "Explore"}
-              </p>
-              <nav className="flex flex-col gap-1 font-semibold text-amber-900/80">
-                <button
-                  onClick={() => { setActiveView("browse"); setCompactView(false); setActiveChatProvider(null); setMobileMenuOpen(false); }}
-                  className={`py-2.5 px-3 text-left rounded-xl text-sm ${
-                    activeView === "browse" ? "text-amber-950 font-bold bg-amber-50/70" : ""
-                  }`}
-                >
-                  {t.navBrowse}
-                </button>
-                <button
-                  onClick={() => { setActiveView("ads"); setActiveChatProvider(null); setMobileMenuOpen(false); }}
-                  className={`py-2.5 px-3 text-left rounded-xl text-sm ${
-                    activeView === "ads" ? "text-amber-950 font-bold bg-amber-50/70" : ""
-                  }`}
-                >
-                  {t.navAds}
-                </button>
-                <button
-                  onClick={() => { setActiveView("jobs"); setActiveChatProvider(null); setMobileMenuOpen(false); }}
-                  className={`py-2.5 px-3 text-left rounded-xl text-sm ${
-                    activeView === "jobs" ? "text-amber-950 font-bold bg-amber-50/70" : ""
-                  }`}
-                >
-                  {t.navJobs}
-                </button>
-                <div className={`flex items-center gap-1 rounded-xl ${activeView === "professionals" ? "bg-amber-50/70" : ""}`}>
-                  <button
-                    onClick={() => { setActiveView("professionals"); setActiveChatProvider(null); setMobileMenuOpen(false); }}
-                    className={`flex-1 py-2.5 px-3 text-left rounded-xl text-sm ${
-                      activeView === "professionals" ? "text-amber-950 font-bold" : ""
-                    }`}
-                  >
-                    {t.navProfessionals}
-                  </button>
-                  <button
-                    onClick={() => { openProfessionalProfileCreation(); setMobileMenuOpen(false); }}
-                    title={lang === "fr" ? "Créer mon Profil Professionnel" : "Create my Professional Profile"}
-                    className="p-2 mr-1 rounded-lg text-amber-700 hover:bg-amber-100/70 transition-colors cursor-pointer shrink-0"
-                  >
-                    <UserPlus className="w-4 h-4" />
-                  </button>
-                </div>
-              </nav>
-            </div>
-
-            {currentUser ? (
-              <div className="space-y-1.5 pt-3 border-t border-amber-100">
-                <p className="text-[10px] font-black text-amber-800/60 uppercase tracking-wider px-3">
-                  {currentUser.fullName || currentUser.phone}
-                </p>
-                <div className="flex flex-col gap-1">
-                  {currentUser.onboarding_completed && (
-                    <button
-                      onClick={() => { setActiveView("dashboard"); setActiveChatProvider(null); setMobileMenuOpen(false); }}
-                      className={`py-2.5 px-3 text-left rounded-xl text-sm font-semibold ${
-                        activeView === "dashboard" ? "text-amber-950 font-bold bg-amber-50/70" : "text-amber-900/80"
-                      }`}
-                    >
-                      {t.navDashboard}
-                    </button>
-                  )}
-                  {currentUser.role === "admin" && (
-                    <button
-                      onClick={() => { setActiveView("admin"); setActiveChatProvider(null); setMobileMenuOpen(false); }}
-                      className={`py-2.5 px-3 text-left rounded-xl text-sm font-semibold text-red-800 ${
-                        activeView === "admin" ? "font-bold bg-red-50/70" : ""
-                      }`}
-                    >
-                      {t.navAdmin}
-                    </button>
-                  )}
-                  <button
-                    onClick={() => { setShowProfileSettings(true); setMobileMenuOpen(false); }}
-                    className="flex items-center gap-2 py-2.5 px-3 text-left rounded-xl text-sm font-semibold text-amber-900/80 cursor-pointer"
-                  >
-                    <Settings className="w-4 h-4 text-amber-700 shrink-0" />
-                    {lang === "fr" ? "Paramètres du profil" : "Profile settings"}
-                  </button>
-                  <button
-                    onClick={() => setCompactView((v) => !v)}
-                    className="flex items-center gap-2 py-2.5 px-3 text-left rounded-xl text-sm font-semibold text-amber-900/80 cursor-pointer"
-                  >
-                    {compactView ? <Eye className="w-4 h-4 text-amber-700 shrink-0" /> : <EyeOff className="w-4 h-4 text-amber-700 shrink-0" />}
-                    <span>{compactView ? (lang === "fr" ? "Vue compacte (activée)" : "Compact view (on)") : (lang === "fr" ? "Vue complète (activée)" : "Full view (on)")}</span>
-                  </button>
-                  <button
-                    onClick={() => setLang(lang === "fr" ? "en" : "fr")}
-                    className="flex items-center gap-2 py-2.5 px-3 text-left rounded-xl text-sm font-semibold text-amber-900/80 cursor-pointer"
-                  >
-                    <Globe className="w-4 h-4 text-amber-700 shrink-0" />
-                    {lang === "fr" ? "English" : "Français"}
-                  </button>
-                  <button
-                    onClick={() => { handleLogout(); setMobileMenuOpen(false); }}
-                    className="flex items-center gap-2 py-2.5 px-3 text-left rounded-xl text-sm font-semibold text-red-700 cursor-pointer"
-                  >
-                    <LogOut className="w-4 h-4 shrink-0" />
-                    {t.logout}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-2 pt-3 border-t border-amber-100">
-                <button
-                  onClick={() => setLang(lang === "fr" ? "en" : "fr")}
-                  className="w-full flex items-center justify-center gap-2 text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200/50 py-2.5 rounded-xl cursor-pointer"
-                >
-                  <Globe className="w-4 h-4 text-amber-700" />
-                  {lang === "fr" ? "English" : "Français"}
-                </button>
-                <button
-                  onClick={() => { setAuthTab("signin"); setErrorMsg(""); setSuccessMsg(""); setShowAuthModal(true); setMobileMenuOpen(false); }}
-                  className="w-full text-xs font-bold text-amber-900 bg-amber-50 border border-amber-200/50 py-2.5 rounded-xl cursor-pointer text-center"
-                >
-                  {t.signIn}
-                </button>
-              </div>
-            )}
-
-            <div className="pt-3 border-t border-amber-100 flex justify-center">
-              <InstallAppButton lang={lang} variant="compact" />
-            </div>
-
-            <button
-              onClick={() => {
-                handleAppBarGetService();
-                setMobileMenuOpen(false);
-              }}
-              className="w-full bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-bold text-xs py-3 rounded-xl flex items-center justify-center gap-2 shadow-sm cursor-pointer"
-            >
-              <PlusCircle className="w-4 h-4" />
-              {currentUser?.role === "provider" ? t.navDashboard : t.becomeProviderBtn}
-            </button>
-          </div>
-        )}
-      </header>
+      <div className="lg:pl-[260px] min-h-screen flex flex-col">
+      <MobileAppBar
+        lang={lang}
+        activeView={activeView}
+        brandLogo={brandLogo}
+        currentUser={currentUser}
+        onOpenMenu={() => setMobileMenuOpen(true)}
+        onHome={() => handleBottomNavigateAny("browse")}
+        notificationSlot={<NotificationCenter lang={lang} currentUser={currentUser} getAccessToken={() => supabaseService.getAccessToken()} onOpenItem={openInboxItem} />}
+      />
+      <DesktopTopBar
+        lang={lang}
+        setLang={setLang}
+        activeView={activeView}
+        subtitle={activeView === "browse" ? (lang === "fr" ? `Services de confiance ${cityIn}` : `Trusted services ${cityIn}`) : undefined}
+        searchValue={searchQuery}
+        onSearchChange={(v) => {
+          setSearchQuery(v);
+          if (activeView !== "browse") setActiveView("browse");
+          setSelectedProviderForProfile(null);
+          setActiveChatProvider(null);
+        }}
+        currentUser={currentUser}
+        onSignIn={openSignIn}
+        onProfile={() => handleBottomNavigateAny("dashboard")}
+        notificationSlot={<NotificationCenter lang={lang} currentUser={currentUser} getAccessToken={() => supabaseService.getAccessToken()} onOpenItem={openInboxItem} />}
+      />
 
       {/* Main Body */}
-      <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      <main className="flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 lg:pt-7 pb-28 lg:pb-12">
         
         {/* IF LOGGED IN VIA GOOGLE (OR ANY FUTURE OAUTH PROVIDER) FOR THE FIRST TIME AND ROLE ISN'T
             CONFIRMED YET -> ASK THE "LOOKING FOR SERVICES" VS "OFFERING SERVICES" QUESTION THAT
@@ -1821,828 +1630,255 @@ export default function App() {
               initial="enter"
               animate="center"
               exit="exit"
-              transition={{ duration: isMedian ? 0.22 : 0, ease: "easeOut" }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
             >
-            {/* VIEW 1: BROWSE DIRECTORY */}
+            {/* VIEW 1: HOME / BROWSE — compact app layout: hero + need box, category rail, sticky
+                toolbar, paginated grid; the right rail (xl+) holds city, promotions and the app. */}
             {activeView === "browse" && (
-              <div className="space-y-8 animate-fade-in" id="search-listings-container">
-                {/* Mobile-only prominent install banner (the floating button is always present too) */}
-                <div className="lg:hidden">
-                  <InstallAppButton lang={lang} variant="banner" />
-                </div>
-                {/* Horizontal Scrolling Discover Feeds for Signed-in Users (Phase 10) vs Guest Hero */}
-                {currentUser ? (
-                  compactView ? (
-                    <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 bg-amber-50/60 border border-amber-100 rounded-2xl px-4 sm:px-6 py-3 sm:py-4">
-                      <p className="text-xs text-amber-800/80 font-serif">
-                        {lang === "fr"
-                          ? "Vue compacte activée — le contenu promotionnel et les tendances sont masqués."
-                          : "Compact view is on — promotional content and trending picks are hidden."}
-                      </p>
-                      <button
-                        onClick={() => setCompactView(false)}
-                        className="shrink-0 text-xs font-bold text-[#11211A] bg-[#E8A317] hover:bg-[#F2B840] px-3 py-2 rounded-xl transition-colors cursor-pointer"
-                      >
-                        {lang === "fr" ? "Tout explorer" : "Explore everything"}
-                      </button>
-                    </div>
-                  ) : (
-                  selectedCategory === "ALL" && selectedNeighborhood === "ALL" && searchQuery === "" && selectedFilterSection === "none" && !selectedProviderForProfile && !activeChatProvider && (
-                    <div className="hidden lg:block space-y-8 bg-[#F5F1E6] border border-amber-200/40 rounded-3xl p-6 sm:p-8 shadow-sm">
-                      <div className="border-b border-amber-100 pb-3 flex items-center justify-between">
-                        <div>
-                          <h3 className="text-base sm:text-lg font-black text-amber-950 uppercase tracking-tight">
-                            {lang === "fr" ? "✨ Tableau de Découverte" : "✨ Discovery Dashboard"}
-                          </h3>
-                          <p className="text-[11px] text-amber-800/80 font-serif">
-                            {lang === "fr" 
-                              ? `Recommandations et prestataires populaires ${cityIn}`
-                              : `Recommendations and trending providers ${cityIn}`}
-                          </p>
-                        </div>
-                        <span className="text-[9px] font-black uppercase bg-amber-800 text-amber-100 px-2.5 py-1 rounded-full">
-                          {lang === "fr" ? "Flux Membre" : "Member Feed"}
-                        </span>
-                      </div>
-
-                      {/* Section 1: Most Rated */}
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-base">⭐</span>
-                            <h4 className="text-xs sm:text-sm font-black text-amber-950 uppercase tracking-wide">
-                              {lang === "fr" ? "Prestataires les mieux notés" : "Most-Rated Providers"}
-                            </h4>
-                          </div>
-                          <button
-                            onClick={() => setSelectedFilterSection("most-rated")}
-                            className="text-[10px] font-bold text-amber-800 hover:text-amber-950 hover:underline cursor-pointer flex items-center gap-1"
-                          >
-                            {lang === "fr" ? "Voir tout" : "View all"} &rarr;
-                          </button>
-                        </div>
-                        <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin">
-                          {mostRatedProvidersList.slice(0, 6).map((p) => {
-                            const catObj = CATEGORY_DETAILS[p.category];
-                            return (
-                              <div
-                                key={`most-rated-${p.id}`}
-                                className="bg-white border border-amber-100 rounded-2xl p-4 w-60 shrink-0 flex flex-col justify-between shadow-sm hover:border-amber-300 transition-all cursor-pointer group"
-                                onClick={() => setSelectedProviderForProfile(p)}
-                              >
-                                <div>
-                                  <div className="flex items-center justify-between gap-2 mb-2">
-                                    <span className="text-[8px] bg-amber-50 text-amber-800 px-1.5 py-0.5 rounded font-black font-mono">
-                                      {p.reviewCount} {lang === "fr" ? "avis" : "reviews"}
-                                    </span>
-                                    <span className="text-[10px] text-amber-500 font-bold flex items-center gap-0.5">
-                                      ★ {p.rating.toFixed(1)}
-                                    </span>
-                                  </div>
-                                  <h4 className="font-bold text-amber-950 text-xs truncate group-hover:text-amber-800 transition-colors">{p.name}</h4>
-                                  <p className="text-[10px] text-amber-800/80 mt-1 font-serif line-clamp-2">
-                                    "{p.description}"
-                                  </p>
-                                </div>
-                                <div className="mt-4 pt-2 border-t border-amber-50 flex items-center justify-between">
-                                  <span className="font-bold text-[10px] text-amber-950 font-mono">
-                                    {p.rateFCFA} F / {p.rateUnit}
-                                  </span>
-                                  <span className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wide bg-${catObj?.color}-50 text-${catObj?.color}-700`}>
-                                    {lang === "fr" ? catObj?.nameFR : catObj?.nameEN}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Section 2: Trending Today */}
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-base">⚡</span>
-                            <h4 className="text-xs sm:text-sm font-black text-amber-950 uppercase tracking-wide">
-                              {lang === "fr" ? "Tendances d'aujourd'hui" : "Trending Today"}
-                            </h4>
-                          </div>
-                          <button
-                            onClick={() => setSelectedFilterSection("trending-today")}
-                            className="text-[10px] font-bold text-amber-800 hover:text-amber-950 hover:underline cursor-pointer flex items-center gap-1"
-                          >
-                            {lang === "fr" ? "Voir tout" : "View all"} &rarr;
-                          </button>
-                        </div>
-                        <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin">
-                          {trendingTodayList.slice(0, 6).map((p) => {
-                            const catObj = CATEGORY_DETAILS[p.category];
-                            return (
-                              <div
-                                key={`trending-today-${p.id}`}
-                                className="bg-white border border-amber-100 rounded-2xl p-4 w-60 shrink-0 flex flex-col justify-between shadow-sm hover:border-amber-300 transition-all cursor-pointer group"
-                                onClick={() => setSelectedProviderForProfile(p)}
-                              >
-                                <div>
-                                  <div className="flex items-center justify-between gap-2 mb-2">
-                                    <span className="text-[8px] bg-emerald-50 text-emerald-800 px-1.5 py-0.5 rounded font-black font-mono">
-                                      {p.popularityViewsToday || 0} {lang === "fr" ? "vues" : "views"}
-                                    </span>
-                                    <span className="text-[10px] text-amber-500 font-bold flex items-center gap-0.5">
-                                      ★ {p.rating.toFixed(1)}
-                                    </span>
-                                  </div>
-                                  <h4 className="font-bold text-amber-950 text-xs truncate group-hover:text-amber-800 transition-colors">{p.name}</h4>
-                                  <p className="text-[10px] text-amber-800/80 mt-1 font-serif line-clamp-2">
-                                    "{p.description}"
-                                  </p>
-                                </div>
-                                <div className="mt-4 pt-2 border-t border-amber-50 flex items-center justify-between">
-                                  <span className="font-bold text-[10px] text-amber-950 font-mono">
-                                    {p.rateFCFA} F / {p.rateUnit}
-                                  </span>
-                                  <span className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wide bg-${catObj?.color}-50 text-${catObj?.color}-700`}>
-                                    {lang === "fr" ? catObj?.nameFR : catObj?.nameEN}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Section 3: Trending This Week */}
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-base">🔥</span>
-                            <h4 className="text-xs sm:text-sm font-black text-amber-950 uppercase tracking-wide">
-                              {lang === "fr" ? "Tendances de la semaine" : "Trending This Week"}
-                            </h4>
-                          </div>
-                          <button
-                            onClick={() => setSelectedFilterSection("trending-week")}
-                            className="text-[10px] font-bold text-amber-800 hover:text-amber-950 hover:underline cursor-pointer flex items-center gap-1"
-                          >
-                            {lang === "fr" ? "Voir tout" : "View all"} &rarr;
-                          </button>
-                        </div>
-                        <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin">
-                          {trendingWeekList.slice(0, 6).map((p) => {
-                            const catObj = CATEGORY_DETAILS[p.category];
-                            return (
-                              <div
-                                key={`trending-week-${p.id}`}
-                                className="bg-white border border-amber-100 rounded-2xl p-4 w-60 shrink-0 flex flex-col justify-between shadow-sm hover:border-amber-300 transition-all cursor-pointer group"
-                                onClick={() => setSelectedProviderForProfile(p)}
-                              >
-                                <div>
-                                  <div className="flex items-center justify-between gap-2 mb-2">
-                                    <span className="text-[8px] bg-blue-50 text-blue-800 px-1.5 py-0.5 rounded font-black font-mono">
-                                      {p.popularityBookingsWeek || 0} {lang === "fr" ? "réserv." : "books"}
-                                    </span>
-                                    <span className="text-[10px] text-amber-500 font-bold flex items-center gap-0.5">
-                                      ★ {p.rating.toFixed(1)}
-                                    </span>
-                                  </div>
-                                  <h4 className="font-bold text-amber-950 text-xs truncate group-hover:text-amber-800 transition-colors">{p.name}</h4>
-                                  <p className="text-[10px] text-amber-800/80 mt-1 font-serif line-clamp-2">
-                                    "{p.description}"
-                                  </p>
-                                </div>
-                                <div className="mt-4 pt-2 border-t border-amber-50 flex items-center justify-between">
-                                  <span className="font-bold text-[10px] text-amber-950 font-mono">
-                                    {p.rateFCFA} F / {p.rateUnit}
-                                  </span>
-                                  <span className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wide bg-${catObj?.color}-50 text-${catObj?.color}-700`}>
-                                    {lang === "fr" ? catObj?.nameFR : catObj?.nameEN}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-
-                      {/* Section 4: Trending This Month */}
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <div className="flex items-center gap-1.5">
-                            <span className="text-base">📈</span>
-                            <h4 className="text-xs sm:text-sm font-black text-amber-950 uppercase tracking-wide">
-                              {lang === "fr" ? "Tendances du mois" : "Trending This Month"}
-                            </h4>
-                          </div>
-                          <button
-                            onClick={() => setSelectedFilterSection("trending-month")}
-                            className="text-[10px] font-bold text-amber-800 hover:text-amber-950 hover:underline cursor-pointer flex items-center gap-1"
-                          >
-                            {lang === "fr" ? "Voir tout" : "View all"} &rarr;
-                          </button>
-                        </div>
-                        <div className="flex gap-4 overflow-x-auto pb-2 scrollbar-thin">
-                          {trendingMonthList.slice(0, 6).map((p) => {
-                            const catObj = CATEGORY_DETAILS[p.category];
-                            return (
-                              <div
-                                key={`trending-month-${p.id}`}
-                                className="bg-white border border-amber-100 rounded-2xl p-4 w-60 shrink-0 flex flex-col justify-between shadow-sm hover:border-amber-300 transition-all cursor-pointer group"
-                                onClick={() => setSelectedProviderForProfile(p)}
-                              >
-                                <div>
-                                  <div className="flex items-center justify-between gap-2 mb-2">
-                                    <span className="text-[8px] bg-purple-50 text-purple-800 px-1.5 py-0.5 rounded font-black font-mono">
-                                      {p.popularityChatsMonth || 0} {lang === "fr" ? "chats" : "chats"}
-                                    </span>
-                                    <span className="text-[10px] text-amber-500 font-bold flex items-center gap-0.5">
-                                      ★ {p.rating.toFixed(1)}
-                                    </span>
-                                  </div>
-                                  <h4 className="font-bold text-amber-950 text-xs truncate group-hover:text-amber-800 transition-colors">{p.name}</h4>
-                                  <p className="text-[10px] text-amber-800/80 mt-1 font-serif line-clamp-2">
-                                    "{p.description}"
-                                  </p>
-                                </div>
-                                <div className="mt-4 pt-2 border-t border-amber-50 flex items-center justify-between">
-                                  <span className="font-bold text-[10px] text-amber-950 font-mono">
-                                    {p.rateFCFA} F / {p.rateUnit}
-                                  </span>
-                                  <span className={`text-[8px] font-black px-1.5 py-0.5 rounded uppercase tracking-wide bg-${catObj?.color}-50 text-${catObj?.color}-700`}>
-                                    {lang === "fr" ? catObj?.nameFR : catObj?.nameEN}
-                                  </span>
-                                </div>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      </div>
-                    </div>
-                  )
-                  )
-                ) : trendingProviders.length === 0 ? null : (
-                  /* Guest Hero Trending Card */
-                  <motion.div
-                    initial={{ opacity: 0, y: 24 }}
-                    whileInView={{ opacity: 1, y: 0 }}
-                    viewport={{ once: true, amount: 0.2 }}
-                    transition={{ duration: 0.4, ease: "easeOut" }}
-                    className="relative bg-gradient-to-r from-[#F5F1E6] to-[#EEE4CC] border border-amber-100 rounded-3xl p-6 sm:p-8 shadow-sm overflow-hidden"
-                  >
-                    <div className="absolute -top-16 -right-16 w-56 h-56 bg-[#E8A317]/15 rounded-full blur-3xl pointer-events-none" />
-                    <div className="relative flex items-center gap-2 mb-1">
-                      <span className="text-xl">🔥</span>
-                      <h3 className="text-base sm:text-lg font-black text-amber-950 uppercase tracking-tight">
-                        {t.trendingTitle}
-                      </h3>
-                    </div>
-                    <p className="relative text-xs text-amber-800/80 mb-6 max-w-2xl font-serif">
-                      {t.trendingSubtitle}
-                    </p>
-
-                    <div className="relative grid grid-cols-1 md:grid-cols-3 gap-4">
-                      {trendingProviders.map((p) => {
-                        const catObj = CATEGORY_DETAILS[p.category];
-                        const IconComp = getCategoryIcon(p.category);
-                        return (
-                          <motion.div
-                            key={`trending-${p.id}`}
-                            whileHover={{ y: -4, scale: 1.015 }}
-                            transition={{ duration: 0.18 }}
-                            className="bg-white border border-amber-200/50 rounded-2xl p-4 flex flex-col justify-between hover:shadow-lg hover:shadow-amber-900/5 transition-shadow group"
-                          >
-                            <div>
-                              <div className="flex items-center justify-between mb-2">
-                                <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider bg-${catObj?.color}-50 text-${catObj?.color}-700 border border-${catObj?.color}-100 flex items-center gap-1`}>
-                                  <IconComp className="w-2.5 h-2.5" />
-                                  {lang === "fr" ? catObj?.nameFR : catObj?.nameEN}
-                                </span>
-                                <span className="text-[10px] font-black text-amber-800 bg-amber-50 px-2 py-0.5 rounded font-mono">
-                                  {p.bookingsCount || 12} bookings
-                                </span>
-                              </div>
-                              <h4 className="font-bold text-amber-950 text-sm group-hover:text-amber-800 transition-colors">
-                                {p.name}
-                              </h4>
-                              <p className="text-[11px] text-amber-800/80 mt-1 font-serif line-clamp-2">
-                                "{p.description}"
+              <div id="search-listings-container">
+                {selectedProviderForProfile ? (
+                  <div className="max-w-5xl mx-auto">
+                    <ProviderProfile
+                      provider={selectedProviderForProfile}
+                      lang={lang}
+                      currentUser={currentUser}
+                      isLoggedIn={!!currentUser}
+                      onBack={() => setSelectedProviderForProfile(null)}
+                      onBook={() => {
+                        if (!currentUser) triggerAuthFunnel("book", selectedProviderForProfile);
+                        else setActiveBookingProvider(selectedProviderForProfile);
+                      }}
+                      onChat={() => {
+                        if (!currentUser) {
+                          triggerAuthFunnel("chat", selectedProviderForProfile);
+                        } else {
+                          setActiveChatProvider(selectedProviderForProfile);
+                          setSelectedProviderForProfile(null);
+                        }
+                      }}
+                    />
+                  </div>
+                ) : activeChatProvider && currentUser ? (
+                  <div className="max-w-3xl mx-auto">
+                    <React.Suspense fallback={<SectionFallback />}>
+                      <ChatInterface provider={activeChatProvider} currentUser={currentUser} lang={lang} onBack={() => setActiveChatProvider(null)} />
+                    </React.Suspense>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
+                    <div className="min-w-0 space-y-5 lg:space-y-6">
+                      {/* Hero + plain-language need box (AI picks the category) */}
+                      {!showSavedOnly && searchQuery === "" && (
+                        <section className="relative overflow-hidden rounded-[28px] bg-amber-950 text-white">
+                          <div className="absolute inset-0 weave opacity-40 pointer-events-none" />
+                          <div className="absolute -right-24 -top-28 w-80 h-80 rounded-full bg-[#E8A317]/25 blur-3xl pointer-events-none" />
+                          <div className="absolute -left-20 -bottom-28 w-72 h-72 rounded-full bg-[#B2482A]/30 blur-3xl pointer-events-none" />
+                          <div className="relative p-5 sm:p-7 lg:p-8 lg:grid lg:grid-cols-[minmax(0,1fr)_230px] lg:gap-8 lg:items-end">
+                            <div className="min-w-0">
+                              <p className="text-[13px] text-amber-100/70">
+                                {homeGreeting}{currentUser?.fullName ? `, ${currentUser.fullName.split(" ")[0]}` : ""}
+                                <span className="mx-1.5 text-amber-100/30">•</span>
+                                {isAllCities ? (lang === "fr" ? "Tout le Cameroun" : "All Cameroon") : activeCity}
                               </p>
-                            </div>
-
-                            <div className="mt-4 pt-3 border-t border-amber-50 flex items-center justify-between">
-                              <span className="font-bold text-xs text-amber-950 font-mono">
-                                {p.rateFCFA} F / {p.rateUnit}
-                              </span>
-                              <button
-                                onClick={() => {
-                                  if (!currentUser) {
-                                    triggerAuthFunnel("book", p);
-                                  } else {
-                                    setActiveBookingProvider(p);
-                                  }
-                                }}
-                                className="text-[10px] bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-bold px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer"
+                              <h2 className="font-display text-[28px] sm:text-[36px] lg:text-[40px] leading-[1.04] mt-2 tracking-[-0.01em]">
+                                {lang === "fr" ? "De quoi avez-vous besoin " : "What do you need "}
+                                <span className="italic text-[#F2B840]">{lang === "fr" ? "aujourd'hui ?" : "today?"}</span>
+                              </h2>
+                              <form
+                                onSubmit={(e) => { e.preventDefault(); handleAISearch(); }}
+                                className="mt-5 flex items-center gap-2 bg-white rounded-full p-1.5 pl-4 shadow-[0_18px_40px_-18px_rgba(0,0,0,0.6)] max-w-2xl"
                               >
-                                {lang === "fr" ? "Contacter" : "Contact"}
-                              </button>
+                                <Sparkles className="w-5 h-5 text-[#B2482A] shrink-0" />
+                                <input
+                                  value={aiSearchQuery}
+                                  onChange={(e) => setAiSearchQuery(e.target.value)}
+                                  placeholder={lang === "fr" ? "Décrivez votre problème : « ma prise ne marche plus »" : "Describe the problem: “my socket stopped working”"}
+                                  className="flex-1 min-w-0 bg-transparent text-amber-950 text-[15px] placeholder:text-amber-800/45 outline-none py-2"
+                                />
+                                <button
+                                  type="submit"
+                                  disabled={aiSearching || !aiSearchQuery.trim()}
+                                  className="shrink-0 inline-flex items-center gap-1.5 bg-amber-950 hover:bg-amber-900 disabled:opacity-50 text-white text-sm font-semibold rounded-full px-4 sm:px-5 py-2.5 cursor-pointer transition-colors"
+                                >
+                                  {aiSearching ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+                                  <span className="hidden sm:inline">{lang === "fr" ? "Trouver" : "Find"}</span>
+                                </button>
+                              </form>
+                              {!aiSearching && aiSearchResult && (
+                                <p className="mt-3 text-[13px] text-amber-100/85 max-w-2xl leading-relaxed">
+                                  <span className="text-[#F2B840] font-semibold">
+                                    {lang === "fr" ? "→ " : "→ "}
+                                    {lang === "fr" ? CATEGORY_DETAILS[aiSearchResult.category as ServiceCategory]?.nameFR : CATEGORY_DETAILS[aiSearchResult.category as ServiceCategory]?.nameEN}
+                                  </span>
+                                  {"  "}{aiSearchResult.explanation}
+                                </p>
+                              )}
+                              {!aiSearching && aiSearchError && (
+                                <p className="mt-3 text-[13px] text-red-200 flex items-center gap-1.5"><AlertTriangle className="w-4 h-4" />{aiSearchError}</p>
+                              )}
                             </div>
-                          </motion.div>
-                        );
-                      })}
-                    </div>
-                  </motion.div>
-                )}
-
-                <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-                  {/* Left/Middle Column: Services Browser */}
-                  <div className="lg:col-span-8 space-y-6">
-
-                    {/* Promoted Ads Carousel (Phase 13 requirement) — hidden in compact view */}
-                    {!compactView && (
-                      <PromotedAdsCarousel
-                        lang={lang}
-                        selectedCategory={selectedCategory}
-                        providers={providers}
-                        realProviders={realProviders}
-                        onViewProviderProfile={(prov) => setSelectedProviderForProfile(prov)}
-                      />
-                    )}
-
-                    {/* Express AI Guide Search Box — the browse page's own "hero" banner (Item 7):
-                        dark navy overlay instead of the terracotta/ink tone used for other dark
-                        sections, matching the landing page's overlay treatment for text readability. */}
-                    <motion.div
-                      initial={{ opacity: 0, y: 24 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ once: true, amount: 0.3 }}
-                      transition={{ duration: 0.4, ease: "easeOut" }}
-                      className="bg-gradient-to-br from-[#0C1F16] via-[#11291E] to-[#163425] text-amber-50 rounded-3xl p-6 shadow-md space-y-4 relative overflow-hidden"
-                    >
-                      <div className="absolute top-0 right-0 w-40 h-40 bg-[#E8A317]/15 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
-                      <div className="absolute bottom-0 left-0 w-32 h-32 bg-[#3C8562]/15 rounded-full blur-3xl -ml-10 -mb-10 pointer-events-none" />
-                      <h4 className="font-black text-xs uppercase tracking-wider text-[#F2B840] flex items-center gap-2 relative z-10">
-                        {t.aiSearchTitle}
-                      </h4>
-                      <div className="flex flex-col sm:flex-row gap-2 relative z-10">
-                        <input
-                          type="text"
-                          value={aiSearchQuery}
-                          onChange={(e) => setAiSearchQuery(e.target.value)}
-                          placeholder={t.aiSearchPlaceholder}
-                          className="flex-1 bg-white/10 backdrop-blur-sm border border-white/20 rounded-xl py-3 px-4 text-xs text-white placeholder-amber-200/50 focus:outline-none focus:ring-1 focus:ring-[#F2B840]"
-                          onKeyDown={(e) => { if (e.key === "Enter") handleAISearch(); }}
-                        />
-                        <motion.button
-                          whileHover={{ scale: 1.03 }}
-                          whileTap={{ scale: 0.97 }}
-                          transition={{ duration: 0.15 }}
-                          onClick={handleAISearch}
-                          disabled={aiSearching}
-                          className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-5 py-3 rounded-xl shadow-sm cursor-pointer disabled:opacity-50 shrink-0 flex items-center justify-center gap-1.5"
-                        >
-                          {aiSearching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
-                          {aiSearching ? (lang === "fr" ? "Réflexion..." : "Thinking...") : t.aiSearchBtn}
-                        </motion.button>
-                      </div>
-
-                      {aiSearching && (
-                        <div className="flex items-center gap-2 text-xs text-amber-200/80 animate-fade-in relative z-10">
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>{lang === "fr" ? "L'assistant réfléchit..." : "The assistant is thinking..."}</span>
-                        </div>
-                      )}
-
-                      {!aiSearching && aiSearchError && (
-                        <div className="bg-red-950/40 border border-red-800/50 rounded-2xl p-4 flex items-start gap-2.5 animate-fade-in text-xs leading-relaxed relative z-10">
-                          <AlertTriangle className="w-4 h-4 text-red-300 shrink-0 mt-0.5" />
-                          <p className="text-red-100">{aiSearchError}</p>
-                        </div>
-                      )}
-
-                      {!aiSearching && aiSearchResult && (
-                        <div className="bg-amber-900/30 border border-amber-800/50 rounded-2xl p-4 space-y-2 animate-fade-in text-xs leading-relaxed relative z-10">
-                          <p className="font-bold text-amber-300">
-                            ✨ {t.aiSearchSuccess} {lang === "fr" ? CATEGORY_DETAILS[aiSearchResult.category as ServiceCategory]?.nameFR : CATEGORY_DETAILS[aiSearchResult.category as ServiceCategory]?.nameEN}
-                          </p>
-                          <p className="text-amber-100/90 font-serif">
-                            {aiSearchResult.explanation}
-                          </p>
-                        </div>
-                      )}
-                    </motion.div>
-
-                    {/* Category Icon Grid — mobile-first primary navigation. Pulls live from
-                        allCategories (same source as the filter dropdown/pills below — no
-                        hardcoded/duplicated category list) and reuses the existing
-                        selectedCategory/selectedSubcategory state, so tapping a tile is exactly
-                        equivalent to picking that category from the dropdown or pills row. */}
-                    <motion.div
-                      initial={{ opacity: 0, y: 16 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ once: true, amount: 0.3 }}
-                      transition={{ duration: 0.35, ease: "easeOut" }}
-                      className="bg-white border border-amber-100 rounded-3xl p-5 sm:p-4 shadow-sm"
-                    >
-                      <h3 className="text-xs font-black text-amber-950 uppercase tracking-wide mb-3 sm:mb-2.5">
-                        {lang === "fr" ? "Parcourir par catégorie" : "Browse by Category"}
-                      </h3>
-                      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-3 sm:gap-2">
-                        {allCategories.map((cat) => {
-                          // Curated icon/color for the 8 built-in categories; generic fallback icon
-                          // for anything DB-only (e.g. a newly-approved suggestion) with no
-                          // hand-picked metadata yet — same fallback pattern as the pills row below.
-                          const catObj = CATEGORY_DETAILS[cat.slug as ServiceCategory] as { nameFR: string; nameEN: string } | undefined;
-                          const Icon = getCategoryIcon(cat.slug);
-                          const isSelected = selectedCategory === cat.slug && !selectedSubcategory;
-                          return (
-                            <motion.button
-                              key={cat.slug}
-                              whileHover={{ scale: 1.05 }}
-                              whileTap={{ scale: 0.95 }}
-                              onClick={() => { setSelectedCategory(cat.slug); setSelectedSubcategory(null); }}
-                              className={`flex flex-col items-center justify-center gap-1.5 sm:gap-1 py-4 sm:py-2.5 px-2 rounded-2xl border transition-colors cursor-pointer ${
-                                isSelected
-                                  ? "bg-[#E8A317] border-[#E8A317] text-[#11211A]"
-                                  : "bg-[#F5F1E6] border-amber-200/50 text-amber-900 hover:bg-amber-100/50 hover:border-amber-300/60"
-                              }`}
-                            >
-                              <Icon className="w-6 h-6 sm:w-4 sm:h-4 shrink-0" />
-                              <span className="text-[11px] sm:text-[9px] font-bold text-center leading-tight line-clamp-2">
-                                {lang === "fr" ? (catObj?.nameFR || cat.nameFr) : (catObj?.nameEN || cat.nameEn)}
-                              </span>
-                            </motion.button>
-                          );
-                        })}
-                      </div>
-                    </motion.div>
-
-                    {/* Filter / Search dashboard */}
-                    <div className="bg-white border border-amber-100 rounded-3xl p-6 shadow-sm space-y-4">
-                      <div className="relative">
-                        <Search className="absolute left-4 top-1/2 -translate-y-1/2 text-amber-800/60 w-5 h-5" />
-                        <input
-                          type="text"
-                          value={searchQuery}
-                          onChange={(e) => setSearchQuery(e.target.value)}
-                          placeholder={t.searchPlaceholder}
-                          className="w-full bg-[#F5F1E6] border border-amber-200/80 rounded-2xl py-3.5 pl-12 pr-4 text-sm text-amber-950 focus:outline-none focus:ring-2 focus:ring-amber-800/40"
-                        />
-                      </div>
-
-                      {/* Filter selects */}
-                      <div className="flex flex-col sm:flex-row gap-3">
-                        <div className="flex-1 relative">
-                          <select
-                            value={selectedSubcategory ? `sub:${selectedSubcategory}` : selectedCategory}
-                            onChange={(e) => {
-                              const val = e.target.value;
-                              if (val.startsWith("sub:")) {
-                                const subId = val.slice(4);
-                                const sub = SUB_CATEGORIES.find((s) => s.id === subId);
-                                setSelectedSubcategory(subId);
-                                if (sub) setSelectedCategory(sub.cat);
-                              } else {
-                                setSelectedSubcategory(null);
-                                setSelectedCategory(val);
-                              }
-                            }}
-                            className="w-full bg-[#F5F1E6] border border-amber-200/80 rounded-xl py-3 px-3.5 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
-                          >
-                            <option value="ALL">{t.allCategories}</option>
-                            {/* Live from service_categories — includes the 8 built-in categories AND
-                                any later admin-approved suggestions (e.g. "Informatique (TIC)"),
-                                never a hardcoded/static list. */}
-                            <optgroup label={lang === "fr" ? "Catégories" : "Categories"}>
-                              {allCategories.map((cat) => (
-                                <option key={cat.slug} value={cat.slug}>
-                                  {lang === "fr" ? cat.nameFr : cat.nameEn}
-                                </option>
+                            <dl className="hidden lg:grid grid-cols-2 gap-2.5">
+                              {[
+                                { k: lang === "fr" ? "Prestataires" : "Providers", v: cityProvidersCount },
+                                { k: lang === "fr" ? "Métiers" : "Trades", v: SUB_CATEGORIES.length },
+                                { k: lang === "fr" ? "Quartiers" : "Areas", v: isAllCities ? "—" : cityNeighborhoods.length },
+                                { k: lang === "fr" ? "Favoris" : "Saved", v: favoriteIds.length },
+                              ].map((s) => (
+                                <div key={s.k} className="rounded-2xl bg-white/[0.07] ring-1 ring-white/10 px-3.5 py-3">
+                                  <dd className="font-display text-2xl leading-none">{s.v}</dd>
+                                  <dt className="text-[11px] text-amber-100/60 mt-1.5">{s.k}</dt>
+                                </div>
                               ))}
-                            </optgroup>
-                            <optgroup label={lang === "fr" ? "Métiers spécifiques" : "Specific trades"}>
-                              {SUB_CATEGORIES.map((sub) => (
-                                <option key={sub.id} value={`sub:${sub.id}`}>
-                                  {lang === "fr" ? sub.labelFR : sub.labelEN}
-                                </option>
-                              ))}
-                            </optgroup>
-                          </select>
+                            </dl>
+                          </div>
+                        </section>
+                      )}
+
+                      {/* Quick actions — phones only (the sidebar covers these on desktop) */}
+                      {!showSavedOnly && searchQuery === "" && (
+                        <div className="lg:hidden grid grid-cols-4 gap-2">
+                          {[
+                            { k: "ai", label: lang === "fr" ? "Assistant" : "Assistant", icon: Sparkles, tone: "bg-[#B2482A] text-white", on: () => handleBottomNavigateAny("ai") },
+                            { k: "pros", label: lang === "fr" ? "Talents" : "Talent", icon: Users, tone: "bg-[#E8A317] text-amber-950", on: () => handleBottomNavigateAny("professionals") },
+                            { k: "saved", label: lang === "fr" ? "Favoris" : "Saved", icon: Heart, tone: "bg-white text-[#B2482A] ring-1 ring-amber-900/10", on: () => { setShowSavedOnly(true); setBrowseMode("filtered"); } },
+                            currentUser
+                              ? { k: "me", label: lang === "fr" ? "Mon espace" : "My space", icon: LayoutDashboard, tone: "bg-amber-950 text-[#F2B840]", on: () => handleBottomNavigateAny("dashboard") }
+                              : { k: "in", label: lang === "fr" ? "Connexion" : "Sign in", icon: User, tone: "bg-amber-950 text-[#F2B840]", on: () => { setAuthTab("signin"); setErrorMsg(""); setSuccessMsg(""); setShowAuthModal(true); } },
+                          ].map((a) => {
+                            const Icon = a.icon;
+                            return (
+                              <button key={a.k} onClick={a.on} className="flex flex-col items-center gap-1.5 active:scale-95 transition cursor-pointer">
+                                <span className={`w-[54px] h-[54px] rounded-[18px] flex items-center justify-center shadow-sm ${a.tone}`}><Icon className="w-[22px] h-[22px]" /></span>
+                                <span className="text-[11px] font-medium text-amber-950">{a.label}</span>
+                              </button>
+                            );
+                          })}
                         </div>
+                      )}
 
-                        <div className="flex-1 relative">
-                          <select
-                            value={selectedNeighborhood}
-                            onChange={(e) => setSelectedNeighborhood(e.target.value)}
-                            disabled={isAllCities}
-                            title={isAllCities ? (lang === "fr" ? "Choisissez une ville pour filtrer par quartier" : "Pick a city to filter by neighborhood") : undefined}
-                            className="w-full bg-[#F5F1E6] border border-amber-200/80 rounded-xl py-3 px-3.5 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
-                          >
-                            <option value="ALL">{t.allNeighborhoods}</option>
-                            {cityNeighborhoods.map((nh) => (
-                              <option key={nh.id} value={nh.id}>
-                                {nh.name}
-                              </option>
-                            ))}
-                          </select>
+                      {/* Category rail */}
+                      <section>
+                        <div className="flex items-end justify-between mb-3">
+                          <h3 className="font-display text-[20px] text-amber-950 leading-none">{lang === "fr" ? "Catégories" : "Categories"}</h3>
+                          <button onClick={() => setShowAllTrades((v) => !v)} className="text-[13px] font-semibold text-[#B2482A] hover:text-amber-950 inline-flex items-center gap-1 cursor-pointer">
+                            {showAllTrades ? (lang === "fr" ? "Masquer les métiers" : "Hide trades") : (lang === "fr" ? `Tous les métiers (${SUB_CATEGORIES.length})` : `All trades (${SUB_CATEGORIES.length})`)}
+                            {showAllTrades ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                          </button>
                         </div>
-
-                        <div className="flex-1 relative">
-                          <select
-                            value={sortOption}
-                            onChange={(e) => setSortOption(e.target.value as typeof sortOption)}
-                            className="w-full bg-[#F5F1E6] border border-amber-200/80 rounded-xl py-3 pl-3.5 pr-3.5 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
-                          >
-                            <option value="relevance">{lang === "fr" ? "Pertinence" : "Relevance"}</option>
-                            <option value="rating">{lang === "fr" ? "Les mieux notés" : "Top rated"}</option>
-                            <option value="newest">{lang === "fr" ? "Les plus récents" : "Newest"}</option>
-                            <option value="price_asc">{lang === "fr" ? "Prix croissant" : "Price: low to high"}</option>
-                            <option value="price_desc">{lang === "fr" ? "Prix décroissant" : "Price: high to low"}</option>
-                          </select>
-                        </div>
-                      </div>
-
-                      {/* Quick categories pills */}
-                      <motion.div
-                        initial={{ opacity: 0, y: 16 }}
-                        whileInView={{ opacity: 1, y: 0 }}
-                        viewport={{ once: true, amount: 0.5 }}
-                        transition={{ duration: 0.35, ease: "easeOut" }}
-                        className="flex gap-2 overflow-x-auto pt-2 pb-1 scrollbar-thin"
-                      >
-                        <button
-                          onClick={() => { setSelectedCategory("ALL"); setSelectedSubcategory(null); }}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all shrink-0 cursor-pointer hover:scale-105 active:scale-95 ${
-                            selectedCategory === "ALL" && !selectedSubcategory
-                              ? "bg-[#E8A317] text-[#11211A]"
-                              : "bg-amber-50 text-amber-900 border border-amber-200/40 hover:bg-amber-100/40"
-                          }`}
-                        >
-                          🚀 Tout / All
-                        </button>
-                        {allCategories.map((cat) => {
-                          // Curated icon/color for the 8 built-in categories; a generic fallback
-                          // icon for anything DB-only (e.g. a newly-approved suggestion) that has no
-                          // hand-picked metadata yet.
-                          const catObj = CATEGORY_DETAILS[cat.slug as ServiceCategory] as { nameFR: string; nameEN: string } | undefined;
-                          const Icon = getCategoryIcon(cat.slug);
-                          const isSelected = selectedCategory === cat.slug && !selectedSubcategory;
-                          return (
-                            <button
-                              key={cat.slug}
-                              onClick={() => { setSelectedCategory(cat.slug); setSelectedSubcategory(null); }}
-                              className={`px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1.5 transition-all shrink-0 cursor-pointer hover:scale-105 active:scale-95 ${
-                                isSelected
-                                  ? "bg-[#E8A317] text-[#11211A]"
-                                  : "bg-amber-50 text-amber-900 border border-amber-200/40 hover:bg-amber-100/40"
-                              }`}
-                            >
-                              <Icon className="w-3.5 h-3.5" />
-                              {lang === "fr" ? (catObj?.nameFR || cat.nameFr) : (catObj?.nameEN || cat.nameEn)}
-                            </button>
-                          );
-                        })}
-                        <button
-                          onClick={() => setShowAllTrades((v) => !v)}
-                          className="px-3 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 transition-all shrink-0 cursor-pointer hover:scale-105 active:scale-95 bg-white border border-amber-300 text-amber-900 hover:bg-amber-50"
-                        >
-                          {lang === "fr" ? `Plus de métiers (${SUB_CATEGORIES.length})` : `More trades (${SUB_CATEGORIES.length})`}
-                          {showAllTrades ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                        </button>
-                      </motion.div>
-
-                      {/* Full trade list (Item 1: every category/sub-category that exists, not just
-                          the 8 top-level ones) — collapsed by default given there are 30+. */}
-                      {showAllTrades && (
-                        <div className="flex flex-wrap gap-2 pt-1 pb-1 animate-fade-in border-t border-amber-50 mt-1">
-                          {SUB_CATEGORIES.map((sub) => {
-                            const isSelected = selectedSubcategory === sub.id;
+                        <div className="flex gap-2.5 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 pb-1 snap-x">
+                          {[{ slug: "ALL", nameFr: "Tout", nameEn: "All" } as { slug: string; nameFr: string; nameEn: string }, ...allCategories].map((cat, i) => {
+                            const builtIn = CATEGORY_DETAILS[cat.slug as ServiceCategory] as { nameFR: string; nameEN: string } | undefined;
+                            const Icon = cat.slug === "ALL" ? LayoutGrid : getCategoryIcon(cat.slug);
+                            const isSelected = cat.slug === "ALL" ? selectedCategory === "ALL" && !selectedSubcategory : selectedCategory === cat.slug && !selectedSubcategory;
+                            const tones = ["bg-[#E8A317]/15 text-[#8a5a00]", "bg-[#B2482A]/12 text-[#B2482A]", "bg-amber-950/[0.08] text-amber-950", "bg-[#3C8562]/15 text-[#1E5B40]"];
                             return (
                               <button
-                                key={sub.id}
-                                onClick={() => {
-                                  if (isSelected) {
-                                    setSelectedSubcategory(null);
-                                  } else {
-                                    setSelectedSubcategory(sub.id);
-                                    setSelectedCategory(sub.cat);
-                                  }
-                                }}
-                                className={`px-2.5 py-1.5 rounded-lg text-[11px] font-bold transition-all cursor-pointer hover:scale-105 active:scale-95 ${
-                                  isSelected
-                                    ? "bg-[#E8A317] text-[#11211A]"
-                                    : "bg-amber-50 text-amber-900 border border-amber-200/40 hover:bg-amber-100/40"
+                                key={cat.slug}
+                                onClick={() => { setSelectedCategory(cat.slug); setSelectedSubcategory(null); setShowSavedOnly(false); }}
+                                className={`snap-start shrink-0 w-[88px] flex flex-col items-center gap-2 px-2 py-3 rounded-2xl transition-all cursor-pointer active:scale-95 ${
+                                  isSelected ? "bg-amber-950 text-white shadow-lg shadow-amber-950/20" : "bg-white ring-1 ring-amber-900/[0.08] text-amber-950 hover:ring-amber-900/20"
                                 }`}
                               >
-                                {lang === "fr" ? sub.labelFR : sub.labelEN}
+                                <span className={`w-10 h-10 rounded-xl flex items-center justify-center ${isSelected ? "bg-[#E8A317] text-amber-950" : tones[i % tones.length]}`}>
+                                  <Icon className="w-5 h-5" />
+                                </span>
+                                <span className="text-[11px] font-medium leading-tight text-center line-clamp-2">
+                                  {lang === "fr" ? (builtIn?.nameFR || cat.nameFr) : (builtIn?.nameEN || cat.nameEn)}
+                                </span>
                               </button>
                             );
                           })}
                         </div>
-                      )}
-                    </div>
-
-                    {/* Dedicated AI Chat Launcher Banner (Phase 6 requirement) */}
-                    <motion.div
-                      initial={{ opacity: 0, y: 24 }}
-                      whileInView={{ opacity: 1, y: 0 }}
-                      viewport={{ once: true, amount: 0.3 }}
-                      transition={{ duration: 0.4, ease: "easeOut" }}
-                      className="bg-gradient-to-br from-[#9A3B1F] to-[#11211A] text-white rounded-3xl p-6 shadow-sm relative overflow-hidden group border border-[#9A3B1F]/30"
-                    >
-                      <div className="absolute -right-8 -bottom-8 w-36 h-36 bg-[#E8A317]/15 rounded-full blur-3xl group-hover:scale-110 transition-transform duration-500" />
-                      <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 relative z-10">
-                        <div className="flex items-center gap-4">
-                          <span className="w-11 h-11 rounded-full bg-amber-100 flex items-center justify-center shadow-md border border-amber-200 select-none overflow-hidden">
-                            <img
-                              src={brandLogo}
-                              alt="AI Guide Logo"
-                              className="w-full h-full object-cover"
-                              referrerPolicy="no-referrer"
-                            />
-                          </span>
-                          <div>
-                            <h4 className="font-black text-xs uppercase tracking-wide text-[#F2B840] flex items-center gap-1.5">
-                              {lang === "fr" ? "Assistant One Village" : "One Village Assistant"}
-                            </h4>
-                            <p className="text-xs text-amber-100/95 leading-relaxed font-serif mt-1 max-w-lg">
-                              {lang === "fr"
-                                ? `Discutez avec notre assistant pour traduire vos phrases en langue locale, ou estimer un prix juste ${cityIn}.`
-                                : `Chat with our assistant to translate into local languages or estimate a fair price ${cityIn}.`}
-                            </p>
-                          </div>
-                        </div>
-                        <motion.button
-                          whileHover={{ scale: 1.04 }}
-                          whileTap={{ scale: 0.96 }}
-                          transition={{ duration: 0.15 }}
-                          onClick={() => {
-                            const widget = document.getElementById("ai-guide-widget");
-                            if (widget) {
-                              widget.scrollIntoView({ behavior: "smooth" });
-                              widget.classList.add("ring-4", "ring-[#E8A317]", "ring-opacity-50");
-                              // Also focus input
-                              const aiInput = widget.querySelector("input");
-                              if (aiInput) aiInput.focus();
-                              setTimeout(() => {
-                                widget.classList.remove("ring-4", "ring-[#E8A317]", "ring-opacity-50");
-                              }, 2000);
-                            }
-                          }}
-                          className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-5 py-3 rounded-xl shadow-sm cursor-pointer whitespace-nowrap self-stretch sm:self-auto text-center"
-                        >
-                          {lang === "fr" ? "Discuter avec l'Assistant" : "Chat with the Assistant"}
-                        </motion.button>
-                      </div>
-                    </motion.div>
-
-                    {/* Browse Listings Title and discovery notices */}
-                    <div className="space-y-3">
-                      {selectedFilterSection !== "none" && (
-                        <div className="bg-amber-50 border border-amber-200 rounded-2xl p-4 flex items-center justify-between gap-4 animate-fade-in shadow-sm">
-                          <div className="flex items-center gap-2">
-                            <span className="text-base">📌</span>
-                            <span className="text-xs font-bold text-amber-950">
-                              {selectedFilterSection === "most-rated" && (lang === "fr" ? "Affichage : Les mieux notés" : "Viewing: Most Rated")}
-                              {selectedFilterSection === "trending-today" && (lang === "fr" ? "Affichage : Tendances aujourd'hui" : "Viewing: Trending Today")}
-                              {selectedFilterSection === "trending-week" && (lang === "fr" ? "Affichage : Tendances cette semaine" : "Viewing: Trending This Week")}
-                              {selectedFilterSection === "trending-month" && (lang === "fr" ? "Affichage : Tendances ce mois" : "Viewing: Trending This Month")}
-                            </span>
-                          </div>
-                          <button
-                            onClick={() => setSelectedFilterSection("none")}
-                            className="text-[10px] bg-white hover:bg-amber-100 text-amber-900 border border-amber-200 px-2.5 py-1.5 rounded-xl font-bold transition-all cursor-pointer shadow-sm"
-                          >
-                            &larr; {lang === "fr" ? "Réinitialiser" : "Clear Filter"}
-                          </button>
-                        </div>
-                      )}
-
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-2">
-                        <h2 className="text-base font-extrabold text-amber-950 uppercase tracking-wide">
-                          {browseMode === "filtered"
-                            ? `${t.browseTitle} (${filteredProviders.length})`
-                            : `${lang === "fr" ? "Parcourir par catégorie" : "Browse by category"} (${groupedByCategory.reduce((sum, g) => sum + g.items.length, 0)})`}
-                        </h2>
-                        <div className="flex items-center gap-2 shrink-0">
-                          {selectedCategory !== "ALL" && browseMode === "filtered" && (
-                            <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-100 px-2.5 py-1 rounded-full flex items-center gap-1">
-                              ✨ {lang === "fr" ? "Trié par score de qualité (Avis × Récence × Volume)" : "Sorted by quality score (Reviews × Recency × Volume)"}
-                            </span>
-                          )}
-                          {/* Item 4: toggle between the single filtered grid and a section-per-category
-                              browse view — both read from the same live realProviders/allCategories data. */}
-                          <button
-                            onClick={() => { setShowSavedOnly((v) => !v); setBrowseMode("filtered"); }}
-                            aria-pressed={showSavedOnly}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold transition-colors cursor-pointer ${
-                              showSavedOnly ? "bg-orange-600 text-white" : "bg-white ring-1 ring-amber-900/15 text-amber-900 hover:bg-amber-50"
-                            }`}
-                          >
-                            <svg viewBox="0 0 24 24" className={`w-3.5 h-3.5 ${showSavedOnly ? "fill-current" : "fill-none"}`} stroke="currentColor" strokeWidth={2} aria-hidden>
-                              <path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z" />
-                            </svg>
-                            {lang === "fr" ? "Favoris" : "Saved"} {favoriteIds.length > 0 && <span className="opacity-75">({favoriteIds.length})</span>}
-                          </button>
-                          <div className="flex items-center bg-amber-50 border border-amber-200 rounded-xl p-0.5 text-[10px] font-bold">
-                            <button
-                              onClick={() => setBrowseMode("filtered")}
-                              className={`px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${browseMode === "filtered" ? "bg-[#E8A317] text-[#11211A]" : "text-amber-900 hover:bg-amber-100/60"}`}
-                            >
-                              {lang === "fr" ? "Liste" : "List"}
-                            </button>
-                            <button
-                              onClick={() => setBrowseMode("byCategory")}
-                              className={`px-2.5 py-1.5 rounded-lg transition-colors cursor-pointer ${browseMode === "byCategory" ? "bg-[#E8A317] text-[#11211A]" : "text-amber-900 hover:bg-amber-100/60"}`}
-                            >
-                              {lang === "fr" ? "Par catégorie" : "By Category"}
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Detailed Profile View vs Chat Interface vs Listings Grid */}
-                    {selectedProviderForProfile ? (
-                      <div className="animate-fade-in">
-                        <ProviderProfile
-                          provider={selectedProviderForProfile}
-                          lang={lang}
-                          currentUser={currentUser}
-                          isLoggedIn={!!currentUser}
-                          onBack={() => setSelectedProviderForProfile(null)}
-                          onBook={() => {
-                            if (!currentUser) {
-                              triggerAuthFunnel("book", selectedProviderForProfile);
-                            } else {
-                              setActiveBookingProvider(selectedProviderForProfile);
-                            }
-                          }}
-                          onChat={() => {
-                            if (!currentUser) {
-                              triggerAuthFunnel("chat", selectedProviderForProfile);
-                            } else {
-                              setActiveChatProvider(selectedProviderForProfile);
-                              setSelectedProviderForProfile(null);
-                            }
-                          }}
-                        />
-                      </div>
-                    ) : activeChatProvider && currentUser ? (
-                      <div className="animate-fade-in">
-                        <React.Suspense fallback={<SectionFallback />}>
-                          <ChatInterface
-                            provider={activeChatProvider}
-                            currentUser={currentUser}
-                            lang={lang}
-                            onBack={() => setActiveChatProvider(null)}
-                          />
-                        </React.Suspense>
-                      </div>
-                    ) : browseMode === "byCategory" ? (
-                      /* Category-Grouped Browse View (Item 4) */
-                      <div className="space-y-8 animate-fade-in">
-                        {groupedByCategory.length === 0 ? (
-                          <div className="bg-white border border-dashed border-amber-200 rounded-3xl p-16 text-center text-xs text-amber-900">
-                            {t.noProviders}
-                          </div>
-                        ) : (
-                          <>
-                            {/* Jump-to-category nav chips */}
-                            <div className="flex flex-wrap gap-2">
-                              {groupedByCategory.map(({ cat, items }) => {
-                                const builtIn = CATEGORY_DETAILS[cat.slug as ServiceCategory] as { nameFR: string; nameEN: string } | undefined;
-                                return (
-                                  <button
-                                    key={`jump-${cat.slug}`}
-                                    onClick={() => {
-                                      const el = document.getElementById(`cat-section-${cat.slug}`);
-                                      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
-                                    }}
-                                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-amber-50 text-amber-900 border border-amber-200/40 hover:bg-amber-100/40 transition-all cursor-pointer"
-                                  >
-                                    {lang === "fr" ? (builtIn?.nameFR || cat.nameFr) : (builtIn?.nameEN || cat.nameEn)} ({items.length})
-                                  </button>
-                                );
-                              })}
-                            </div>
-
-                            {groupedByCategory.map(({ cat, items }) => {
-                              const builtIn = CATEGORY_DETAILS[cat.slug as ServiceCategory] as { nameFR: string; nameEN: string; color: string } | undefined;
-                              const Icon = getCategoryIcon(cat.slug);
-                              const color = builtIn?.color || "amber";
+                        {showAllTrades && (
+                          <div className="flex flex-wrap gap-1.5 mt-3 animate-fade-in">
+                            {SUB_CATEGORIES.map((sub) => {
+                              const isSelected = selectedSubcategory === sub.id;
                               return (
-                                <div key={cat.slug} id={`cat-section-${cat.slug}`} className="space-y-3 scroll-mt-24">
-                                  <div className="flex items-center gap-2 px-1">
-                                    <span className={`w-8 h-8 rounded-xl flex items-center justify-center bg-${color}-50 text-${color}-700 border border-${color}-100 shrink-0`}>
-                                      <Icon className="w-4 h-4" />
-                                    </span>
-                                    <h3 className="text-sm font-black text-amber-950 uppercase tracking-wide">
-                                      {lang === "fr" ? (builtIn?.nameFR || cat.nameFr) : (builtIn?.nameEN || cat.nameEn)}
-                                    </h3>
-                                    <span className="text-[10px] font-bold text-amber-700 bg-amber-50 px-2 py-0.5 rounded-full">
-                                      {items.length}
-                                    </span>
+                                <button
+                                  key={sub.id}
+                                  onClick={() => {
+                                    if (isSelected) setSelectedSubcategory(null);
+                                    else { setSelectedSubcategory(sub.id); setSelectedCategory(sub.cat); }
+                                  }}
+                                  className={`px-3 py-1.5 rounded-full text-xs font-medium transition-colors cursor-pointer ${
+                                    isSelected ? "bg-amber-950 text-white" : "bg-white ring-1 ring-amber-900/10 text-amber-900 hover:ring-amber-900/25"
+                                  }`}
+                                >
+                                  {lang === "fr" ? sub.labelFR : sub.labelEN}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </section>
+
+                      {/* Promotions — below the rail on phones/tablets; in the right rail on xl */}
+                      {!compactView && !showSavedOnly && searchQuery === "" && selectedCategory === "ALL" && (
+                        <div className="xl:hidden">
+                          <PromotedAdsCarousel lang={lang} selectedCategory={selectedCategory} providers={providers} realProviders={realProviders} onViewProviderProfile={(prov) => setSelectedProviderForProfile(prov)} compact />
+                        </div>
+                      )}
+
+                      {/* Sticky results toolbar */}
+                      <section
+                        className="sticky z-20 -mx-4 px-4 sm:-mx-6 sm:px-6 lg:mx-0 lg:px-0 py-2.5 bg-[#F5F1E6]/92 backdrop-blur-xl top-[calc(56px+env(safe-area-inset-top,0px))] lg:top-[68px]"
+                      >
+                        <div className="flex items-center gap-2">
+                          <label className="lg:hidden relative flex-1 min-w-0">
+                            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-amber-800/50" />
+                            <input
+                              value={searchQuery}
+                              onChange={(e) => setSearchQuery(e.target.value)}
+                              placeholder={lang === "fr" ? "Rechercher…" : "Search…"}
+                              className="w-full bg-white ring-1 ring-amber-900/10 focus:ring-2 focus:ring-[#E8A317]/60 rounded-full py-2.5 pl-10 pr-3 text-sm text-amber-950 outline-none"
+                            />
+                          </label>
+                          <h3 className="hidden lg:block font-display text-[20px] text-amber-950 leading-none mr-auto">
+                            {showSavedOnly ? (lang === "fr" ? "Vos favoris" : "Your saved providers") : (lang === "fr" ? "Prestataires" : "Providers")}
+                            <span className="ml-2 font-sans text-sm text-amber-800/55">
+                              {browseMode === "filtered" ? filteredProviders.length : groupedByCategory.reduce((n, g) => n + g.items.length, 0)}
+                            </span>
+                          </h3>
+                          <button
+                            onClick={() => setShowMobileFilters((v) => !v)}
+                            className={`lg:hidden shrink-0 inline-flex items-center gap-1.5 h-[42px] px-3.5 rounded-full text-sm font-medium cursor-pointer ${showMobileFilters ? "bg-amber-950 text-white" : "bg-white ring-1 ring-amber-900/10 text-amber-950"}`}
+                          >
+                            <SlidersHorizontal className="w-4 h-4" />
+                            {(selectedNeighborhood !== "ALL" || sortOption !== "relevance" || showSavedOnly) && <span className="w-1.5 h-1.5 rounded-full bg-[#E8A317]" />}
+                          </button>
+                          <div className="hidden lg:flex items-center gap-2">{filterControls}</div>
+                        </div>
+                        {showMobileFilters && <div className="lg:hidden flex flex-wrap items-center gap-2 mt-2.5 animate-fade-in">{filterControls}</div>}
+                      </section>
+
+                      {selectedFilterSection !== "none" && (
+                        <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#E8A317]/12 px-4 py-3">
+                          <span className="text-sm font-medium text-amber-950">
+                            {selectedFilterSection === "most-rated" && (lang === "fr" ? "Les mieux notés" : "Most rated")}
+                            {selectedFilterSection === "trending-today" && (lang === "fr" ? "Tendances aujourd'hui" : "Trending today")}
+                            {selectedFilterSection === "trending-week" && (lang === "fr" ? "Tendances de la semaine" : "Trending this week")}
+                            {selectedFilterSection === "trending-month" && (lang === "fr" ? "Tendances du mois" : "Trending this month")}
+                          </span>
+                          <button onClick={() => setSelectedFilterSection("none")} className="text-xs font-semibold text-amber-950 underline cursor-pointer">{lang === "fr" ? "Effacer" : "Clear"}</button>
+                        </div>
+                      )}
+
+                      {browseMode === "byCategory" ? (
+                        <div className="space-y-8">
+                          {groupedByCategory.length === 0 ? (
+                            <div className="bg-white rounded-3xl ring-1 ring-amber-900/[0.08] p-12 text-center text-sm text-amber-800/70">{t.noProviders}</div>
+                          ) : (
+                            groupedByCategory.map(({ cat, items }) => {
+                              const builtIn = CATEGORY_DETAILS[cat.slug as ServiceCategory] as { nameFR: string; nameEN: string } | undefined;
+                              const Icon = getCategoryIcon(cat.slug);
+                              return (
+                                <div key={cat.slug} id={`cat-section-${cat.slug}`} className="space-y-3 scroll-mt-40">
+                                  <div className="flex items-center gap-2.5">
+                                    <span className="w-9 h-9 rounded-xl bg-amber-950 text-[#F2B840] flex items-center justify-center"><Icon className="w-[18px] h-[18px]" /></span>
+                                    <h3 className="font-display text-xl text-amber-950">{lang === "fr" ? (builtIn?.nameFR || cat.nameFr) : (builtIn?.nameEN || cat.nameEn)}</h3>
+                                    <span className="text-xs text-amber-800/55">{items.length}</span>
                                   </div>
-                                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                  <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-4">
                                     {items.map((p) => (
                                       <ServiceCard
                                         key={p.id}
@@ -2650,25 +1886,34 @@ export default function App() {
                                         lang={lang}
                                         isLoggedIn={!!currentUser}
                                         onGetService={() => triggerAuthFunnel("book", p)}
-                                        onBook={() => currentUser ? setActiveBookingProvider(p) : triggerAuthFunnel("book", p)}
-                                        onChat={() => currentUser ? setActiveChatProvider(p) : triggerAuthFunnel("chat", p)}
+                                        onBook={() => (currentUser ? setActiveBookingProvider(p) : triggerAuthFunnel("book", p))}
+                                        onChat={() => (currentUser ? setActiveChatProvider(p) : triggerAuthFunnel("chat", p))}
                                         onViewProfile={() => setSelectedProviderForProfile(p)}
                                       />
                                     ))}
                                   </div>
                                 </div>
                               );
-                            })}
-                          </>
-                        )}
-                      </div>
-                    ) : (
-                      /* Listings Grid with Pagination */
-                      <div className="space-y-6">
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                          {filteredProviders.length === 0 ? (
-                            <div className="col-span-full bg-white border border-dashed border-amber-300/70 rounded-3xl px-6 py-14 sm:p-16 text-center">
-                              <MapPin className="w-8 h-8 text-orange-600 mx-auto" />
+                            })
+                          )}
+                        </div>
+                      ) : (
+                        <div className="space-y-6">
+                          {!realProvidersLoaded ? (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-4">
+                              {Array.from({ length: 4 }).map((_, i) => (
+                                <div key={i} className="rounded-3xl bg-white ring-1 ring-amber-900/[0.06] overflow-hidden">
+                                  <div className="h-28 skeleton" />
+                                  <div className="p-5 space-y-3"><div className="h-4 w-2/3 rounded skeleton" /><div className="h-3 w-1/2 rounded skeleton" /><div className="h-9 rounded-full skeleton" /></div>
+                                </div>
+                              ))}
+                            </div>
+                          ) : filteredProviders.length === 0 ? (
+                            <div className="bg-white rounded-3xl ring-1 ring-amber-900/[0.08] px-6 py-12 sm:p-14 text-center relative overflow-hidden">
+                              <div className="absolute inset-x-0 top-0 h-1 tricolor-rule" />
+                              <span className="mx-auto w-14 h-14 rounded-full bg-[#E8A317]/15 text-[#B2482A] flex items-center justify-center">
+                                {showSavedOnly ? <Heart className="w-6 h-6" /> : <MapPin className="w-6 h-6" />}
+                              </span>
                               <h3 className="font-display text-2xl text-amber-950 mt-4">
                                 {showSavedOnly
                                   ? (lang === "fr" ? "Aucun favori pour l'instant" : "No saved providers yet")
@@ -2676,7 +1921,7 @@ export default function App() {
                                   ? (lang === "fr" ? `One Village arrive à ${activeCity}` : `One Village is coming to ${activeCity}`)
                                   : (lang === "fr" ? "Rien pour ces filtres" : "Nothing for these filters")}
                               </h3>
-                              <p className="text-sm text-amber-800/75 mt-2 max-w-md mx-auto leading-relaxed">
+                              <p className="text-sm text-amber-800/70 mt-2 max-w-md mx-auto leading-relaxed">
                                 {showSavedOnly
                                   ? (lang === "fr" ? "Touchez le cœur sur un prestataire pour le retrouver ici." : "Tap the heart on any provider to keep them here.")
                                   : cityProvidersCount === 0 && !isAllCities
@@ -2691,17 +1936,17 @@ export default function App() {
                                     <button onClick={handleAppBarGetService} className="bg-amber-950 hover:bg-amber-900 text-white text-sm font-semibold px-5 py-2.5 rounded-full cursor-pointer transition-colors">
                                       {lang === "fr" ? "Proposer mes services ici" : "Offer my services here"}
                                     </button>
-                                    <button onClick={() => setActiveView("ads")} className="text-sm font-semibold text-amber-950 px-5 py-2.5 rounded-full border border-amber-300 hover:bg-amber-50 cursor-pointer transition-colors">
+                                    <button onClick={() => setActiveView("ads")} className="text-sm font-semibold text-amber-950 px-5 py-2.5 rounded-full ring-1 ring-amber-900/15 hover:bg-amber-50 cursor-pointer transition-colors">
                                       {lang === "fr" ? "Publier une annonce" : "Post a request"}
                                     </button>
-                                    <button onClick={() => setActiveCity(ALL_CITIES)} className="text-sm font-semibold text-orange-700 px-3 py-2.5 cursor-pointer link-draw">
+                                    <button onClick={() => setActiveCity(ALL_CITIES)} className="text-sm font-semibold text-[#B2482A] px-3 py-2.5 cursor-pointer link-draw">
                                       {lang === "fr" ? "Voir tout le Cameroun" : "See all of Cameroon"}
                                     </button>
                                   </>
                                 ) : (
                                   <button
                                     onClick={() => { setSearchQuery(""); setSelectedCategory("ALL"); setSelectedSubcategory(null); setSelectedNeighborhood("ALL"); setSelectedFilterSection("none"); setShowSavedOnly(false); }}
-                                    className="text-sm font-semibold text-amber-950 px-5 py-2.5 rounded-full border border-amber-300 hover:bg-amber-50 cursor-pointer transition-colors"
+                                    className="text-sm font-semibold text-amber-950 px-5 py-2.5 rounded-full ring-1 ring-amber-900/15 hover:bg-amber-50 cursor-pointer transition-colors"
                                   >
                                     {lang === "fr" ? "Effacer les filtres" : "Clear filters"}
                                   </button>
@@ -2709,156 +1954,122 @@ export default function App() {
                               </div>
                             </div>
                           ) : (
-                            filteredProviders
-                              .slice((currentPage - 1) * providersPerPage, currentPage * providersPerPage)
-                              .map((p, index) => (
-                                <motion.div
-                                  key={p.id}
-                                  initial={{ opacity: 0, y: 20 }}
-                                  whileInView={{ opacity: 1, y: 0 }}
-                                  viewport={{ once: true, amount: 0.2 }}
-                                  transition={{ duration: 0.35, ease: "easeOut", delay: Math.min(index, 5) * 0.05 }}
+                            <div className="grid grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-4">
+                              {filteredProviders
+                                .slice((currentPage - 1) * providersPerPage, currentPage * providersPerPage)
+                                .map((p, index) => (
+                                  <motion.div
+                                    key={p.id}
+                                    initial={{ opacity: 0, y: 14 }}
+                                    animate={{ opacity: 1, y: 0 }}
+                                    transition={{ duration: 0.3, ease: "easeOut", delay: Math.min(index, 6) * 0.04 }}
+                                  >
+                                    <ServiceCard
+                                      provider={p}
+                                      lang={lang}
+                                      isLoggedIn={!!currentUser}
+                                      onGetService={() => triggerAuthFunnel("book", p)}
+                                      onBook={() => (currentUser ? setActiveBookingProvider(p) : triggerAuthFunnel("book", p))}
+                                      onChat={() => (currentUser ? setActiveChatProvider(p) : triggerAuthFunnel("chat", p))}
+                                      onViewProfile={() => setSelectedProviderForProfile(p)}
+                                    />
+                                  </motion.div>
+                                ))}
+                            </div>
+                          )}
+
+                          {Math.ceil(filteredProviders.length / providersPerPage) > 1 && (
+                            <div className="flex items-center justify-center gap-1.5">
+                              <button
+                                onClick={() => { setCurrentPage((prev) => Math.max(prev - 1, 1)); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                                disabled={currentPage === 1}
+                                className="w-10 h-10 rounded-full bg-white ring-1 ring-amber-900/10 text-amber-950 disabled:opacity-40 flex items-center justify-center cursor-pointer"
+                                aria-label={lang === "fr" ? "Précédent" : "Previous"}
+                              >
+                                <ChevronLeft className="w-4 h-4" />
+                              </button>
+                              {Array.from({ length: Math.ceil(filteredProviders.length / providersPerPage) }, (_, i) => i + 1).map((page) => (
+                                <button
+                                  key={page}
+                                  onClick={() => { setCurrentPage(page); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                                  className={`w-10 h-10 rounded-full text-sm font-semibold cursor-pointer transition-colors ${currentPage === page ? "bg-amber-950 text-white" : "bg-white ring-1 ring-amber-900/10 text-amber-950 hover:bg-amber-50"}`}
                                 >
-                                  <ServiceCard
-                                    provider={p}
-                                    lang={lang}
-                                    isLoggedIn={!!currentUser}
-                                    onGetService={() => triggerAuthFunnel("book", p)}
-                                    onBook={() => currentUser ? setActiveBookingProvider(p) : triggerAuthFunnel("book", p)}
-                                    onChat={() => currentUser ? setActiveChatProvider(p) : triggerAuthFunnel("chat", p)}
-                                    onViewProfile={() => setSelectedProviderForProfile(p)}
-                                  />
-                                </motion.div>
-                              ))
+                                  {page}
+                                </button>
+                              ))}
+                              <button
+                                onClick={() => { setCurrentPage((prev) => Math.min(prev + 1, Math.ceil(filteredProviders.length / providersPerPage))); window.scrollTo({ top: 0, behavior: "smooth" }); }}
+                                disabled={currentPage === Math.ceil(filteredProviders.length / providersPerPage)}
+                                className="w-10 h-10 rounded-full bg-white ring-1 ring-amber-900/10 text-amber-950 disabled:opacity-40 flex items-center justify-center cursor-pointer"
+                                aria-label={lang === "fr" ? "Suivant" : "Next"}
+                              >
+                                <ChevronRight className="w-4 h-4" />
+                              </button>
+                            </div>
+                          )}
+
+                          {(matchingProfessionalProfiles.length > 0 || matchingJobPostings.length > 0) && (
+                            <div className="grid grid-cols-1 2xl:grid-cols-2 gap-4">
+                              {matchingProfessionalProfiles.length > 0 && (
+                                <div className="rounded-3xl bg-white ring-1 ring-amber-900/[0.08] p-5">
+                                  <h3 className="font-display text-lg text-amber-950 flex items-center gap-2">
+                                    <Users className="w-[18px] h-[18px] text-[#1E5B40]" />
+                                    {lang === "fr" ? "Talents" : "Talent"} <span className="font-sans text-sm text-amber-800/55">{matchingProfessionalProfiles.length}</span>
+                                  </h3>
+                                  <div className="mt-3 divide-y divide-amber-900/[0.06]">
+                                    {matchingProfessionalProfiles.slice(0, 5).map((p) => (
+                                      <a key={p.userId} href={`/pro/${p.userId}`} target="_blank" rel="noreferrer" className="flex items-center gap-3 py-2.5 hover:bg-amber-50/60 rounded-xl px-1">
+                                        <span className="w-9 h-9 rounded-full bg-amber-100 overflow-hidden flex items-center justify-center shrink-0">
+                                          {p.avatarUrl ? <img src={p.avatarUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" /> : <User className="w-4 h-4 text-amber-800/50" />}
+                                        </span>
+                                        <span className="min-w-0">
+                                          <span className="block text-sm font-semibold text-amber-950 truncate">{p.fullName}</span>
+                                          <span className="block text-xs text-amber-800/65 truncate">{p.headline}</span>
+                                        </span>
+                                      </a>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                              {matchingJobPostings.length > 0 && (
+                                <div className="rounded-3xl bg-white ring-1 ring-amber-900/[0.08] p-5">
+                                  <h3 className="font-display text-lg text-amber-950 flex items-center gap-2">
+                                    <Briefcase className="w-[18px] h-[18px] text-[#B2482A]" />
+                                    {lang === "fr" ? "Emplois" : "Jobs"} <span className="font-sans text-sm text-amber-800/55">{matchingJobPostings.length}</span>
+                                  </h3>
+                                  <div className="mt-3 divide-y divide-amber-900/[0.06]">
+                                    {matchingJobPostings.slice(0, 5).map((j) => (
+                                      <a key={j.id} href={`/job/${j.id}`} target="_blank" rel="noreferrer" className="block py-2.5 hover:bg-amber-50/60 rounded-xl px-1">
+                                        <span className="block text-sm font-semibold text-amber-950 truncate">{j.title}</span>
+                                        <span className="block text-xs text-amber-800/65">{j.companyName || (lang === "fr" ? "Particulier" : "Individual")}</span>
+                                      </a>
+                                    ))}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
                           )}
                         </div>
+                      )}
+                    </div>
 
-                        {/* Pagination Controls */}
-                        {Math.ceil(filteredProviders.length / providersPerPage) > 1 && (
-                          <div className="flex items-center justify-center gap-2 pt-4">
-                            <button
-                              onClick={() => setCurrentPage((prev) => Math.max(prev - 1, 1))}
-                              disabled={currentPage === 1}
-                              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-amber-200 bg-white text-amber-950 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-amber-50 cursor-pointer transition-colors"
-                            >
-                              &larr; {lang === "fr" ? "Précédent" : "Previous"}
-                            </button>
-                            
-                            {Array.from({ length: Math.ceil(filteredProviders.length / providersPerPage) }, (_, i) => i + 1).map((page) => (
-                              <button
-                                key={page}
-                                onClick={() => setCurrentPage(page)}
-                                className={`w-9 h-9 rounded-xl text-xs font-black transition-colors cursor-pointer ${
-                                  currentPage === page
-                                    ? "bg-[#E8A317] text-[#11211A]"
-                                    : "bg-white border border-amber-200 text-amber-950 hover:bg-amber-50"
-                                }`}
-                              >
-                                {page}
-                              </button>
-                            ))}
-
-                            <button
-                              onClick={() => setCurrentPage((prev) => Math.min(prev + 1, Math.ceil(filteredProviders.length / providersPerPage)))}
-                              disabled={currentPage === Math.ceil(filteredProviders.length / providersPerPage)}
-                              className="px-3.5 py-2 rounded-xl text-xs font-bold border border-amber-200 bg-white text-amber-950 disabled:opacity-50 disabled:cursor-not-allowed hover:bg-amber-50 cursor-pointer transition-colors"
-                            >
-                              {lang === "fr" ? "Suivant" : "Next"} &rarr;
-                            </button>
-                          </div>
-                        )}
-
-                        {/* Part 1, Item 1: unified search — professional profiles and open job
-                            postings as their own clearly-labeled groups, distinct from the
-                            "Prestataires de services" grid above. Only appear while a search is
-                            active and something actually matches. */}
-                        {matchingProfessionalProfiles.length > 0 && (
-                          <div className="space-y-3 pt-2">
-                            <h3 className="text-sm font-black text-amber-950 uppercase tracking-wide flex items-center gap-2">
-                              <Briefcase className="w-4 h-4 text-[#1E5B40]" />
-                              {lang === "fr" ? "Profils Professionnels" : "Professional Profiles"} ({matchingProfessionalProfiles.length})
-                            </h3>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              {matchingProfessionalProfiles.slice(0, 6).map((p) => (
-                                <a
-                                  key={p.userId}
-                                  href={`/pro/${p.userId}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="bg-white border border-amber-100 rounded-2xl p-4 hover:shadow-md hover:border-amber-200 transition-all flex items-center gap-3"
-                                >
-                                  <div className="w-10 h-10 rounded-full bg-amber-50 border border-amber-200 overflow-hidden flex items-center justify-center shrink-0">
-                                    {p.avatarUrl ? (
-                                      <img src={p.avatarUrl} alt={p.fullName} className="w-full h-full object-cover" referrerPolicy="no-referrer" />
-                                    ) : (
-                                      <User className="w-5 h-5 text-amber-800/40" />
-                                    )}
-                                  </div>
-                                  <div className="min-w-0">
-                                    <p className="font-bold text-amber-950 text-xs truncate">{p.fullName}</p>
-                                    <p className="text-[10px] text-amber-800/80 truncate">{p.headline}</p>
-                                  </div>
-                                </a>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-
-                        {matchingJobPostings.length > 0 && (
-                          <div className="space-y-3 pt-2">
-                            <h3 className="text-sm font-black text-amber-950 uppercase tracking-wide flex items-center gap-2">
-                              <ClipboardList className="w-4 h-4 text-[#9A3B1F]" />
-                              {lang === "fr" ? "Offres d'Emploi" : "Job Postings"} ({matchingJobPostings.length})
-                            </h3>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              {matchingJobPostings.slice(0, 6).map((j) => (
-                                <a
-                                  key={j.id}
-                                  href={`/job/${j.id}`}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="bg-white border border-amber-100 rounded-2xl p-4 hover:shadow-md hover:border-amber-200 transition-all"
-                                >
-                                  <p className="font-bold text-amber-950 text-xs truncate">{j.title}</p>
-                                  <p className="text-[10px] text-amber-800/80 mt-0.5">{j.companyName || (lang === "fr" ? "Particulier" : "Individual")}</p>
-                                </a>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Right Column: local info (AI assistant moved to its own dedicated tab) */}
-                  <div className="lg:col-span-4 space-y-6">
-                    {/* Your city */}
-                    <div className="bg-amber-950 text-white rounded-3xl p-6 shadow-sm relative overflow-hidden">
-                      <div className="absolute inset-0 weave opacity-60 pointer-events-none" />
-                      <div className="relative">
-                        <p className="text-[11px] uppercase tracking-[0.16em] text-yellow-400 font-semibold">
+                    {/* Right rail (xl+) */}
+                    <aside className="hidden xl:block space-y-5 sticky top-[88px]">
+                      <div className="rounded-3xl bg-white ring-1 ring-amber-900/[0.08] p-5 relative overflow-hidden">
+                        <div className="absolute inset-x-0 top-0 h-1 tricolor-rule" />
+                        <p className="text-[11px] uppercase tracking-[0.16em] text-[#B2482A] font-semibold">
                           {isAllCities
                             ? (lang === "fr" ? "Cameroun" : "Cameroon")
                             : (lang === "fr" ? `Région ${getRegionForCity(activeCity)?.nameFR || ""}` : `${getRegionForCity(activeCity)?.nameEN || ""} Region`)}
                         </p>
-                        <h4 className="font-display text-3xl mt-2 leading-tight">{isAllCities ? (lang === "fr" ? "Tout le pays" : "The whole country") : activeCity}</h4>
-                        <dl className="mt-5 grid grid-cols-2 gap-4">
-                          <div>
-                            <dt className="text-[11px] text-amber-200/70">{lang === "fr" ? "Prestataires" : "Providers"}</dt>
-                            <dd className="font-display text-2xl">{cityProvidersCount}</dd>
-                          </div>
-                          <div>
-                            <dt className="text-[11px] text-amber-200/70">{lang === "fr" ? "Quartiers" : "Neighborhoods"}</dt>
-                            <dd className="font-display text-2xl">{isAllCities ? "—" : cityNeighborhoods.length}</dd>
-                          </div>
-                        </dl>
-                        <div className="mt-5 flex flex-wrap gap-2">
-                          <CityChip lang={lang} variant="dark" />
+                        <div className="flex items-end justify-between gap-3 mt-1.5">
+                          <h4 className="font-display text-[28px] leading-none text-amber-950 truncate">{isAllCities ? (lang === "fr" ? "Tout le pays" : "Whole country") : activeCity}</h4>
+                          <CityChip lang={lang} variant="inline" className="text-xs shrink-0" />
                         </div>
-                        <p className="mt-5 text-xs text-amber-100/75 leading-relaxed">
+                        <p className="text-xs text-amber-800/65 mt-3 leading-relaxed">
                           {lang === "fr"
-                            ? "Votre ville n'a pas encore beaucoup de prestataires ? Invitez ceux que vous connaissez : chaque profil vérifié rend le village plus fort."
-                            : "Not many providers in your city yet? Invite the ones you know — every verified profile makes the village stronger."}
+                            ? "Chaque profil vérifié rend le village plus fort. Invitez les artisans que vous connaissez."
+                            : "Every verified profile makes the village stronger. Invite the craftspeople you know."}
                         </p>
                         <button
                           onClick={() => {
@@ -2869,14 +2080,36 @@ export default function App() {
                             if ((navigator as any).share) (navigator as any).share({ title: "One Village", text, url }).catch(() => {});
                             else window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, "_blank");
                           }}
-                          className="mt-4 w-full bg-[#E8A317] hover:bg-[#F2B840] text-amber-950 text-sm font-semibold py-2.5 rounded-full cursor-pointer transition-colors"
+                          className="mt-4 w-full inline-flex items-center justify-center gap-2 bg-amber-950 hover:bg-amber-900 text-white text-sm font-semibold py-2.5 rounded-full cursor-pointer transition-colors"
                         >
-                          {lang === "fr" ? "Inviter sur WhatsApp" : "Invite on WhatsApp"}
+                          <Share2 className="w-4 h-4" /> {lang === "fr" ? "Inviter sur WhatsApp" : "Invite on WhatsApp"}
                         </button>
                       </div>
-                    </div>
+
+                      {!compactView && (
+                        <PromotedAdsCarousel lang={lang} selectedCategory={selectedCategory} providers={providers} realProviders={realProviders} onViewProviderProfile={(prov) => setSelectedProviderForProfile(prov)} compact />
+                      )}
+
+                      <button onClick={() => handleBottomNavigateAny("ai")} className="w-full text-left rounded-3xl bg-[#B2482A] text-white p-5 relative overflow-hidden cursor-pointer group">
+                        <div className="absolute -right-10 -bottom-10 w-40 h-40 rounded-full bg-[#E8A317]/30 blur-2xl group-hover:scale-110 transition-transform duration-500" />
+                        <Sparkles className="w-6 h-6 text-[#F2B840] relative" />
+                        <p className="font-display text-xl mt-3 relative">{lang === "fr" ? "Demandez à l'assistant" : "Ask the assistant"}</p>
+                        <p className="text-xs text-white/75 mt-1 relative leading-relaxed">
+                          {lang === "fr" ? `Prix justes ${cityIn}, traductions en langues locales, conseils.` : `Fair prices ${cityIn}, local-language translations, advice.`}
+                        </p>
+                        <span className="mt-3 inline-flex items-center gap-1 text-[13px] font-semibold text-[#F2B840] relative">{lang === "fr" ? "Ouvrir" : "Open"} <ChevronRight className="w-4 h-4" /></span>
+                      </button>
+
+                      {!isInstalledApp() && (
+                        <div className="rounded-3xl bg-amber-950 p-5">
+                          <p className="font-display text-xl text-white">{lang === "fr" ? "One Village sur votre téléphone" : "One Village on your phone"}</p>
+                          <p className="text-xs text-amber-100/65 mt-1 mb-4">{lang === "fr" ? "Notifications, accès rapide, moins de données." : "Notifications, quick access, less data."}</p>
+                          <AppDownloadButtons lang={lang} tone="dark" layout="stack" />
+                        </div>
+                      )}
+                    </aside>
                   </div>
-                </div>
+                )}
               </div>
             )}
 
@@ -2955,40 +2188,39 @@ export default function App() {
           </AnimatePresence>
         )}
       </main>
+      </div>
 
-      {/* FOOTER */}
-      <footer className="bg-white border-t border-amber-100/75 mt-16 py-8">
-        <div className="max-w-7xl mx-auto px-4 text-center space-y-2 text-xs text-amber-900/60 font-medium">
-          <p>© {new Date().getFullYear()} One Village — {lang === "fr" ? "Fait au Cameroun, pour tout le Cameroun." : "Made in Cameroon, for all of Cameroon."}</p>
-          <p className="font-serif italic">"Un village fort, une communauté prospère • On est ensemble."</p>
-          <button
-            onClick={() => setShowLandingPage(true)}
-            className="text-amber-800 hover:text-amber-950 hover:underline font-bold cursor-pointer"
-          >
-            {lang === "fr" ? "Revoir la page d'accueil" : "Revisit the welcome page"}
-          </button>
-        </div>
-      </footer>
-
-      {/* Spacer so the fixed bottom nav never covers the last content */}
-      <div className="h-20 lg:h-6" aria-hidden />
-
-      {/* Native-style fixed bottom navigation + install FAB, portaled to <body> so no transformed
-          ancestor can make `position: fixed` scroll away. Hidden while the auth modal is open so it
-          never overlaps/obsures the sign-in/up form or its validation button. */}
+      {/* Phone / installed-app chrome: tab bar, menu sheet, live toasts. Portaled to <body> so no
+          transformed ancestor can break position: fixed. Hidden while the auth modal is open. */}
       {!showAuthModal && createPortal(
-        <>
-          <BottomNav
-            lang={lang}
-            active={bottomNavActive}
-            onNavigate={handleBottomNavigate}
-            onAI={handleBottomAI}
-            onOffer={handleBottomOffer}
-          />
-          <InstallAppButton lang={lang} variant="fab" />
-        </>,
+        <BottomNav
+          lang={lang}
+          active={mobileMenuOpen ? "menu" : activeView === "browse" ? "browse" : activeView === "ads" ? "ads" : activeView === "jobs" ? "jobs" : "menu"}
+          onNavigate={(v) => handleBottomNavigateAny(v as AppView)}
+          onOffer={handleBottomOffer}
+          onMenu={() => setMobileMenuOpen(true)}
+        />,
         document.body
       )}
+      <MobileMenuSheet
+        open={mobileMenuOpen}
+        onClose={() => setMobileMenuOpen(false)}
+        lang={lang}
+        setLang={setLang}
+        activeView={activeView}
+        onNavigate={handleBottomNavigateAny}
+        currentUser={currentUser}
+        showSavedOnly={showSavedOnly}
+        savedCount={favoriteIds.length}
+        onToggleSaved={openSaved}
+        onOffer={handleAppBarGetService}
+        onSignIn={openSignIn}
+        onSignUp={openSignUp}
+        onLogout={handleLogout}
+        onSettings={() => setShowProfileSettings(true)}
+        onShowWelcome={() => setShowLandingPage(true)}
+      />
+      <LiveToast lang={lang} onOpenItem={openInboxItem} />
 
       {/* ADMIN ASSISTED SETUP OVERLAY */}
       {adminCreatingProvider && (

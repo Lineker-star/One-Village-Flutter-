@@ -39,6 +39,9 @@ export default defineConfig(() => {
           // manualChunks) would be the real long-term fix, not attempted here since it's unrelated
           // to Google sign-in and touches build config, not this feature.
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
+          // Web Push handlers (push / notificationclick / pushsubscriptionchange) live in
+          // public/push-sw.js and are pulled into the generated worker.
+          importScripts: ['/push-sw.js'],
           // Enables the offline fallback (item 4): navigation requests that don't match a
           // precached asset are served the cached app shell instead of failing outright, so the
           // SPA still boots offline for any deep-linked path (job/company/professional-profile

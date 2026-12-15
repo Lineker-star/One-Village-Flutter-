@@ -69,6 +69,8 @@ interface PromotedAdsCarouselProps {
   // freezes on one fixed provider/image (see fallbackAds below).
   realProviders: ServiceProvider[];
   onViewProviderProfile: (provider: ServiceProvider) => void;
+  /** Shorter card for side rails: smaller image, no blurb or phone pill. */
+  compact?: boolean;
 }
 
 export default function PromotedAdsCarousel({
@@ -77,6 +79,7 @@ export default function PromotedAdsCarousel({
   providers,
   realProviders,
   onViewProviderProfile,
+  compact = false,
 }: PromotedAdsCarouselProps) {
   useActiveCity(); // re-render when the city changes
   const [paidAds, setPaidAds] = useState<PromotedAd[]>([]);
@@ -258,7 +261,7 @@ export default function PromotedAdsCarousel({
       </div>
 
       {/* Ad Image / Visual Banner */}
-      <div className="relative w-full h-56 sm:h-64 overflow-hidden bg-amber-900/30">
+      <div className={`relative w-full ${compact ? "h-52" : "h-56 sm:h-64"} overflow-hidden bg-amber-900/30`}>
         <img
           src={activeAd.mediaUrl}
           alt={`Promoted ad by ${activeAd.providerName}`}
@@ -282,14 +285,14 @@ export default function PromotedAdsCarousel({
               </span>
             </h4>
           </div>
-          <div className="text-right">
+          <div className={compact ? "hidden" : "text-right"}>
             <span className="text-xs bg-amber-800 border border-amber-700 text-amber-50 px-3 py-1.5 rounded-xl font-bold font-mono">
               {activeAd.providerPhone}
             </span>
           </div>
         </div>
 
-        <p className="text-xs sm:text-sm text-amber-100 font-serif leading-relaxed line-clamp-2">
+        <p className={compact ? "hidden" : "text-xs sm:text-sm text-amber-100 font-serif leading-relaxed line-clamp-2"}>
           {lang === "fr"
             ? `Découvrez les services exceptionnels et tarifs compétitifs de ${activeAd.providerName} à ${cityText(lang)}. Cliquez pour consulter son profil complet et réserver !`
             : `Discover top quality local services and competitive rates by ${activeAd.providerName} in ${cityText(lang)}. Click to view full profile and book now!`}

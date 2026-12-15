@@ -4,113 +4,86 @@
  */
 
 import React from "react";
-import {
-  Sparkles,
-  LayoutDashboard,
-  Briefcase,
-  Store,
-  Users,
-  Megaphone,
-  Plus,
-} from "lucide-react";
+import { motion } from "motion/react";
+import { Briefcase, Megaphone, Plus, Store, LayoutGrid } from "lucide-react";
 
 export type NavView = "browse" | "dashboard" | "jobs" | "professionals" | "ads";
 
 interface BottomNavProps {
   lang: "fr" | "en";
-  /** Currently active view key (drives the highlight). 'ai' is a momentary action, not persistent. */
-  active: NavView | "ai" | null;
+  /** Which tab is highlighted; "menu" covers the secondary destinations reached from the sheet. */
+  active: "browse" | "ads" | "jobs" | "menu" | null;
   onNavigate: (view: NavView) => void;
-  onAI: () => void;
   onOffer: () => void;
+  onMenu: () => void;
+  menuBadge?: number;
 }
 
-interface NavItem {
-  key: NavView | "ai";
-  label: string;
-  icon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
-}
-
-// Native-style fixed bottom navigation. Seven destinations with the primary action ("Offer a
-// Service") as a raised center FAB — a 3 + 1 + 3 layout that stays balanced and thumb-friendly on
-// every phone width. On desktop it becomes a centered floating pill so the app still reads as a
-// native shell rather than a website. Respects the iOS safe-area inset (notch/home indicator).
-export default function BottomNav({ lang, active, onNavigate, onAI, onOffer }: BottomNavProps) {
+// Native-style tab bar for phones and the installed app (hidden from lg up, where the sidebar
+// takes over). Four tabs + a raised centre action, the layout people know from the apps they
+// already use. Respects the home-indicator safe area.
+export default function BottomNav({ lang, active, onNavigate, onOffer, onMenu, menuBadge = 0 }: BottomNavProps) {
   const fr = lang === "fr";
-
-  const left: NavItem[] = [
+  const tabs: Array<{ key: "browse" | "ads" | "jobs" | "menu"; label: string; icon: React.ComponentType<any> }> = [
     { key: "browse", label: fr ? "Accueil" : "Home", icon: Store },
-    { key: "jobs", label: fr ? "Emplois" : "Jobs", icon: Briefcase },
     { key: "ads", label: fr ? "Annonces" : "Requests", icon: Megaphone },
-  ];
-  const right: NavItem[] = [
-    { key: "professionals", label: fr ? "Talents" : "Talent", icon: Users },
-    { key: "ai", label: fr ? "Assistant" : "Assistant", icon: Sparkles },
-    { key: "dashboard", label: fr ? "Compte" : "Account", icon: LayoutDashboard },
+    { key: "jobs", label: fr ? "Emplois" : "Jobs", icon: Briefcase },
+    { key: "menu", label: fr ? "Menu" : "Menu", icon: LayoutGrid },
   ];
 
-  const renderItem = (item: NavItem) => {
-    const Icon = item.icon;
-    const isActive = active === item.key;
+  const renderTab = (t: (typeof tabs)[number]) => {
+    const Icon = t.icon;
+    const isActive = active === t.key;
     return (
       <button
-        key={item.key}
+        key={t.key}
         type="button"
-        onClick={() => (item.key === "ai" ? onAI() : onNavigate(item.key as NavView))}
+        onClick={() => (t.key === "menu" ? onMenu() : onNavigate(t.key))}
         aria-current={isActive ? "page" : undefined}
-        className="group relative flex flex-1 flex-col items-center justify-center gap-1 py-1.5 active:scale-95 transition-transform duration-150"
+        className="relative flex flex-1 flex-col items-center justify-center gap-[3px] pt-2 pb-1 cursor-pointer"
         style={{ WebkitTapHighlightColor: "transparent" }}
       >
-        <span
-          className={`relative flex items-center justify-center w-9 h-9 rounded-2xl transition-all duration-200 ${
-            isActive
-              ? "bg-amber-950 text-[#F2B840]"
-              : "text-amber-800/60 group-hover:text-amber-950 group-hover:bg-amber-100/70"
-          }`}
-        >
-          <Icon className="w-[21px] h-[21px]" strokeWidth={isActive ? 2.4 : 2} />
+        <span className="relative">
+          {isActive && (
+            <motion.span
+              layoutId="tab-pill"
+              className="absolute -inset-x-3.5 -inset-y-1 rounded-full bg-amber-950"
+              transition={{ type: "spring", stiffness: 500, damping: 38 }}
+            />
+          )}
+          <Icon className={`relative w-[22px] h-[22px] transition-colors ${isActive ? "text-[#F2B840]" : "text-amber-900/55"}`} strokeWidth={isActive ? 2.3 : 1.9} />
+          {t.key === "menu" && menuBadge > 0 && (
+            <span className="absolute -top-1 -right-1.5 w-2.5 h-2.5 rounded-full bg-[#B2482A] ring-2 ring-[#FBF9F3]" />
+          )}
         </span>
-        <span
-          className={`text-[10px] font-semibold leading-none max-w-[62px] truncate transition-colors ${
-            isActive ? "text-amber-950" : "text-amber-800/60 group-hover:text-amber-950"
-          }`}
-        >
-          {item.label}
+        <span className={`text-[10.5px] leading-none mt-1 transition-colors ${isActive ? "text-amber-950 font-semibold" : "text-amber-900/55 font-medium"}`}>
+          {t.label}
         </span>
-        {/* Active indicator dot */}
-
       </button>
     );
   };
 
   return (
-    <nav
-      aria-label={fr ? "Navigation principale" : "Primary navigation"}
-      className="fixed inset-x-0 bottom-0 z-40 lg:bottom-4 lg:left-1/2 lg:right-auto lg:-translate-x-1/2 lg:w-auto"
-    >
+    <nav aria-label={fr ? "Navigation principale" : "Primary navigation"} className="lg:hidden fixed inset-x-0 bottom-0 z-40">
       <div
-        className="bg-[#FBF9F3]/95 backdrop-blur-xl border-t border-amber-900/10 shadow-[0_-6px_24px_-10px_rgba(17,33,26,0.18)] lg:rounded-full lg:border lg:border-amber-900/10 lg:shadow-2xl px-1.5 pt-1.5 lg:px-3 lg:py-1.5"
-        style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 6px)" }}
+        className="bg-[#FBF9F3]/95 backdrop-blur-xl border-t border-amber-900/10 shadow-[0_-8px_28px_-14px_rgba(17,33,26,0.25)] px-2"
+        style={{ paddingBottom: "calc(env(safe-area-inset-bottom, 0px) + 4px)" }}
       >
-        <div className="flex items-end justify-between gap-0.5 lg:gap-1">
-          {left.map(renderItem)}
-
-          {/* Center raised primary action: Offer a Service */}
-          <div className="relative flex flex-1 flex-col items-center justify-end">
+        <div className="flex items-stretch">
+          {renderTab(tabs[0])}
+          {renderTab(tabs[1])}
+          <div className="flex flex-1 justify-center">
             <button
               type="button"
               onClick={onOffer}
               aria-label={fr ? "Proposer un service" : "Offer a service"}
-              className="-mt-6 lg:-mt-7 flex h-14 w-14 lg:h-[58px] lg:w-[58px] items-center justify-center rounded-full bg-[#E8A317] hover:bg-[#F2B840] text-amber-950 shadow-[0_8px_20px_-6px_rgba(232,163,23,0.7)] ring-4 ring-[#FBF9F3] active:scale-95 transition-all duration-150"
+              className="-mt-5 h-[56px] w-[56px] rounded-[20px] bg-[#E8A317] text-amber-950 flex items-center justify-center shadow-[0_10px_24px_-8px_rgba(232,163,23,0.8)] ring-4 ring-[#FBF9F3] active:scale-90 transition-transform cursor-pointer"
             >
-              <Plus className="h-7 w-7 lg:h-8 lg:w-8" strokeWidth={2.6} />
+              <Plus className="w-7 h-7" strokeWidth={2.6} />
             </button>
-            <span className="mt-0.5 text-[9px] font-bold leading-none text-amber-900">
-              {fr ? "Proposer" : "Offer"}
-            </span>
           </div>
-
-          {right.map(renderItem)}
+          {renderTab(tabs[2])}
+          {renderTab(tabs[3])}
         </div>
       </div>
     </nav>

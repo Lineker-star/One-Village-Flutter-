@@ -9,6 +9,7 @@ import { supabaseService } from "../lib/supabase.ts";
 import { Users, Search, User, Loader2, UserPlus } from "lucide-react";
 
 import { cityText, useActiveCity } from "../lib/city.ts";
+import SectionHeader, { primaryActionClass, fieldClass, EmptyState } from "./SectionHeader.tsx";
 
 const AVAILABILITY_META: Record<string, { labelFR: string; labelEN: string; color: string }> = {
   open_to_work: { labelFR: "Ouvert aux opportunités", labelEN: "Open to work", color: "#3C8562" },
@@ -66,28 +67,18 @@ export default function ProfessionalDirectoryPage({ lang, currentUserId, onCreat
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-amber-50/50 p-6 rounded-2xl border border-amber-200/50">
-        <div>
-          <h3 className="text-lg font-bold text-amber-950 flex items-center gap-2">
-            <Users className="w-5 h-5 text-amber-800" />
-            {lang === "fr" ? "Profils Professionnels" : "Professional Profiles"}
-          </h3>
-          <p className="text-xs text-amber-800 mt-1 max-w-xl">
-            {lang === "fr"
-              ? `Découvrez les talents et compétences des habitants de ${cityText(lang)}.`
-              : `Discover the talents and skills of ${cityText(lang)} residents.`}
-          </p>
-        </div>
-        {currentUserId && hasOwnProfile === false && (
-          <button
-            onClick={onCreateProfile}
-            className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-sm shrink-0 w-full sm:w-auto"
-          >
+      <SectionHeader
+        icon={Users}
+        eyebrow={lang === "fr" ? `Talents · ${cityText(lang)}` : `Talent · ${cityText(lang)}`}
+        title={lang === "fr" ? "Les compétences du village" : "The village's skills"}
+        description={lang === "fr" ? `Profils professionnels des habitants de ${cityText(lang)}.` : `Professional profiles of ${cityText(lang)} residents.`}
+        action={currentUserId && hasOwnProfile === false ? (
+          <button onClick={onCreateProfile} className={primaryActionClass}>
             <UserPlus className="w-4 h-4" />
-            {lang === "fr" ? "Créer mon Profil Professionnel" : "Create my Professional Profile"}
+            {lang === "fr" ? "Créer mon profil" : "Create my profile"}
           </button>
-        )}
-      </div>
+        ) : undefined}
+      />
 
       {/* Filters */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -98,13 +89,13 @@ export default function ProfessionalDirectoryPage({ lang, currentUserId, onCreat
             value={skillFilter}
             onChange={(e) => setSkillFilter(e.target.value)}
             placeholder={lang === "fr" ? "Filtrer par compétence..." : "Filter by skill..."}
-            className="w-full bg-white border border-amber-200 rounded-xl pl-9 pr-3.5 py-3 text-xs font-semibold text-amber-950 focus:outline-none"
+            className={`${fieldClass} !pl-10 cursor-text`}
           />
         </div>
         <select
           value={availabilityFilter}
           onChange={(e) => setAvailabilityFilter(e.target.value)}
-          className="bg-white border border-amber-200 rounded-xl px-3.5 py-3 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
+          className={fieldClass}
         >
           <option value="ALL">{lang === "fr" ? "Toutes les disponibilités" : "All availability"}</option>
           {Object.entries(AVAILABILITY_META).map(([value, meta]) => (
@@ -121,11 +112,9 @@ export default function ProfessionalDirectoryPage({ lang, currentUserId, onCreat
           {lang === "fr" ? "Chargement des profils..." : "Loading profiles..."}
         </div>
       ) : filteredProfiles.length === 0 ? (
-        <div className="text-center py-16 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-amber-50/10">
-          {lang === "fr" ? "Aucun profil ne correspond à ces filtres." : "No profile matches these filters."}
-        </div>
+        <EmptyState icon={Users} title={lang === "fr" ? "Aucun profil trouvé" : "No profiles found"} body={lang === "fr" ? "Créez le vôtre pour être trouvé par les employeurs et clients de votre ville." : "Create yours to be found by employers and clients in your city."} />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
           {filteredProfiles.map((p, idx) => {
             const availability = AVAILABILITY_META[p.availabilityStatus];
             return (
@@ -139,7 +128,7 @@ export default function ProfessionalDirectoryPage({ lang, currentUserId, onCreat
                 viewport={{ once: true, amount: 0.2 }}
                 transition={{ duration: 0.3, delay: Math.min(idx, 5) * 0.05 }}
                 whileHover={{ y: -3 }}
-                className="bg-white border border-amber-100/80 p-5 rounded-2xl shadow-sm hover:shadow-md transition-shadow flex gap-3.5"
+                className="bg-white ring-1 ring-amber-900/[0.08] p-5 rounded-3xl hover:shadow-[var(--shadow-lift)] transition-shadow flex gap-3.5"
               >
                 <div className="w-12 h-12 shrink-0 rounded-full bg-amber-50 border border-amber-200 overflow-hidden flex items-center justify-center">
                   {p.avatarUrl ? (

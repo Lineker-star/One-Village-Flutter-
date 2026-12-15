@@ -218,3 +218,14 @@ input, select, textarea, button { font-family: inherit; }
   from { background-position: 200% 0; }
   to { background-position: -200% 0; }
 }
+
+/* Native-app feel on phones and in the installed app */
+html { -webkit-tap-highlight-color: transparent; }
+@media (display-mode: standalone) {
+  html, body { overscroll-behavior-y: none; }
+  body { -webkit-user-select: none; user-select: none; }
+  input, textarea, [contenteditable="true"], p, h1, h2, h3, h4, li { -webkit-user-select: text; user-select: text; }
+}
+@media (max-width: 1023px) {
+  button { touch-action: manipulation; }
+}

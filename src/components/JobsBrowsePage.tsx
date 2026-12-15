@@ -20,6 +20,7 @@ import {
 } from "lucide-react";
 
 import { cityText, writableCityNeighborhoods, useActiveCity } from "../lib/city.ts";
+import SectionHeader, { primaryActionClass, fieldClass, EmptyState } from "./SectionHeader.tsx";
 import { ALL_NEIGHBORHOODS, ALL_CITIES, sameCity } from "../data/cameroonCities.ts";
 
 const EMPLOYMENT_TYPE_LABELS: Record<string, { labelFR: string; labelEN: string }> = {
@@ -69,35 +70,27 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-amber-50/50 p-6 rounded-2xl border border-amber-200/50">
-        <div>
-          <h3 className="text-lg font-bold text-amber-950 flex items-center gap-2">
-            <Briefcase className="w-5 h-5 text-amber-800" />
-            {lang === "fr" ? "Offres d'Emploi" : "Job Opportunities"}
-          </h3>
-          <p className="text-xs text-amber-800 mt-1 max-w-xl">
-            {lang === "fr"
-              ? `Parcourez les offres d'emploi publiées par les habitants et entreprises de ${cityText(lang)}.`
-              : `Browse job openings posted by ${cityText(lang)} residents and businesses.`}
-          </p>
-        </div>
-        {currentUserId && (
-          <button
-            onClick={() => setShowPostModal(true)}
-            className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-2 transition-colors cursor-pointer shadow-sm shrink-0"
-          >
+      <SectionHeader
+        icon={Briefcase}
+        eyebrow={lang === "fr" ? `Emplois · ${cityText(lang)}` : `Jobs · ${cityText(lang)}`}
+        title={lang === "fr" ? "Travailler près de chez soi" : "Work close to home"}
+        description={lang === "fr"
+          ? `Offres publiées par les habitants et entreprises de ${cityText(lang)}.`
+          : `Openings posted by ${cityText(lang)} residents and businesses.`}
+        action={currentUserId ? (
+          <button onClick={() => setShowPostModal(true)} className={primaryActionClass}>
             <PlusCircle className="w-4 h-4" />
-            {lang === "fr" ? "Publier une Offre d'Emploi" : "Post a Job"}
+            {lang === "fr" ? "Publier une offre" : "Post a job"}
           </button>
-        )}
-      </div>
+        ) : undefined}
+      />
 
       {/* Filters */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div className="flex gap-2 overflow-x-auto no-scrollbar -mx-4 px-4 sm:mx-0 sm:px-0 sm:grid sm:grid-cols-3">
         <select
           value={filterCategory}
           onChange={(e) => setFilterCategory(e.target.value)}
-          className="bg-white border border-amber-200 rounded-xl px-3.5 py-3 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
+          className={`${fieldClass} min-w-[170px]`}
         >
           <option value="ALL">{lang === "fr" ? "Toutes les catégories" : "All categories"}</option>
           {categories.map((c) => (
@@ -109,7 +102,7 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
         <select
           value={filterNeighborhood}
           onChange={(e) => setFilterNeighborhood(e.target.value)}
-          className="bg-white border border-amber-200 rounded-xl px-3.5 py-3 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
+          className={`${fieldClass} min-w-[170px]`}
         >
           <option value="ALL">{lang === "fr" ? "Tous les quartiers" : "All neighborhoods"}</option>
           {writableCityNeighborhoods().map((n) => (
@@ -121,7 +114,7 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
         <select
           value={filterEmploymentType}
           onChange={(e) => setFilterEmploymentType(e.target.value)}
-          className="bg-white border border-amber-200 rounded-xl px-3.5 py-3 text-xs font-semibold text-amber-950 focus:outline-none cursor-pointer"
+          className={`${fieldClass} min-w-[170px]`}
         >
           <option value="ALL">{lang === "fr" ? "Tous les types de contrat" : "All employment types"}</option>
           {Object.entries(EMPLOYMENT_TYPE_LABELS).map(([value, l]) => (
@@ -139,11 +132,9 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
           {lang === "fr" ? "Chargement des offres..." : "Loading job postings..."}
         </div>
       ) : filteredJobs.length === 0 ? (
-        <div className="text-center py-16 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-amber-50/10">
-          {lang === "fr" ? "Aucune offre ne correspond à ces filtres." : "No job postings match these filters."}
-        </div>
+        <EmptyState icon={Briefcase} title={lang === "fr" ? "Aucune offre pour l'instant" : "No openings yet"} body={lang === "fr" ? "Revenez bientôt, ou publiez la vôtre : elle sera vue par toute la ville." : "Check back soon, or post your own — the whole city will see it."} />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
           {filteredJobs.map((job, idx) => {
             const employmentLabel = EMPLOYMENT_TYPE_LABELS[job.employmentType];
             const neighborhoodName = job.neighborhoodId
@@ -160,10 +151,10 @@ export default function JobsBrowsePage({ lang, currentUserId }: JobsBrowsePagePr
                 viewport={{ once: true, amount: 0.2 }}
                 transition={{ duration: 0.3, delay: Math.min(idx, 5) * 0.05 }}
                 whileHover={{ y: -3 }}
-                className="bg-white border border-amber-100/80 p-5 rounded-2xl shadow-sm hover:shadow-md transition-shadow flex flex-col gap-3"
+                className="bg-white ring-1 ring-amber-900/[0.08] p-5 rounded-3xl hover:shadow-[var(--shadow-lift)] transition-shadow flex flex-col gap-3"
               >
                 <div className="flex items-start justify-between gap-3">
-                  <h4 className="font-bold text-amber-950 text-sm leading-snug">{job.title}</h4>
+                  <h4 className="font-display text-lg text-amber-950 leading-snug">{job.title}</h4>
                   <span className="bg-[#E8A317]/15 text-[#9A3B1F] text-[9px] font-black uppercase tracking-wider px-2 py-1 rounded-full shrink-0">
                     {lang === "fr" ? employmentLabel?.labelFR : employmentLabel?.labelEN}
                   </span>

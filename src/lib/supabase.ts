@@ -15,6 +15,22 @@ if (SUPABASE_URL && SUPABASE_ANON_KEY) {
   }
 }
 
+// Fire-and-forget: asks the server to Web-Push the other party about a row this user just created
+// or changed (see server.ts /api/push/event, which re-verifies ownership server-side).
+async function notifyPushEvent(type: "chat_message" | "booking_created" | "booking_status" | "job_application", id: string | null | undefined) {
+  if (!supabaseClient || !id) return;
+  try {
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    if (!session?.access_token) return;
+    fetch("/api/push/event", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+      body: JSON.stringify({ type, id: String(id) }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch { /* never block the user action on a notification */ }
+}
+
 // Maps a public.profiles row (see supabase/migrations/20260709000000_init_schema.sql) to the app's UserProfile shape.
 // Note: the profiles table has no onboarding_completed, email, or rewards_credit columns yet, so those are
 // filled in from the auth user / a local per-user flag rather than persisted server-side (see updateUserProfile).
@@ -2038,11 +2054,12 @@ export const supabaseService = {
   // the caller can show a friendly "you already applied" message instead of a raw Postgrest error.
   async applyToJob(jobId: string, applicantId: string, coverNote: string): Promise<void> {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
-    const { error } = await supabaseClient.from("job_applications").insert({
+    const { data: appRow, error } = await supabaseClient.from("job_applications").insert({
       job_id: jobId,
       applicant_id: applicantId,
       cover_note: coverNote || null,
-    });
+    }).select("id").maybeSingle();
+    if (!error) notifyPushEvent("job_application", appRow?.id);
     if (error) {
       if (error.code === "23505") {
         const alreadyApplied = new Error("Already applied");
@@ -2625,6 +2642,7 @@ export const supabaseService = {
       )
       .single();
     if (error) throw error;
+    notifyPushEvent("booking_created", data?.id);
     return mapBookingRow(data);
   },
 
@@ -2676,6 +2694,7 @@ export const supabaseService = {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
     const { error } = await supabaseClient.from("bookings").update({ status }).eq("id", bookingId);
     if (error) throw error;
+    notifyPushEvent("booking_status", bookingId);
   },
 
   // Two-sided completion confirmation. The trigger flips status to 'completed' automatically once
@@ -2757,14 +2776,15 @@ export const supabaseService = {
     messageType: "text" | "image" = "text"
   ): Promise<void> {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
-    const { error } = await supabaseClient.from("chat_messages").insert({
+    const { data: msgRow, error } = await supabaseClient.from("chat_messages").insert({
       chat_id: chatId,
       sender_id: senderId,
       message_type: messageType,
       content: content || (messageType === "image" ? "" : content),
       ...(mediaUrl ? { media_url: mediaUrl } : {}),
-    });
+    }).select("id").maybeSingle();
     if (error) throw error;
+    notifyPushEvent("chat_message", msgRow?.id);
   },
 
   // Uploads an image to the chat-images Supabase Storage bucket and returns its public URL.
@@ -2784,6 +2804,50 @@ export const supabaseService = {
 
   // Subscribes to new messages in a chat thread via Supabase Realtime (requires chat_messages to
   // be in the supabase_realtime publication — see the migration). Returns an unsubscribe function.
+  // App-wide live alerts for the signed-in user: new chat messages from others and booking
+  // requests/updates. Realtime enforces RLS, so only rows this user may read ever arrive.
+  subscribeToLiveAlerts(
+    userId: string,
+    onAlert: (alert: { kind: "chat" | "booking"; id: string; title: string; body: string; groupKey: string }) => void
+  ): () => void {
+    if (!supabaseClient) return () => {};
+    const client = supabaseClient;
+    const nameCache = new Map<string, string>();
+    const nameOf = async (uid: string) => {
+      if (nameCache.has(uid)) return nameCache.get(uid)!;
+      const { data } = await client.from("profiles").select("full_name").eq("id", uid).maybeSingle();
+      const n = (data?.full_name as string) || "One Village";
+      nameCache.set(uid, n);
+      return n;
+    };
+    const channel = client
+      .channel(`live_alerts:${userId}`)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "chat_messages" }, async (payload: any) => {
+        const m = payload.new;
+        if (!m || m.sender_id === userId) return;
+        onAlert({
+          kind: "chat",
+          id: m.id,
+          title: await nameOf(m.sender_id),
+          body: m.message_type === "image" ? "📷 Photo" : String(m.content || "").slice(0, 140),
+          groupKey: `chat-${m.chat_id}`,
+        });
+      })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "bookings", filter: `provider_id=eq.${userId}` }, async (payload: any) => {
+        const b = payload.new;
+        if (!b) return;
+        onAlert({ kind: "booking", id: b.id, title: "Nouvelle réservation", body: `${await nameOf(b.client_id)} souhaite réserver vos services.`, groupKey: `booking-${b.id}` });
+      })
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "bookings", filter: `client_id=eq.${userId}` }, async (payload: any) => {
+        const b = payload.new;
+        if (!b || payload.old?.status === b.status) return;
+        const label: Record<string, string> = { requested: "en attente", accepted: "acceptée", in_progress: "en cours", completed: "terminée", cancelled: "annulée" };
+        onAlert({ kind: "booking", id: `${b.id}:${b.status}`, title: "Réservation mise à jour", body: `${await nameOf(b.provider_id)} : réservation ${label[b.status] || b.status}.`, groupKey: `booking-${b.id}` });
+      })
+      .subscribe();
+    return () => { client.removeChannel(channel); };
+  },
+
   subscribeToChatMessages(chatId: string, viewerId: string, onMessage: (msg: ChatMessage) => void): () => void {
     if (!supabaseClient) return () => {};
     const client = supabaseClient;

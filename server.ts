@@ -12,6 +12,8 @@ import { ServiceProvider, ServiceCategory, PromotedAd } from "./src/types.ts";
 import { CATEGORY_DETAILS, SUB_CATEGORIES, BERTOUA_NEIGHBORHOODS } from "./src/data/bertouaData.ts";
 import { getNeighborhoodsForCity, getRegionForCity, resolveCityName } from "./src/data/cameroonCities.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
+import * as webpushNs from "web-push";
+const webpush: typeof import("web-push") = (webpushNs as any).default || webpushNs;
 
 // Plain dotenv.config() only ever loads a file literally named ".env", which doesn't exist in
 // this project — GEMINI_API_KEY (and everything else) actually lives in .env.local, matching
@@ -1422,36 +1424,116 @@ app.post("/api/chat/reset", (req, res) => {
   res.json({ ok: true });
 });
 
-// --- Push notification subscriptions (scalable, FCM-ready) --------------------------------
-// Persists Web Push subscriptions to Supabase (push_subscriptions table) when the service role
-// key is configured, so the server (or FCM via the web-push library) can target devices even
-// across instances/restarts. Falls back to an in-memory store for local dev without Supabase.
-const pushSubscriptions = new Map<string, any>();
-app.post("/api/push/subscribe", async (req, res) => {
-  const { endpoint, keys, userId, userAgent } = req.body || {};
-  if (!endpoint || typeof endpoint !== "string") {
-    return res.status(400).json({ error: "endpoint is required" });
+// --- Web Push (VAPID) --------------------------------------------------------------------------
+// Device subscriptions live in public.push_subscriptions (RLS on, no policies — service role only).
+// Binding a subscription to a user requires that user's own JWT, so nobody can subscribe a device
+// to someone else's notifications. Per-user pushes are sent by /api/push/event, which re-reads the
+// triggering row server-side and only lets the person who created it notify the other party.
+const pushSubscriptions = new Map<string, any>(); // local-dev fallback when Supabase is absent
+let vapidReady: boolean | null = null;
+function ensureVapid(): boolean {
+  if (vapidReady !== null) return vapidReady;
+  const pub = process.env.VITE_VAPID_PUBLIC_KEY || process.env.VAPID_PUBLIC_KEY;
+  const priv = process.env.VAPID_PRIVATE_KEY;
+  if (!pub || !priv) { vapidReady = false; return false; }
+  try {
+    webpush.setVapidDetails(process.env.VAPID_SUBJECT || "mailto:admin@onevillage.site", pub, priv);
+    vapidReady = true;
+  } catch (err: any) {
+    console.warn("[push] invalid VAPID configuration:", err?.message);
+    vapidReady = false;
   }
-  const p256dh = keys?.p256dh || null;
-  const auth = keys?.auth || null;
+  return vapidReady;
+}
+
+async function userIdFromRequest(req: express.Request): Promise<string | null> {
+  const h = req.headers.authorization || "";
+  const token = h.startsWith("Bearer ") ? h.slice(7) : null;
+  const admin = getSupabaseAdmin();
+  if (!token || !admin) return null;
+  try {
+    const { data: { user } } = await admin.auth.getUser(token);
+    return user?.id || null;
+  } catch {
+    return null;
+  }
+}
+
+type PushPayload = { title: string; body: string; url?: string; tag?: string; data?: Record<string, any> };
+
+async function sendWebPush(subs: Array<{ endpoint: string; p256dh: string | null; auth: string | null }>, payload: PushPayload) {
+  if (!ensureVapid()) return { sent: 0, pruned: 0, total: subs.length, configured: false };
+  const admin = getSupabaseAdmin();
+  const body = JSON.stringify({ ...payload, url: payload.url || "/" });
+  let sent = 0, pruned = 0;
+  await Promise.all(
+    subs.map(async (s) => {
+      if (!s.p256dh || !s.auth) return;
+      try {
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, body, { TTL: 60 * 60 * 24 });
+        sent++;
+      } catch (err: any) {
+        if (err?.statusCode === 404 || err?.statusCode === 410) {
+          pruned++;
+          if (admin) await admin.from("push_subscriptions").delete().eq("endpoint", s.endpoint);
+          else pushSubscriptions.delete(s.endpoint);
+        } else {
+          console.warn("[push] send failed:", err?.statusCode, err?.message);
+        }
+      }
+    })
+  );
+  return { sent, pruned, total: subs.length, configured: true };
+}
+
+async function sendPushToUser(userId: string, payload: PushPayload) {
+  const admin = getSupabaseAdmin();
+  if (!admin) return { sent: 0 };
+  const { data } = await admin.from("push_subscriptions").select("endpoint, p256dh, auth").eq("user_id", userId);
+  return sendWebPush(data || [], payload);
+}
+
+app.get("/api/push/config", (_req, res) => {
+  res.json({ publicKey: process.env.VITE_VAPID_PUBLIC_KEY || process.env.VAPID_PUBLIC_KEY || null });
+});
+
+app.post("/api/push/subscribe", async (req, res) => {
+  const { endpoint, keys, userAgent } = req.body || {};
+  if (!endpoint || typeof endpoint !== "string" || !/^https:\/\//.test(endpoint) || endpoint.length > 1000) {
+    return res.status(400).json({ error: "A valid endpoint is required." });
+  }
+  const p256dh = typeof keys?.p256dh === "string" ? keys.p256dh.slice(0, 200) : null;
+  const auth = typeof keys?.auth === "string" ? keys.auth.slice(0, 100) : null;
+  // The user binding comes from the verified JWT only — never from the request body.
+  const userId = await userIdFromRequest(req);
   const admin = getSupabaseAdmin();
   if (admin) {
-    const { error } = await admin
-      .from("push_subscriptions")
-      .upsert(
-        { endpoint, p256dh, auth, user_id: userId || null, user_agent: userAgent || null, updated_at: new Date().toISOString() },
-        { onConflict: "endpoint" }
-      );
-    if (error) {
-      console.error("[push] Supabase upsert failed:", error.message);
-      // Fall through to in-memory so the request still succeeds.
-    } else {
-      return res.json({ ok: true, persisted: "supabase" });
-    }
+    const { error } = await admin.from("push_subscriptions").upsert(
+      {
+        endpoint, p256dh, auth,
+        user_id: userId,
+        user_agent: typeof userAgent === "string" ? userAgent.slice(0, 300) : null,
+        city: cityNow(),
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: "endpoint" }
+    );
+    if (!error) return res.json({ ok: true, persisted: "supabase", bound: !!userId });
+    console.error("[push] Supabase upsert failed:", error.message);
   }
-  pushSubscriptions.set(endpoint, { endpoint, p256dh, auth, userId: userId || null, userAgent: userAgent || null, updatedAt: Date.now() });
-  res.json({ ok: true, persisted: "memory", stored: pushSubscriptions.size });
+  pushSubscriptions.set(endpoint, { endpoint, p256dh, auth, userId, updatedAt: Date.now() });
+  res.json({ ok: true, persisted: "memory", bound: !!userId });
 });
+
+app.post("/api/push/unsubscribe", async (req, res) => {
+  const { endpoint } = req.body || {};
+  if (!endpoint || typeof endpoint !== "string") return res.status(400).json({ error: "endpoint is required" });
+  const admin = getSupabaseAdmin();
+  if (admin) await admin.from("push_subscriptions").delete().eq("endpoint", endpoint);
+  pushSubscriptions.delete(endpoint);
+  res.json({ ok: true });
+});
+
 app.get("/api/push/subscription-count", async (_req, res) => {
   const admin = getSupabaseAdmin();
   if (admin) {
@@ -1461,46 +1543,102 @@ app.get("/api/push/subscription-count", async (_req, res) => {
   res.json({ count: pushSubscriptions.size });
 });
 
-// Broadcast a Web Push notification to all stored subscriptions (admin only). Uses the `web-push`
-// library with the VAPID keys. Expired endpoints (410/404) are pruned from Supabase.
-app.post("/api/admin/push/broadcast", async (req, res) => {
-  const { title, body, url, data } = req.body || {};
-  if (!title) return res.status(400).json({ error: "title is required" });
-  const vapidSubject = process.env.VAPID_SUBJECT || "mailto:admin@onevillage.site";
-  const vapidPublicKey = process.env.VITE_VAPID_PUBLIC_KEY || process.env.VAPID_PUBLIC_KEY;
-  const vapidPrivateKey = process.env.VAPID_PRIVATE_KEY;
-  if (!vapidPublicKey || !vapidPrivateKey) {
-    return res.status(503).json({ error: "Web Push not configured (missing VAPID keys)." });
+// Event-driven pushes. The client calls this right after it creates a row (message, booking,
+// application, status change); the server re-reads that row with the service role, checks the
+// caller is the one who made it, and notifies the other party. Each event fires at most once.
+const firedPushEvents = new Map<string, number>();
+app.post("/api/push/event", async (req, res) => {
+  const { type, id } = req.body || {};
+  if (typeof type !== "string" || typeof id !== "string" || id.length > 64) {
+    return res.status(400).json({ error: "type and id are required." });
   }
-  let subscriptions: any[] = [];
+  const callerId = await userIdFromRequest(req);
   const admin = getSupabaseAdmin();
-  if (admin) {
-    const { data: rows } = await admin.from("push_subscriptions").select("endpoint, p256dh, auth");
-    subscriptions = (rows || []).map((r: any) => ({ endpoint: r.endpoint, keys: { p256dh: r.p256dh, auth: r.auth } }));
-  } else {
-    subscriptions = Array.from(pushSubscriptions.values()).map((s: any) => ({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }));
-  }
+  if (!callerId || !admin) return res.status(401).json({ error: "Sign-in required." });
 
-  const webpush = require("web-push");
-  webpush.setVapidDetails(vapidSubject, vapidPublicKey, vapidPrivateKey);
-  const payload = JSON.stringify({ title, body, url: url || "/", data: data || {} });
-  let sent = 0, pruned = 0;
-  for (const sub of subscriptions) {
-    try {
-      await webpush.sendNotification(sub, payload);
-      sent++;
-    } catch (err: any) {
-      if (err?.statusCode === 410 || err?.statusCode === 404) {
-        // Gone — prune.
-        if (admin) await admin.from("push_subscriptions").delete().eq("endpoint", sub.endpoint);
-        else pushSubscriptions.delete(sub.endpoint);
-        pruned++;
-      } else {
-        console.warn("[push] send failed:", err?.statusCode, err?.message);
-      }
+  const nameOf = async (uid: string) => {
+    const { data } = await admin.from("profiles").select("full_name").eq("id", uid).maybeSingle();
+    return (data?.full_name as string) || "Quelqu'un";
+  };
+  const clip = (s: string, n = 120) => (s.length > n ? s.slice(0, n - 1) + "…" : s);
+
+  try {
+    let recipient: string | null = null;
+    let payload: PushPayload | null = null;
+    let dedupeKey = `${type}:${id}`;
+
+    if (type === "chat_message") {
+      const { data: m } = await admin.from("chat_messages").select("id, chat_id, sender_id, message_type, content").eq("id", id).maybeSingle();
+      if (!m || m.sender_id !== callerId) return res.status(403).json({ error: "Not allowed." });
+      const { data: c } = await admin.from("chats").select("participant_one_id, participant_two_id").eq("id", m.chat_id).maybeSingle();
+      if (!c) return res.status(404).json({ error: "Chat not found." });
+      recipient = c.participant_one_id === callerId ? c.participant_two_id : c.participant_one_id;
+      const who = await nameOf(callerId);
+      payload = {
+        title: who,
+        body: m.message_type === "image" ? "📷 Photo" : clip(String(m.content || "")),
+        url: "/?view=dashboard",
+        tag: `chat-${m.chat_id}`,
+        data: { kind: "chat", chatId: m.chat_id, activeView: "dashboard" },
+      };
+    } else if (type === "booking_created" || type === "booking_status") {
+      const { data: b } = await admin.from("bookings").select("id, client_id, provider_id, status, scheduled_at").eq("id", id).maybeSingle();
+      if (!b || (b.client_id !== callerId && b.provider_id !== callerId)) return res.status(403).json({ error: "Not allowed." });
+      if (type === "booking_created" && b.client_id !== callerId) return res.status(403).json({ error: "Not allowed." });
+      recipient = b.client_id === callerId ? b.provider_id : b.client_id;
+      dedupeKey = `${type}:${id}:${b.status}`;
+      const who = await nameOf(callerId);
+      const statusFr: Record<string, string> = {
+        requested: "en attente", pending: "en attente", accepted: "acceptée", confirmed: "confirmée", rejected: "refusée", declined: "refusée",
+        cancelled: "annulée", in_progress: "en cours", completed: "terminée",
+      };
+      payload = type === "booking_created"
+        ? { title: "Nouvelle réservation", body: `${who} souhaite réserver vos services.`, url: "/?view=dashboard", tag: `booking-${b.id}`, data: { kind: "booking", bookingId: b.id, activeView: "dashboard" } }
+        : { title: "Réservation mise à jour", body: `${who} : réservation ${statusFr[b.status] || b.status}.`, url: "/?view=dashboard", tag: `booking-${b.id}`, data: { kind: "booking", bookingId: b.id, activeView: "dashboard" } };
+    } else if (type === "job_application") {
+      const { data: a } = await admin.from("job_applications").select("id, job_id, applicant_id").eq("id", id).maybeSingle();
+      if (!a || a.applicant_id !== callerId) return res.status(403).json({ error: "Not allowed." });
+      const { data: j } = await admin.from("job_postings").select("id, title, posted_by").eq("id", a.job_id).maybeSingle();
+      if (!j) return res.status(404).json({ error: "Job not found." });
+      recipient = j.posted_by;
+      const who = await nameOf(callerId);
+      payload = { title: "Nouvelle candidature", body: clip(`${who} a postulé à « ${j.title} »`), url: `/job/${j.id}`, tag: `job-${j.id}`, data: { kind: "job", jobId: j.id } };
+    } else {
+      return res.status(400).json({ error: "Unknown event type." });
     }
+
+    if (!recipient || recipient === callerId || !payload) return res.json({ ok: true, sent: 0 });
+    const now = Date.now();
+    for (const [k, t] of firedPushEvents) if (now - t > 6 * 60 * 60 * 1000) firedPushEvents.delete(k);
+    if (firedPushEvents.has(dedupeKey)) return res.json({ ok: true, sent: 0, duplicate: true });
+    firedPushEvents.set(dedupeKey, now);
+
+    const result = await sendPushToUser(recipient, payload);
+    res.json({ ok: true, ...result });
+  } catch (err: any) {
+    console.error("[push] event failed:", err?.message);
+    res.status(500).json({ error: "Push event failed." });
   }
-  res.json({ ok: true, total: subscriptions.length, sent, pruned });
+});
+
+// Broadcast to every subscribed device, optionally only one city (admin only — /api/admin is
+// guarded by requireAdmin above).
+app.post("/api/admin/push/broadcast", async (req, res) => {
+  const { title, body, url, data, city } = req.body || {};
+  if (!title) return res.status(400).json({ error: "title is required" });
+  if (!ensureVapid()) return res.status(503).json({ error: "Web Push not configured (missing VAPID keys)." });
+  const admin = getSupabaseAdmin();
+  let subs: Array<{ endpoint: string; p256dh: string | null; auth: string | null }> = [];
+  if (admin) {
+    let q = admin.from("push_subscriptions").select("endpoint, p256dh, auth");
+    if (typeof city === "string" && city.trim()) q = q.ilike("city", city.trim());
+    const { data: rows } = await q;
+    subs = rows || [];
+  } else {
+    subs = Array.from(pushSubscriptions.values());
+  }
+  const result = await sendWebPush(subs, { title: String(title).slice(0, 80), body: String(body || "").slice(0, 240), url: url || "/", data: data || {} });
+  res.json({ ok: true, ...result });
 });
 
 // --- Phase 11 & 12: Referrals & Admin API Endpoints ---

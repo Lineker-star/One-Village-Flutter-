@@ -25,6 +25,7 @@ import {
 } from "lucide-react";
 
 import { cityText, writableCityNeighborhoods, useActiveCity } from "../lib/city.ts";
+import SectionHeader, { primaryActionClass, fieldClass, EmptyState } from "./SectionHeader.tsx";
 import { ALL_NEIGHBORHOODS, ALL_CITIES, sameCity } from "../data/cameroonCities.ts";
 
 type CommunityAdRow = Awaited<ReturnType<typeof supabaseService.getCommunityAds>>[number];
@@ -352,27 +353,20 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
 
   return (
     <div id="community-ads-section" className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 bg-amber-50/50 p-6 rounded-2xl border border-amber-200/50">
-        <div>
-          <h3 className="text-lg font-bold text-amber-950 flex items-center gap-2">
-            <Megaphone className="w-5 h-5 text-amber-800" />
-            {t.boardTitle}
-          </h3>
-          <p className="text-xs text-amber-800 mt-1 max-w-xl">{t.boardDesc}</p>
-        </div>
-        {currentUser ? (
-          <button
-            onClick={openCreateModal}
-            id="btn-post-ad"
-            className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-2 transition-colors cursor-pointer shadow-sm shrink-0"
-          >
+      <SectionHeader
+        icon={Megaphone}
+        eyebrow={lang === "fr" ? `Entraide · ${cityText(lang)}` : `Mutual aid · ${cityText(lang)}`}
+        title={lang === "fr" ? "Demandez un coup de main" : "Ask for a hand"}
+        description={t.boardDesc}
+        action={currentUser ? (
+          <button onClick={openCreateModal} id="btn-post-ad" className={primaryActionClass}>
             <PlusCircle className="w-4 h-4" />
-            {t.postBtn}
+            {lang === "fr" ? "Publier une annonce" : "Post a request"}
           </button>
         ) : (
-          <p className="text-xs text-amber-800 font-serif italic">{t.signInPrompt}</p>
+          <p className="text-[13px] text-amber-100/70">{t.signInPrompt}</p>
         )}
-      </div>
+      />
 
       {/* Item 6: open/closed toggle */}
       <label className="flex items-center gap-2 text-xs font-bold text-amber-900 cursor-pointer w-max">
@@ -391,11 +385,9 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
           <Loader2 className="w-4 h-4 animate-spin" />
         </div>
       ) : visibleAds.length === 0 ? (
-        <div className="text-center py-16 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-amber-50/10">
-          {t.noAds}
-        </div>
+        <EmptyState icon={Megaphone} title={lang === "fr" ? "Aucune annonce pour le moment" : "No requests yet"} body={lang === "fr" ? "Besoin d'aide pour un déménagement, un champ, une réparation ? Publiez la première annonce." : "Need help moving, in the field, or with a repair? Post the first request."} />
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-3 gap-4">
           {visibleAds.map((ad, idx) => {
             const nh = ad.neighborhoodId ? ALL_NEIGHBORHOODS.find((n) => n.id === ad.neighborhoodId) : null;
             const isOwnAd = !!currentUser && ad.posterId === currentUser.id;
