@@ -95,6 +95,25 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
   const route = (fn: (req: express.Request, res: Res) => Promise<any>) => (req: express.Request, res: Res) =>
     fn(req, res).catch((err) => fail(res, err));
 
+  // Every successful change is written to admin_audit_log (best effort: a missing table never
+  // blocks the action itself).
+  r.use((req, res, next) => {
+    if (req.method === "GET") return next();
+    res.on("finish", () => {
+      if (res.statusCode >= 400 || req.path === "/uploads") return;
+      const body = { ...(req.body || {}) };
+      delete body.password;
+      delete body.idCardNumber;
+      service().from("admin_audit_log").insert({
+        admin_id: res.locals.adminId,
+        action: `${req.method} ${req.path}`,
+        target: res.locals.auditTarget || req.path.split("/").filter(Boolean)[1] || null,
+        details: body,
+      }).then(({ error }) => error && console.warn("audit log:", error.message));
+    });
+    next();
+  });
+
   // --- Accounts ---------------------------------------------------------------------------------
   r.get("/accounts", route(async (_req, res) => {
     const db = service();
@@ -119,12 +138,14 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
         role: p.role,
         fullName: p.full_name,
         phone: p.phone || "",
-        email: u?.email || "",
+        email: u?.app_metadata?.offline ? "" : u?.email || "",
         city: p.city || "",
         referralCode: p.referral_code || "",
         createdAt: p.created_at,
         lastSignInAt: u?.last_sign_in_at || null,
         isSuspended: !!u?.banned_until && new Date(u.banned_until).getTime() > Date.now(),
+        createdByAdmin: !!u?.app_metadata?.created_by_admin,
+        offline: !!u?.app_metadata?.offline,
         provider: s ? {
           businessName: s.business_name,
           description: s.description_fr,
@@ -361,6 +382,155 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
     }).eq("id", req.params.id).select("id"));
     if (!rows?.length) return res.status(404).json({ error: "Publicité introuvable." });
     res.json({ success: true });
+  }));
+
+  // --- Overview counters ------------------------------------------------------------------------
+  r.get("/stats", route(async (_req, res) => {
+    const db = service();
+    const count = async (table: string, filter?: (q: any) => any) => {
+      let q: any = db.from(table).select("*", { count: "exact", head: true });
+      if (filter) q = filter(q);
+      const { count: n, error } = await q;
+      if (error) {
+        // A missing table (migration not applied yet) shouldn't blank the whole overview.
+        console.warn(`stats: ${table}:`, error.message);
+        return null;
+      }
+      return n ?? 0;
+    };
+    const weekAgo = new Date(Date.now() - 7 * 864e5).toISOString();
+    const [users, providers, clients, admins, newUsers, pendingIds, approved, suggestions, adsToCheck, openRequests, bookingsOpen, bookingsDone, jobsOpen, reviews] = await Promise.all([
+      count("profiles"),
+      count("profiles", (q) => q.eq("role", "provider")),
+      count("profiles", (q) => q.eq("role", "client")),
+      count("profiles", (q) => q.eq("role", "admin")),
+      count("profiles", (q) => q.gte("created_at", weekAgo)),
+      count("service_providers", (q) => q.eq("verification_status", "pending")),
+      count("service_providers", (q) => q.eq("verification_status", "approved")),
+      count("category_suggestions", (q) => q.eq("status", "pending")),
+      count("promoted_ads", (q) => q.eq("status", "pending_approval")),
+      count("community_ads", (q) => q.eq("status", "open")),
+      count("bookings", (q) => q.in("status", ["requested", "accepted", "in_progress"])),
+      count("bookings", (q) => q.eq("status", "completed")),
+      count("job_postings", (q) => q.eq("status", "open")),
+      count("ratings"),
+    ]);
+    res.json({ users, providers, clients, admins, newUsers, pendingIds, approved, suggestions, adsToCheck, openRequests, bookingsOpen, bookingsDone, jobsOpen, reviews });
+  }));
+
+  // --- Offline provider: a real account + public listing for someone who can't sign up alone ----
+  r.post("/providers", route(async (req, res) => {
+    const b = req.body || {};
+    const str = (v: any, max = 200) => (typeof v === "string" ? v.trim().slice(0, max) : "");
+    const fullName = str(b.fullName, 120);
+    const phone = str(b.phone, 30);
+    const city = str(b.city, 80);
+    const email = str(b.email, 200).toLowerCase();
+    const descriptionFR = str(b.descriptionFR, 2000);
+    const rate = Number(b.rateFCFA) || 0;
+    const missing = [!fullName && "nom", !phone && "téléphone", !city && "ville", !b.categorySlug && "métier", !descriptionFR && "description"].filter(Boolean);
+    if (missing.length) return res.status(400).json({ error: `Champs requis : ${missing.join(", ")}.` });
+    if (email && !/^\S+@\S+\.\S+$/.test(email)) return res.status(400).json({ error: "Adresse e-mail invalide." });
+    if (rate < 0 || !Number.isFinite(rate)) return res.status(400).json({ error: "Tarif invalide." });
+
+    const db = service();
+    const category: any = must(await db.from("service_categories").select("id").eq("slug", String(b.categorySlug)).maybeSingle());
+    if (!category) return res.status(400).json({ error: "Métier inconnu." });
+
+    // No email: an internal address no one can sign in with until an admin gives a real one.
+    const { randomBytes, randomUUID } = await import("node:crypto");
+    const loginEmail = email || `offline-${randomUUID()}@offline.onevillage.site`;
+    const neighborhood = str(b.neighborhoodId, 80);
+    const { data: created, error: createError } = await db.auth.admin.createUser({
+      email: loginEmail,
+      password: randomBytes(24).toString("base64url"),
+      email_confirm: true,
+      user_metadata: { full_name: fullName, phone, role: "provider", city, neighborhood },
+      app_metadata: { created_by_admin: true, created_by: adminId(res), offline: !email },
+    });
+    if (createError) {
+      const taken = /already|registered|exists/i.test(createError.message);
+      return res.status(taken ? 409 : 500).json({ error: taken ? "Un compte existe déjà avec cet e-mail." : createError.message });
+    }
+    const id = created.user.id;
+
+    try {
+      // handle_new_user created the profile from the metadata; complete it.
+      must(await db.from("profiles").update({
+        full_name: fullName,
+        phone,
+        whatsapp_number: str(b.whatsapp, 30) || phone,
+        role: "provider",
+        role_confirmed: true,
+        city,
+        neighborhood: neighborhood || null,
+      }).eq("id", id));
+      const verified = b.verified !== false;
+      must(await db.from("service_providers").insert({
+        user_id: id,
+        business_name: str(b.businessName, 120) || fullName,
+        description_fr: descriptionFR,
+        description_en: str(b.descriptionEN, 2000) || descriptionFR,
+        address_text: str(b.address, 200) || [neighborhood, city].filter(Boolean).join(", "),
+        city,
+        neighborhood_id: neighborhood || null,
+        is_verified: verified,
+        verification_status: verified ? "approved" : "pending",
+        id_card_number: str(b.idCardNumber, 40) || null,
+        has_fixed_pricing: rate > 0,
+        base_price: rate > 0 ? rate : null,
+        currency: "XAF",
+        rate_unit: str(b.rateUnit, 20) || "jour",
+        languages: Array.isArray(b.languages) && b.languages.length ? b.languages.map((l: any) => String(l).slice(0, 20)) : ["FR"],
+      }));
+      must(await db.from("provider_services").insert({
+        provider_id: id,
+        category_id: category.id,
+        subcategory: str(b.subcategory, 120) || null,
+      }));
+    } catch (err) {
+      // Never leave a half-made account behind; the cascade removes the profile and listing.
+      await db.auth.admin.deleteUser(id).catch(() => {});
+      throw err;
+    }
+    res.locals.auditTarget = id;
+    res.status(201).json({ id, loginEmail: email || null });
+  }));
+
+  // Signed upload slot so the admin can store photos in the new provider's own folder (storage RLS
+  // only lets users write to their own folder).
+  r.post("/uploads", route(async (req, res) => {
+    const { userId, bucket, kind } = req.body || {};
+    if (!["provider-media", "id-verification"].includes(bucket)) return res.status(400).json({ error: "Bucket invalide." });
+    if (!/^[0-9a-f-]{36}$/i.test(String(userId)) || !/^[a-z_]{2,20}$/.test(String(kind))) return res.status(400).json({ error: "Paramètres invalides." });
+    const path = `${userId}/${kind}-${Date.now()}.jpg`;
+    const { data, error } = await service().storage.from(bucket).createSignedUploadUrl(path);
+    if (error) throw error;
+    const publicUrl = bucket === "provider-media" ? service().storage.from(bucket).getPublicUrl(path).data.publicUrl : null;
+    res.json({ path, token: data.token, publicUrl });
+  }));
+
+  r.post("/providers/:id/media", route(async (req, res) => {
+    const { id } = req.params;
+    const b = req.body || {};
+    const own = (v: any) => typeof v === "string" && v.startsWith(`${id}/`);
+    const ownPublic = (v: any) => typeof v === "string" && v.includes(`/provider-media/${id}/`);
+    const sp: Record<string, any> = {};
+    if (ownPublic(b.bannerUrl)) sp.banner_url = b.bannerUrl;
+    if (own(b.idCardFrontPath)) sp.id_card_front_url = b.idCardFrontPath;
+    if (own(b.idCardBackPath)) sp.id_card_back_url = b.idCardBackPath;
+    if (Object.keys(sp).length) must(await service().from("service_providers").update(sp).eq("user_id", id));
+    if (ownPublic(b.avatarUrl)) must(await service().from("profiles").update({ avatar_url: b.avatarUrl }).eq("id", id));
+    res.json({ success: true });
+  }));
+
+  // --- Audit log --------------------------------------------------------------------------------
+  r.get("/audit", route(async (_req, res) => {
+    const db = service();
+    const { data, error } = await db.from("admin_audit_log").select("*").order("created_at", { ascending: false }).limit(300);
+    if (error) return res.status(503).json({ error: "Journal indisponible : appliquez la migration 20261218000000_admin_audit_log.sql dans Supabase." });
+    const who = await names(db, (data || []).map((x: any) => x.admin_id));
+    res.json((data || []).map((x: any) => ({ ...x, adminName: who.get(x.admin_id)?.full_name || "—" })));
   }));
 
   return r;

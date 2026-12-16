@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
-import { Bell, Building2, Loader2, Megaphone, Trash2 } from "lucide-react";
+import { Bell, Building2, History, Loader2, Megaphone, Trash2 } from "lucide-react";
 import { adminAuth } from "../lib/supabase.ts";
+import { downloadCsv, ui } from "./adminUi.tsx";
 
 const card = "bg-white border border-amber-100 rounded-3xl p-5 sm:p-6 shadow-sm space-y-4";
 const heading = "font-black text-amber-950 text-sm uppercase flex items-center gap-2";
@@ -16,7 +17,7 @@ export function AdminContentTab({ search }: { search: string }) {
   useEffect(() => { load(); }, []);
 
   const act = async (path: string, init: RequestInit, confirmText?: string) => {
-    if (confirmText && !window.confirm(confirmText)) return;
+    if (confirmText && !(await ui.confirm(confirmText, { danger: true }))) return;
     setError("");
     try {
       await adminAuth.api(path, init);
@@ -91,7 +92,7 @@ export function AdminBroadcastTab() {
 
   const send = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!window.confirm(`Envoyer cette notification à ${city.trim() ? `tous les abonnés de ${city.trim()}` : "TOUS les abonnés"} ?`)) return;
+    if (!(await ui.confirm(`Envoyer cette notification à ${city.trim() ? `tous les abonnés de ${city.trim()}` : "TOUS les abonnés"} ?`, { confirmLabel: "Envoyer" }))) return;
     setBusy(true);
     setResult("");
     try {
@@ -116,5 +117,69 @@ export function AdminBroadcastTab() {
       <button disabled={busy} className="rounded-xl bg-[#E8A317] hover:bg-[#F2B840] text-amber-950 text-sm font-semibold px-5 py-3 cursor-pointer disabled:opacity-50">{busy ? "Envoi…" : "Envoyer"}</button>
       {result && <p role="status" className="text-sm text-amber-950">{result}</p>}
     </form>
+  );
+}
+
+// Readable names for the audit log's "METHOD /path" actions.
+const ACTION_LABELS: Array<[RegExp, string]> = [
+  [/^POST \/providers$/, "Prestataire hors ligne créé"],
+  [/^POST \/providers\/[^/]+\/media$/, "Photos du prestataire ajoutées"],
+  [/^POST \/providers\/[^/]+\/edit$/, "Fiche prestataire modifiée"],
+  [/^POST \/uploads$/, "Envoi de fichier"],
+  [/^POST \/accounts\/[^/]+\/suspend$/, "Suspension / réactivation"],
+  [/^POST \/accounts\/[^/]+\/role$/, "Changement de rôle"],
+  [/^DELETE \/accounts\//, "Compte supprimé"],
+  [/^POST \/categories\/merge$/, "Fusion de métiers"],
+  [/^POST \/categories$/, "Métier créé"],
+  [/^POST \/bookings\//, "Réservation forcée"],
+  [/^DELETE \/reviews\//, "Avis supprimé"],
+  [/^POST \/community-ads\//, "Statut d'annonce modifié"],
+  [/^DELETE \/community-ads\//, "Annonce supprimée"],
+  [/^DELETE \/companies\//, "Entreprise supprimée"],
+  [/^POST \/promoted-ads\//, "Publicité modérée"],
+];
+const actionLabel = (a: string) => ACTION_LABELS.find(([re]) => re.test(a))?.[1] || a;
+
+// Who did what, newest first. Reads admin_audit_log (see 20261218000000_admin_audit_log.sql).
+export function AdminAuditTab({ search }: { search: string }) {
+  const [rows, setRows] = useState<any[] | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    adminAuth.api("/audit").then(setRows).catch((e) => setError(e.message));
+  }, []);
+  const q = search.trim().toLowerCase();
+  const shown = (rows || []).filter((r) => !q || `${r.adminName} ${r.action} ${actionLabel(r.action)} ${r.target || ""} ${JSON.stringify(r.details)}`.toLowerCase().includes(q));
+  const time = (d: string) => new Date(d).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" });
+
+  return (
+    <div className={card}>
+      <div className="flex items-center justify-between gap-3">
+        <h3 className={heading}><History className="w-4 h-4" /> Journal des actions</h3>
+        {rows && rows.length > 0 && (
+          <button
+            className={`${small} border-amber-200 text-amber-900 hover:bg-amber-50`}
+            onClick={() => downloadCsv("journal-admin", shown.map((r) => ({ date: r.created_at, admin: r.adminName, action: actionLabel(r.action), cible: r.target || "", details: JSON.stringify(r.details) })))}
+          >
+            Exporter CSV
+          </button>
+        )}
+      </div>
+      <p className="text-[11px] text-amber-800/70">Chaque modification faite depuis cette console est enregistrée (300 dernières).</p>
+      {error && <p role="alert" className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-2xl px-4 py-3">{error}</p>}
+      {!rows && !error && <div className="py-10 flex justify-center text-amber-800"><Loader2 className="w-5 h-5 animate-spin" /></div>}
+      {rows && shown.length === 0 && <p className="text-sm text-amber-800/70 py-6 text-center">Aucune action enregistrée.</p>}
+      <ol className="divide-y divide-amber-50">
+        {shown.map((r) => (
+          <li key={r.id} className="py-3 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-4">
+            <span className="text-[11px] font-mono text-amber-800/70 sm:w-32 shrink-0">{time(r.created_at)}</span>
+            <span className="text-sm font-bold text-amber-950 flex-1 min-w-0">
+              {actionLabel(r.action)}
+              {r.target && <span className="ml-2 text-[10px] font-mono font-normal text-amber-800/60 break-all">{r.target}</span>}
+            </span>
+            <span className="text-xs text-amber-800 shrink-0">{r.adminName}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
   );
 }

@@ -454,6 +454,16 @@ export const adminAuth = {
     if (!res.ok) throw new Error(body.error || `Erreur ${res.status}`);
     return body;
   },
+
+  // Stores a photo in another user's folder through a signed upload slot from the server (storage
+  // RLS would refuse a direct upload by the admin). Returns the path and, for public media, its URL.
+  async uploadFor(userId: string, bucket: "provider-media" | "id-verification", kind: string, file: File): Promise<{ path: string; publicUrl: string | null }> {
+    const slot = await adminAuth.api("/uploads", { method: "POST", body: JSON.stringify({ userId, bucket, kind }) });
+    const blob = await (await fetch(await mockSupabase.compressAndUpload(file, bucket))).blob();
+    const { error } = await requireClient().storage.from(bucket).uploadToSignedUrl(slot.path, slot.token, blob, { contentType: "image/jpeg" });
+    if (error) throw error;
+    return { path: slot.path, publicUrl: slot.publicUrl };
+  },
 };
 
 export const supabaseService = {

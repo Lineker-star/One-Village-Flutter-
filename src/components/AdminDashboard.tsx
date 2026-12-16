@@ -29,8 +29,16 @@ import {
   UserCheck,
   Download,
   Bell,
+  History,
+  UserPlus,
+  Menu,
+  ClipboardList,
+  TrendingUp,
+  ArrowRight,
 } from "lucide-react";
-import { AdminBroadcastTab, AdminContentTab } from "./AdminContentTabs.tsx";
+import { AdminAuditTab, AdminBroadcastTab, AdminContentTab } from "./AdminContentTabs.tsx";
+import AdminAddProvider from "./AdminAddProvider.tsx";
+import { downloadCsv, ui } from "./adminUi.tsx";
 import { adminAuth, supabaseService } from "../lib/supabase.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 
@@ -42,7 +50,7 @@ interface AdminDashboardProps {
   currentUser: any;
 }
 
-type AdminTab = "overview" | "directory" | "accounts" | "categories" | "category_suggestions" | "bookings" | "moderation" | "id_approvals" | "promoted_ads" | "job_postings" | "professional_profiles" | "content" | "broadcast";
+type AdminTab = "overview" | "directory" | "accounts" | "categories" | "category_suggestions" | "bookings" | "moderation" | "id_approvals" | "promoted_ads" | "job_postings" | "professional_profiles" | "content" | "broadcast" | "audit";
 
 // Item 3: donut/bar chart colors — status semantics (amber=pending, forest green=approved,
 // terracotta-red=rejected) plus a general rotating palette for multi-series bar charts.
@@ -112,6 +120,10 @@ export default function AdminDashboard({
   const [loading, setLoading] = useState<Record<string, boolean>>({});
   const [loadError, setLoadError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
+  const [stats, setStats] = useState<Record<string, number | null> | null>(null);
+  const [showAddProvider, setShowAddProvider] = useState(false);
+  const [accountRole, setAccountRole] = useState<"all" | "provider" | "client" | "admin" | "suspended" | "offline">("all");
+  const [navOpen, setNavOpen] = useState(false);
   
   // Forms states
   const [newCatNameFR, setNewCatNameFR] = useState("");
@@ -188,6 +200,20 @@ export default function AdminDashboard({
   useEffect(() => {
     fetchData();
   }, [activeTab]);
+
+  const loadStats = () => adminAuth.api("/stats").then(setStats).catch(() => {});
+  useEffect(() => {
+    loadStats();
+    const interval = setInterval(loadStats, 60000);
+    return () => clearInterval(interval);
+  }, []);
+
+  const goTo = (tab: AdminTab) => {
+    setActiveTab(tab);
+    setSearchQuery("");
+    setNavOpen(false);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
 
   // Item 3: lightweight auto-refresh for the Overview tab while it's open — a simple interval, not
   // a realtime subscription, per the task's explicit ask to keep this tab lightweight.
@@ -303,7 +329,7 @@ export default function AdminDashboard({
       setJobPostingsAdmin((prev) => prev.map((j) => (j.id === jobId ? { ...j, status: nextStatus } : j)));
       setJobDetail((prev: any) => (prev ? { ...prev, status: nextStatus } : prev));
     } catch (err: any) {
-      alert(lang === "fr" ? `Erreur : ${err?.message || err}` : `Error: ${err?.message || err}`);
+      ui.error(err);
     } finally {
       setJobActionBusy(false);
     }
@@ -311,7 +337,7 @@ export default function AdminDashboard({
 
   const handleAdminDeleteJob = async (jobId: string) => {
     const confirmMsg = lang === "fr" ? "Supprimer définitivement cette offre d'emploi ?" : "Permanently delete this job posting?";
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await ui.confirm(confirmMsg, { danger: true, confirmLabel: "Supprimer" }))) return;
     setJobActionBusy(true);
     try {
       await supabaseService.deleteJobPosting(jobId);
@@ -319,7 +345,7 @@ export default function AdminDashboard({
       setSelectedJobId(null);
       setJobDetail(null);
     } catch (err: any) {
-      alert(lang === "fr" ? `Erreur : ${err?.message || err}` : `Error: ${err?.message || err}`);
+      ui.error(err);
     } finally {
       setJobActionBusy(false);
     }
@@ -365,7 +391,7 @@ export default function AdminDashboard({
     const confirmMsg = lang === "fr"
       ? "Supprimer définitivement ce profil professionnel ?"
       : "Permanently delete this professional profile?";
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await ui.confirm(confirmMsg, { danger: true, confirmLabel: "Supprimer" }))) return;
     setProfActionBusy(true);
     try {
       await supabaseService.deleteProfessionalProfile(userId);
@@ -373,7 +399,7 @@ export default function AdminDashboard({
       setSelectedProfUserId(null);
       setProfDetail(null);
     } catch (err: any) {
-      alert(lang === "fr" ? `Erreur : ${err?.message || err}` : `Error: ${err?.message || err}`);
+      ui.error(err);
     } finally {
       setProfActionBusy(false);
     }
@@ -390,6 +416,15 @@ export default function AdminDashboard({
     });
   }, [professionalProfilesAdmin, profFilterAvailability, searchQuery]);
 
+  const visibleAccounts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return accounts.filter((a) => {
+      if (accountRole === "suspended" ? !a.isSuspended : accountRole === "offline" ? !a.createdByAdmin : accountRole !== "all" && a.role !== accountRole) return false;
+      if (!q) return true;
+      return `${a.fullName || ""} ${a.phone || ""} ${a.email || ""} ${a.city || ""} ${a.provider?.businessName || ""} ${a.id}`.toLowerCase().includes(q);
+    });
+  }, [accounts, accountRole, searchQuery]);
+
   // Every write goes through the admin API; failures are shown, never swallowed.
   const attempt = async (work: () => Promise<any>): Promise<boolean> => {
     try {
@@ -397,7 +432,7 @@ export default function AdminDashboard({
       return true;
     } catch (err: any) {
       console.error("Admin action failed:", err);
-      alert(`${lang === "fr" ? "Échec" : "Failed"} : ${err?.message || err}`);
+      ui.error(err);
       return false;
     }
   };
@@ -405,21 +440,32 @@ export default function AdminDashboard({
 
   // Account operations
   const handleToggleSuspension = async (userId: string, isSuspended: boolean) => {
-    if (!isSuspended && !window.confirm("Suspendre ce compte ? La personne ne pourra plus se connecter et sa fiche sera masquée.")) return;
-    if (await attempt(() => post(`/accounts/${userId}/suspend`, { suspend: !isSuspended }))) fetchData();
+    if (!isSuspended && !(await ui.confirm("Suspendre ce compte ?", { body: "La personne ne pourra plus se connecter et sa fiche sera masquée.", danger: true, confirmLabel: "Suspendre" }))) return;
+    if (await attempt(() => post(`/accounts/${userId}/suspend`, { suspend: !isSuspended }))) {
+      ui.toast(isSuspended ? "Compte réactivé." : "Compte suspendu.");
+      fetchData();
+      loadStats();
+    }
   };
 
   const handleSetRole = async (acc: any, role: "admin" | "client" | "provider") => {
     const message = role === "admin"
       ? `Donner TOUS les droits d'administration à ${acc.fullName || acc.email} ?`
       : `Retirer les droits d'administration de ${acc.fullName || acc.email} ?`;
-    if (!window.confirm(message)) return;
-    if (await attempt(() => post(`/accounts/${acc.id}/role`, { role }))) fetchData();
+    if (!(await ui.confirm(message, { danger: role === "admin", confirmLabel: "Confirmer" }))) return;
+    if (await attempt(() => post(`/accounts/${acc.id}/role`, { role }))) {
+      ui.toast("Rôle mis à jour.");
+      fetchData();
+    }
   };
 
   const handleDeleteAccount = async (acc: any) => {
-    if (!window.confirm(`Supprimer DÉFINITIVEMENT ${acc.fullName || acc.email} ? Son compte, sa fiche, ses réservations et ses messages seront effacés. Cette action est irréversible.`)) return;
-    if (await attempt(() => adminAuth.api(`/accounts/${acc.id}`, { method: "DELETE" }))) fetchData();
+    if (!(await ui.confirm(`Supprimer définitivement ${acc.fullName || acc.email || "ce compte"} ?`, { body: "Son compte, sa fiche, ses réservations et ses messages seront effacés. Cette action est irréversible.", danger: true, confirmLabel: "Supprimer" }))) return;
+    if (await attempt(() => adminAuth.api(`/accounts/${acc.id}`, { method: "DELETE" }))) {
+      ui.toast("Compte supprimé.");
+      fetchData();
+      loadStats();
+    }
   };
 
   const handleStartEdit = (acc: any) => {
@@ -451,6 +497,7 @@ export default function AdminDashboard({
       verified: editVerified,
     }));
     if (ok) {
+      ui.toast("Fiche enregistrée.");
       setEditingProvider(null);
       fetchData();
     }
@@ -494,7 +541,7 @@ export default function AdminDashboard({
       setMergeError("La catégorie cible doit être différente de la source.");
       return;
     }
-    if (!window.confirm(`Êtes-vous sûr de vouloir fusionner ${sourceSlug} vers ${targetSlug} ? Tous les prestataires seront ré-assignés.`)) {
+    if (!(await ui.confirm(`Fusionner ${sourceSlug} dans ${targetSlug} ?`, { body: "Tous les prestataires, réservations, annonces et offres seront ré-assignés, puis le métier source sera supprimé.", danger: true, confirmLabel: "Fusionner" }))) {
       return;
     }
 
@@ -510,13 +557,19 @@ export default function AdminDashboard({
 
   // Booking operations
   const handleForceBookingStatus = async (bookingId: string, action: "complete" | "cancel") => {
-    if (!window.confirm(`${action === "complete" ? "Terminer de force" : "Annuler de force"} cette réservation ?`)) return;
-    if (await attempt(() => post(`/bookings/${bookingId}/force-action`, { action }))) fetchData();
+    if (!(await ui.confirm(`${action === "complete" ? "Terminer de force" : "Annuler de force"} cette réservation ?`, { danger: action === "cancel" }))) return;
+    if (await attempt(() => post(`/bookings/${bookingId}/force-action`, { action }))) {
+      ui.toast(action === "complete" ? "Réservation terminée." : "Réservation annulée.");
+      fetchData();
+    }
   };
 
   const handleDeleteReview = async (reviewId: string) => {
-    if (!window.confirm("Supprimer définitivement cet avis ?")) return;
-    if (await attempt(() => adminAuth.api(`/reviews/${reviewId}`, { method: "DELETE" }))) fetchData();
+    if (!(await ui.confirm("Supprimer définitivement cet avis ?", { body: "La note moyenne du prestataire sera recalculée.", danger: true, confirmLabel: "Supprimer" }))) return;
+    if (await attempt(() => adminAuth.api(`/reviews/${reviewId}`, { method: "DELETE" }))) {
+      ui.toast("Avis supprimé.");
+      fetchData();
+    }
   };
 
   // ID Approval operations — writes directly to service_providers.verification_status/is_verified
@@ -526,9 +579,12 @@ export default function AdminDashboard({
     try {
       await supabaseService.verifyProvider(providerId, true);
       setPendingProviders(prev => prev.filter(p => p.id !== providerId));
-      if (activeTab === "accounts") fetchData();
+      ui.toast("Prestataire approuvé et publié.");
+      loadStats();
+      if (activeTab === "accounts" || activeTab === "directory") fetchData();
     } catch (err) {
       console.error("Error approving provider:", err);
+      ui.error(err);
     }
   };
 
@@ -536,9 +592,12 @@ export default function AdminDashboard({
     try {
       await supabaseService.verifyProvider(providerId, false, reason);
       setPendingProviders(prev => prev.filter(p => p.id !== providerId));
-      if (activeTab === "accounts") fetchData();
+      ui.toast("Dossier rejeté.", "info");
+      loadStats();
+      if (activeTab === "accounts" || activeTab === "directory") fetchData();
     } catch (err) {
       console.error("Error rejecting provider:", err);
+      ui.error(err);
     }
   };
 
@@ -548,7 +607,7 @@ export default function AdminDashboard({
     const confirmMsg = approve
       ? (lang === "fr" ? `Créer la catégorie "${suggestion.categoryName}" et l'attribuer au prestataire ?` : `Create category "${suggestion.categoryName}" and assign it to the provider?`)
       : (lang === "fr" ? "Rejeter cette suggestion de catégorie ?" : "Reject this category suggestion?");
-    if (!window.confirm(confirmMsg)) return;
+    if (!(await ui.confirm(confirmMsg, { danger: !approve, confirmLabel: approve ? "Créer" : "Rejeter" }))) return;
 
     try {
       await supabaseService.reviewCategorySuggestion(suggestion.id, approve, {
@@ -556,6 +615,8 @@ export default function AdminDashboard({
         providerId: suggestion.providerId,
       });
       setCategorySuggestions(prev => prev.filter(s => s.id !== suggestion.id));
+      ui.toast(approve ? "Métier créé." : "Suggestion rejetée.", approve ? "success" : "info");
+      loadStats();
       if (activeTab === "accounts") fetchData();
     } catch (err: any) {
       // Surfaces the real Postgrest/Supabase error (which step failed + message/code/details/hint —
@@ -563,91 +624,150 @@ export default function AdminDashboard({
       // hides what actually broke.
       console.error("Error reviewing category suggestion:", err);
       const detail = err?.message || String(err);
-      alert(
-        lang === "fr"
-          ? `Erreur lors du traitement de la suggestion : ${detail}`
-          : `Error processing the suggestion: ${detail}`
-      );
+      ui.toast(`Erreur lors du traitement de la suggestion : ${detail}`, "error");
     }
   };
 
   const handleModerateAd = async (adId: string, action: "approve" | "reject") => {
     let reason = "";
     if (action === "reject") {
-      const input = prompt(lang === "fr" ? "Raison du rejet de la publicité ?" : "Reason for ad campaign rejection?");
+      const input = await ui.prompt("Rejeter cette publicité", { body: "Raison communiquée à l'annonceur.", required: false, placeholder: "Le contenu ne respecte pas nos critères d'approbation.", danger: true, confirmLabel: "Rejeter" });
       if (input === null) return; // cancelled
       reason = input || "Le contenu de la publicité ne respecte pas nos critères d'approbation.";
     } else {
-      if (!window.confirm(lang === "fr" ? "Avez-vous vérifié la réception du paiement ? Approuver met cette publicité en ligne." : "Have you checked the payment arrived? Approving puts this ad live.")) return;
+      if (!(await ui.confirm("Mettre cette publicité en ligne ?", { body: "Vérifiez d'abord la réception du paiement.", confirmLabel: "Approuver" }))) return;
     }
 
     try {
       await post(`/promoted-ads/${adId}/moderate`, { action, reason });
+      ui.toast(action === "approve" ? "Publicité en ligne." : "Publicité rejetée.", action === "approve" ? "success" : "info");
       fetchData();
+      loadStats();
     } catch (err: any) {
-      alert(`Échec : ${err?.message || err}`);
+      ui.error(err);
     }
   };
 
-  return (
-    <div className="space-y-6">
-      
-      {/* Admin Title / Hero banner */}
-      <div className="bg-gradient-to-br from-[#11211A] via-[#9A3B1F] to-[#11211A] text-amber-50 rounded-3xl p-6 sm:p-8 border border-[#9A3B1F]/40 shadow-md space-y-4 relative overflow-hidden">
-        <div className="absolute top-0 right-0 w-32 h-32 bg-[#E8A317]/15 rounded-full blur-3xl -mr-10 -mt-10 pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-28 h-28 bg-[#3C8562]/15 rounded-full blur-3xl -ml-10 -mb-10 pointer-events-none" />
-        <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 relative z-10">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2">
-              <ShieldAlert className="w-6 h-6 text-[#F2B840]" />
-              <h2 className="text-lg font-black uppercase tracking-wider text-[#F2B840]">
-                {lang === "fr" ? "Console de supervision — Cameroun" : "Supervision console — Cameroon"}
-              </h2>
-            </div>
-            <p className="text-xs font-serif text-amber-100/90 max-w-2xl">
-              {lang === "fr"
-                ? "Comptes, prestataires, réservations, avis, annonces, emplois, métiers, publicités et notifications."
-                : "Accounts, providers, bookings, reviews, requests, jobs, trades, ads and notifications."}
-            </p>
-          </div>
+  // Navigation, grouped by job; badges show what is waiting.
+  const badge = (k: string) => (stats && typeof stats[k] === "number" ? (stats[k] as number) : 0);
+  const NAV: Array<{ group: string; items: Array<{ id: AdminTab; label: string; icon: any; badge?: number }> }> = [
+    { group: "Pilotage", items: [
+      { id: "overview", label: "Vue d'ensemble", icon: LayoutDashboard },
+      { id: "audit", label: "Journal", icon: History },
+    ] },
+    { group: "À traiter", items: [
+      { id: "id_approvals", label: "Vérifications", icon: ShieldCheck, badge: badge("pendingIds") },
+      { id: "category_suggestions", label: "Suggestions de métiers", icon: Sparkles, badge: badge("suggestions") },
+      { id: "promoted_ads", label: "Publicités", icon: Megaphone, badge: badge("adsToCheck") },
+      { id: "moderation", label: "Avis", icon: AlertTriangle },
+    ] },
+    { group: "Communauté", items: [
+      { id: "accounts", label: "Comptes", icon: Users },
+      { id: "directory", label: "Prestataires", icon: Table2 },
+      { id: "bookings", label: "Réservations", icon: BookOpen },
+      { id: "job_postings", label: "Offres d'emploi", icon: Briefcase },
+      { id: "professional_profiles", label: "Profils pros", icon: UserCheck },
+      { id: "content", label: "Annonces & entreprises", icon: ClipboardList },
+    ] },
+    { group: "Plateforme", items: [
+      { id: "categories", label: "Métiers & fusion", icon: FolderTree },
+      { id: "broadcast", label: "Notifications", icon: Bell },
+    ] },
+  ];
+  const current = NAV.flatMap((g) => g.items).find((i) => i.id === activeTab)!;
+  const todo = badge("pendingIds") + badge("suggestions") + badge("adsToCheck");
 
+  const navList = (
+    <nav className="space-y-5" aria-label="Sections de l'administration">
+      {NAV.map((g) => (
+        <div key={g.group}>
+          <p className="px-3 mb-1.5 text-[10px] font-black uppercase tracking-[0.18em] text-amber-800/50">{g.group}</p>
+          <ul className="space-y-0.5">
+            {g.items.map((item) => {
+              const Icon = item.icon;
+              const active = activeTab === item.id;
+              return (
+                <li key={item.id}>
+                  <button
+                    onClick={() => goTo(item.id)}
+                    aria-current={active ? "page" : undefined}
+                    className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-sm font-bold transition-colors cursor-pointer ${
+                      active ? "bg-[#11211A] text-white shadow-sm" : "text-amber-950/80 hover:bg-amber-100/70"
+                    }`}
+                  >
+                    <Icon className={`w-4 h-4 shrink-0 ${active ? "text-[#F2B840]" : "text-amber-700"}`} />
+                    <span className="flex-1 text-left truncate">{item.label}</span>
+                    {!!item.badge && (
+                      <span className={`min-w-[20px] h-5 px-1.5 rounded-full text-[10px] font-black flex items-center justify-center ${active ? "bg-[#F2B840] text-[#11211A]" : "bg-orange-600 text-white"}`}>
+                        {item.badge > 99 ? "99+" : item.badge}
+                      </span>
+                    )}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
         </div>
-      </div>
+      ))}
+    </nav>
+  );
 
-      {/* Tabs navigation menu */}
-      <div className="flex overflow-x-auto gap-1 bg-amber-50/50 p-1 border border-amber-100 rounded-2xl">
-        {[
-          { id: "overview", labelFr: "Vue d'Ensemble", labelEn: "Overview", icon: LayoutDashboard },
-          { id: "directory", labelFr: "Répertoire des Services", labelEn: "Services Directory", icon: Table2 },
-          { id: "job_postings", labelFr: "Offres d'Emploi", labelEn: "Job Postings", icon: Briefcase },
-          { id: "professional_profiles", labelFr: "Profils Professionnels", labelEn: "Professional Profiles", icon: UserCheck },
-          { id: "id_approvals", labelFr: "Pièces d'Identité", labelEn: "ID Approvals", icon: ShieldCheck },
-          { id: "accounts", labelFr: "Comptes Utilisateurs", labelEn: "User Accounts", icon: Users },
-          { id: "categories", labelFr: "Métiers & Fusion", labelEn: "Categories & Merge", icon: FolderTree },
-          { id: "category_suggestions", labelFr: "Suggestions de Métiers", labelEn: "Category Suggestions", icon: Sparkles },
-          { id: "bookings", labelFr: "Réservations", labelEn: "Bookings", icon: BookOpen },
-          { id: "moderation", labelFr: "Avis", labelEn: "Reviews", icon: AlertTriangle },
-          { id: "promoted_ads", labelFr: "Sponsoring & Pubs", labelEn: "Sponsored Ads", icon: Megaphone },
-          { id: "content", labelFr: "Annonces & Entreprises", labelEn: "Requests & Companies", icon: Table2 },
-          { id: "broadcast", labelFr: "Notifications", labelEn: "Notifications", icon: Bell },
-        ].map((tab) => {
-          const Icon = tab.icon;
-          const isActive = activeTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as AdminTab)}
-              className={`flex items-center gap-2 px-4 py-3 rounded-xl text-xs font-black uppercase tracking-wider cursor-pointer transition-colors whitespace-nowrap ${
-                isActive
-                  ? "bg-[#E8A317] text-[#11211A] shadow-sm"
-                  : "text-amber-900 hover:bg-amber-100/60"
-              }`}
-            >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span>{lang === "fr" ? tab.labelFr : tab.labelEn}</span>
-            </button>
-          );
-        })}
+  return (
+    <div className="lg:flex lg:gap-6 lg:items-start">
+      {/* Sidebar (desktop) */}
+      <aside className="hidden lg:block w-60 shrink-0 sticky top-20 bg-white border border-amber-100 rounded-3xl p-3 shadow-sm max-h-[calc(100vh-6rem)] overflow-y-auto">
+        <button
+          onClick={() => setShowAddProvider(true)}
+          className="w-full mb-4 flex items-center justify-center gap-2 bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-sm py-2.5 rounded-xl transition-colors cursor-pointer"
+        >
+          <UserPlus className="w-4 h-4" /> Ajouter un prestataire
+        </button>
+        {navList}
+      </aside>
+
+      {/* Drawer (mobile & tablet) */}
+      {navOpen && (
+        <div className="lg:hidden fixed inset-0 z-[80] bg-black/40" onClick={() => setNavOpen(false)}>
+          <div className="absolute inset-y-0 left-0 w-72 max-w-[85vw] bg-[#FBF8F1] p-4 overflow-y-auto shadow-2xl" onClick={(e) => e.stopPropagation()}>
+            <div className="flex items-center justify-between mb-4">
+              <p className="font-serif font-bold text-amber-950">Administration</p>
+              <button onClick={() => setNavOpen(false)} className="p-2 rounded-lg hover:bg-amber-100" aria-label="Fermer le menu"><X className="w-5 h-5" /></button>
+            </div>
+            {navList}
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 min-w-0 space-y-5">
+      {/* Section header */}
+      <div className="flex items-center gap-3">
+        <button
+          onClick={() => setNavOpen(true)}
+          className="lg:hidden relative p-2.5 rounded-xl bg-white border border-amber-200 text-amber-950 cursor-pointer"
+          aria-label="Ouvrir le menu"
+        >
+          <Menu className="w-5 h-5" />
+          {todo > 0 && <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-orange-600 text-white text-[9px] font-black flex items-center justify-center">{todo > 9 ? "9+" : todo}</span>}
+        </button>
+        <div className="flex-1 min-w-0">
+          <p className="text-[10px] font-black uppercase tracking-[0.18em] text-amber-700">Console d'administration</p>
+          <h2 className="font-serif font-bold text-xl sm:text-2xl text-amber-950 truncate">{current.label}</h2>
+        </div>
+        <button
+          onClick={() => { fetchData(); loadStats(); }}
+          className="p-2.5 rounded-xl bg-white border border-amber-200 text-amber-900 hover:bg-amber-50 cursor-pointer"
+          aria-label="Actualiser"
+          title="Actualiser"
+        >
+          <RefreshCw className={`w-4 h-4 ${loading[activeTab] ? "animate-spin" : ""}`} />
+        </button>
+        <button
+          onClick={() => setShowAddProvider(true)}
+          className="lg:hidden p-2.5 rounded-xl bg-[#E8A317] text-[#11211A] cursor-pointer"
+          aria-label="Ajouter un prestataire"
+        >
+          <UserPlus className="w-4 h-4" />
+        </button>
       </div>
 
       {/* SEARCH BAR / GLOBAL FILTER (except for tabs with their own filter UI) */}
@@ -669,10 +789,52 @@ export default function AdminDashboard({
       {/* TAB CONTENTS */}
       {activeTab === "content" && <AdminContentTab search={searchQuery} />}
       {activeTab === "broadcast" && <AdminBroadcastTab />}
+      {activeTab === "audit" && <AdminAuditTab search={searchQuery} />}
 
       {/* 0. VUE D'ENSEMBLE / OVERVIEW (Item 3) */}
       {activeTab === "overview" && (
         <motion.div key="overview" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} className="space-y-6">
+          <div className="grid grid-cols-2 xl:grid-cols-4 gap-3">
+            {[
+              { label: "Membres", value: stats?.users, sub: stats?.newUsers != null ? `+${stats.newUsers} cette semaine` : "", icon: Users, tone: "bg-[#11211A] text-white", go: "accounts" as AdminTab },
+              { label: "Prestataires publiés", value: stats?.approved, sub: stats?.providers != null ? `${stats.providers} compte${stats.providers === 1 ? "" : "s"} prestataire${stats.providers === 1 ? "" : "s"}` : "", icon: ShieldCheck, tone: "bg-white text-amber-950", go: "directory" as AdminTab },
+              { label: "Réservations en cours", value: stats?.bookingsOpen, sub: stats?.bookingsDone != null ? `${stats.bookingsDone} terminée${stats.bookingsDone === 1 ? "" : "s"}` : "", icon: BookOpen, tone: "bg-white text-amber-950", go: "bookings" as AdminTab },
+              { label: "Annonces ouvertes", value: stats?.openRequests, sub: stats?.jobsOpen != null ? `${stats.jobsOpen} offres d'emploi` : "", icon: TrendingUp, tone: "bg-white text-amber-950", go: "content" as AdminTab },
+            ].map((k) => {
+              const Icon = k.icon;
+              return (
+                <button key={k.label} onClick={() => goTo(k.go)} className={`${k.tone} text-left rounded-2xl p-4 border border-amber-100 shadow-sm hover:-translate-y-0.5 transition-transform cursor-pointer`}>
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-black uppercase tracking-wider opacity-70">{k.label}</span>
+                    <Icon className="w-4 h-4 opacity-60" />
+                  </div>
+                  <p className="font-serif font-bold text-3xl mt-2 tabular-nums">{k.value ?? "—"}</p>
+                  <p className="text-[11px] opacity-70 mt-0.5 truncate">{k.sub}</p>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="bg-white border border-amber-100 rounded-3xl p-5 shadow-sm">
+            <div className="flex items-center justify-between mb-3">
+              <h3 className="font-black text-amber-950 text-sm uppercase flex items-center gap-2"><ClipboardList className="w-4 h-4" /> À traiter</h3>
+              <span className="text-[11px] text-amber-800/70">{todo === 0 ? "Tout est à jour" : `${todo} élément${todo > 1 ? "s" : ""}`}</span>
+            </div>
+            <div className="grid sm:grid-cols-3 gap-2">
+              {[
+                { label: "Pièces d'identité à vérifier", n: badge("pendingIds"), go: "id_approvals" as AdminTab },
+                { label: "Métiers suggérés", n: badge("suggestions"), go: "category_suggestions" as AdminTab },
+                { label: "Publicités à valider", n: badge("adsToCheck"), go: "promoted_ads" as AdminTab },
+              ].map((t) => (
+                <button key={t.label} onClick={() => goTo(t.go)} className={`flex items-center gap-3 p-3 rounded-xl border text-left cursor-pointer transition-colors ${t.n ? "border-orange-200 bg-orange-50 hover:bg-orange-100" : "border-amber-100 bg-[#F7F4EC] hover:bg-amber-50"}`}>
+                  <span className={`w-9 h-9 rounded-lg flex items-center justify-center font-black text-sm ${t.n ? "bg-orange-600 text-white" : "bg-emerald-100 text-emerald-800"}`}>{t.n ? t.n : <Check className="w-4 h-4" />}</span>
+                  <span className="flex-1 text-xs font-bold text-amber-950">{t.label}</span>
+                  <ArrowRight className="w-4 h-4 text-amber-700" />
+                </button>
+              ))}
+            </div>
+          </div>
+
           <div className="bg-white border border-amber-100 rounded-3xl p-6 shadow-sm">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
@@ -1310,14 +1472,9 @@ export default function AdminDashboard({
                         {lang === "fr" ? "Approuver (Rendre Public)" : "Approve & Verify Merchant"}
                       </button>
                       <button
-                        onClick={() => {
-                          const reason = prompt(lang === "fr" ? "Raison du rejet (obligatoire) ?" : "Rejection reason (required)?");
-                          if (reason === null) return; // cancelled
-                          if (!reason.trim()) {
-                            alert(lang === "fr" ? "Une raison de rejet est requise." : "A rejection reason is required.");
-                            return;
-                          }
-                          handleAdminReject(p.id, reason.trim());
+                        onClick={async () => {
+                          const reason = await ui.prompt("Rejeter ce dossier", { body: "La raison est communiquée au prestataire.", placeholder: "Ex. photo de CNI illisible", danger: true, confirmLabel: "Rejeter" });
+                          if (reason) handleAdminReject(p.id, reason);
                         }}
                         className="px-4 py-2.5 border border-red-200 text-red-800 hover:bg-red-50 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                       >
@@ -1334,9 +1491,45 @@ export default function AdminDashboard({
       {/* 2. USER ACCOUNTS MANAGEMENT */}
       {activeTab === "accounts" && (
         <motion.div key="accounts" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} className="bg-white border border-amber-100 rounded-3xl p-6 shadow-sm space-y-4">
-          <h3 className="font-black text-amber-950 text-sm uppercase">
-            {lang === "fr" ? "Annuaire des membres inscrits" : "Directory of Registered Members"}
-          </h3>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex flex-wrap gap-1.5">
+              {([
+                ["all", "Tous", accounts.length],
+                ["provider", "Prestataires", accounts.filter((a) => a.role === "provider").length],
+                ["client", "Clients", accounts.filter((a) => a.role === "client").length],
+                ["admin", "Admins", accounts.filter((a) => a.role === "admin").length],
+                ["offline", "Hors ligne", accounts.filter((a) => a.createdByAdmin).length],
+                ["suspended", "Suspendus", accounts.filter((a) => a.isSuspended).length],
+              ] as const).map(([id, label, count]) => (
+                <button
+                  key={id}
+                  onClick={() => setAccountRole(id)}
+                  className={`px-3 py-1.5 rounded-full text-xs font-bold border cursor-pointer ${accountRole === id ? "bg-[#11211A] text-white border-[#11211A]" : "bg-white text-amber-900 border-amber-200 hover:border-amber-400"}`}
+                >
+                  {label} <span className="opacity-60 tabular-nums">{count}</span>
+                </button>
+              ))}
+            </div>
+            <div className="flex gap-2 shrink-0">
+              <button
+                onClick={() => downloadCsv("comptes-onevillage", visibleAccounts.map((a) => ({
+                  nom: a.fullName, role: a.role, telephone: a.phone, email: a.email, ville: a.city,
+                  fiche: a.provider?.businessName || "", verifie: a.provider ? (a.provider.verified ? "oui" : "non") : "",
+                  suspendu: a.isSuspended ? "oui" : "non", hors_ligne: a.createdByAdmin ? "oui" : "non",
+                  inscrit_le: a.createdAt, derniere_connexion: a.lastSignInAt || "",
+                })))}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-amber-200 text-amber-900 text-xs font-bold hover:bg-amber-50 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5" /> CSV
+              </button>
+              <button
+                onClick={() => setShowAddProvider(true)}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#11211A] text-white text-xs font-bold cursor-pointer"
+              >
+                <UserPlus className="w-3.5 h-3.5" /> Prestataire hors ligne
+              </button>
+            </div>
+          </div>
 
           {loading["accounts"] ? (
             <div className="text-center py-12 text-xs font-serif text-amber-800 flex items-center justify-center gap-1.5">
@@ -1358,13 +1551,10 @@ export default function AdminDashboard({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-amber-50">
-                  {accounts
-                    .filter(acc => 
-                      acc.fullName?.toLowerCase().includes(searchQuery.toLowerCase()) || 
-                      acc.phone?.includes(searchQuery) || 
-                      acc.email?.toLowerCase().includes(searchQuery.toLowerCase())
-                    )
-                    .map((acc) => {
+                  {visibleAccounts.length === 0 && (
+                    <tr><td colSpan={7} className="px-4 py-10 text-center text-amber-800/70">Aucun compte ne correspond.</td></tr>
+                  )}
+                  {visibleAccounts.map((acc) => {
                       const pObj = acc.provider;
                       return (
                         <tr key={acc.id} className={`hover:bg-amber-50/40 transition-colors ${acc.isSuspended ? "bg-rose-50/40" : ""}`}>
@@ -1373,6 +1563,9 @@ export default function AdminDashboard({
                               {acc.fullName || <span className="italic text-amber-800/50">Non renseigné</span>}
                               {acc.isSuspended && (
                                 <span className="bg-rose-100 text-rose-800 text-[8px] font-bold uppercase px-1 py-0.5 rounded">Suspendu</span>
+                              )}
+                              {acc.createdByAdmin && (
+                                <span className="bg-sky-100 text-sky-800 text-[8px] font-bold uppercase px-1 py-0.5 rounded" title="Créé depuis la console">Hors ligne</span>
                               )}
                             </div>
                             <span className="text-[10px] text-amber-800/60 block font-mono">UID: {acc.id}</span>
@@ -1453,11 +1646,9 @@ export default function AdminDashboard({
                                 )}
                                 {pObj && pObj.status !== "rejected" && (
                                   <button
-                                    onClick={() => {
-                                      const reason = prompt(lang === "fr" ? "Raison du rejet ?" : "Rejection reason?");
-                                      if (reason !== null) {
-                                        handleAdminReject(acc.id, reason || "Documents incorrects");
-                                      }
+                                    onClick={async () => {
+                                      const reason = await ui.prompt("Rejeter ce prestataire", { body: "La raison est communiquée au prestataire.", required: false, placeholder: "Documents incorrects", danger: true, confirmLabel: "Rejeter" });
+                                      if (reason !== null) handleAdminReject(acc.id, reason || "Documents incorrects");
                                     }}
                                     className="px-2 py-1 text-[10px] font-black bg-red-50 border border-red-200 text-red-900 rounded-lg hover:bg-red-100 transition-colors cursor-pointer"
                                   >
@@ -2223,10 +2414,10 @@ export default function AdminDashboard({
                     )}
                     {directoryDetail.verificationStatus !== "rejected" && (
                       <button
-                        onClick={() => {
-                          const reason = prompt(lang === "fr" ? "Raison du rejet ?" : "Rejection reason?");
+                        onClick={async () => {
+                          const reason = await ui.prompt("Rejeter ce prestataire", { body: "La raison est communiquée au prestataire.", required: false, placeholder: "Documents incorrects", danger: true, confirmLabel: "Rejeter" });
                           if (reason === null) return;
-                          handleAdminReject(directoryDetail.id, reason || "Documents incorrects");
+                          await handleAdminReject(directoryDetail.id, reason || "Documents incorrects");
                           setSelectedDirectoryId(null);
                           setDirectoryDetail(null);
                           fetchData();
@@ -2581,6 +2772,17 @@ export default function AdminDashboard({
             )}
           </motion.div>
         </div>
+      )}
+      </div>
+
+      {showAddProvider && (
+        <AdminAddProvider
+          onClose={() => setShowAddProvider(false)}
+          onCreated={() => {
+            loadStats();
+            if (activeTab === "accounts" || activeTab === "directory" || activeTab === "id_approvals") fetchData();
+          }}
+        />
       )}
     </div>
   );

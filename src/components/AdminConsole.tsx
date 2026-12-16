@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import { Eye, EyeOff, Loader2, LogOut, ShieldCheck } from "lucide-react";
 import brandLogo from "../assets/images/one_village_logo_1784027088635.jpg";
 import { adminAuth, AdminAuthState } from "../lib/supabase.ts";
+import { AdminUiHost } from "./adminUi.tsx";
 
 const AdminDashboard = React.lazy(() => import("./AdminDashboard.tsx"));
 
@@ -129,6 +130,7 @@ export default function AdminConsole() {
           <div className="max-w-[1400px] mx-auto px-4 sm:px-6 h-14 flex items-center gap-3">
             <img src={brandLogo} alt="" className="w-8 h-8 rounded-lg object-cover" />
             <span className="font-display text-lg">Console</span>
+            <span className="hidden sm:inline-flex items-center gap-1 rounded-full bg-emerald-500/15 text-emerald-200 px-2 py-0.5 text-[10px] font-bold"><ShieldCheck className="w-3 h-3" /> 2FA active</span>
             <span className="ml-auto hidden sm:block text-xs text-amber-100/70 truncate">{state.user.email}</span>
             <button
               onClick={() => adminAuth.signOut()}
@@ -138,11 +140,12 @@ export default function AdminConsole() {
             </button>
           </div>
         </header>
-        <main className="max-w-[1400px] mx-auto px-4 sm:px-6 py-6">
+        <main className="max-w-[1400px] mx-auto px-3 sm:px-6 py-4 sm:py-6">
           <React.Suspense fallback={<Loader2 className="w-6 h-6 animate-spin mx-auto my-24 text-amber-800" />}>
             <AdminDashboard lang="fr" currentUser={state.user} />
           </React.Suspense>
         </main>
+        <AdminUiHost />
       </div>
     );
   }
