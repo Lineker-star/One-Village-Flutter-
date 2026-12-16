@@ -71,7 +71,7 @@ function Field({ label, required, children, hint }: { label: string; required?: 
   );
 }
 
-export default function AdminAddProvider({ onClose, onCreated }: { onClose: () => void; onCreated: () => void }) {
+export default function AdminAddProvider({ onClose, onCreated, onClaim }: { onClose: () => void; onCreated: () => void; onClaim?: (account: any) => void }) {
   const [categories, setCategories] = useState<Array<{ slug: string; nameFR: string }>>([]);
   const [form, setForm] = useState({
     fullName: "",
@@ -94,7 +94,7 @@ export default function AdminAddProvider({ onClose, onCreated }: { onClose: () =
   });
   const [photos, setPhotos] = useState<{ avatar: Photo; banner: Photo; idFront: Photo; idBack: Photo }>({ avatar: null, banner: null, idFront: null, idBack: null });
   const [busy, setBusy] = useState<string | null>(null);
-  const [done, setDone] = useState<{ name: string; warning?: string } | null>(null);
+  const [done, setDone] = useState<{ id: string; name: string; warning?: string } | null>(null);
 
   const set = <K extends keyof typeof form>(k: K, v: (typeof form)[K]) => setForm((f) => ({ ...f, [k]: v }));
 
@@ -145,7 +145,7 @@ export default function AdminAddProvider({ onClose, onCreated }: { onClose: () =
           warning = `Le compte est créé, mais les photos n'ont pas pu être envoyées (${err?.message || err}).`;
         }
       }
-      setDone({ name: form.businessName || form.fullName, warning });
+      setDone({ id, name: form.businessName || form.fullName, warning });
       onCreated();
     } catch (err) {
       ui.error(err);
@@ -189,6 +189,14 @@ export default function AdminAddProvider({ onClose, onCreated }: { onClose: () =
             </div>
             {done.warning && <p className="text-xs bg-orange-50 border border-orange-200 text-orange-900 rounded-xl p-3 text-left">{done.warning}</p>}
             <div className="flex flex-col sm:flex-row gap-2 justify-center">
+              {onClaim && (
+                <button
+                  onClick={() => onClaim({ id: done.id, fullName: form.fullName, phone: form.whatsapp || form.phone, provider: { businessName: done.name } })}
+                  className="px-5 py-2.5 rounded-xl bg-[#E8A317] text-[#11211A] font-bold text-sm"
+                >
+                  Créer son lien d'activation
+                </button>
+              )}
               <button onClick={onClose} className="px-5 py-2.5 rounded-xl bg-amber-900 text-white font-bold text-sm">Terminer</button>
             </div>
           </div>

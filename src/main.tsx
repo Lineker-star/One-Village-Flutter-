@@ -10,6 +10,7 @@ import {installCityHeaderOnFetch} from './lib/city.ts';
 import {adminSecretFromPath, isAdminLink} from './lib/adminLink.ts';
 
 const AdminConsole = lazy(() => import('./components/AdminConsole.tsx'));
+const ClaimAccount = lazy(() => import('./components/ClaimAccount.tsx'));
 
 // Every /api/* call carries the user's active city so the assistant answers for the right town.
 installCityHeaderOnFetch();
@@ -233,9 +234,12 @@ if (typeof window !== 'undefined') {
 async function mount() {
   const secret = adminSecretFromPath(window.location.pathname);
   const isConsole = secret !== null && (await isAdminLink(secret));
+  const isClaim = window.location.pathname.replace(/\/+$/, '') === '/claim';
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
-      {isConsole ? <Suspense fallback={null}><AdminConsole /></Suspense> : <Root />}
+      {isConsole ? <Suspense fallback={null}><AdminConsole /></Suspense>
+        : isClaim ? <Suspense fallback={null}><ClaimAccount /></Suspense>
+        : <Root />}
     </StrictMode>,
   );
 }

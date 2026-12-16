@@ -38,6 +38,7 @@ import {
 } from "lucide-react";
 import { AdminAuditTab, AdminBroadcastTab, AdminContentTab } from "./AdminContentTabs.tsx";
 import AdminAddProvider from "./AdminAddProvider.tsx";
+import AdminClaimLink from "./AdminClaimLink.tsx";
 import { downloadCsv, ui } from "./adminUi.tsx";
 import { adminAuth, supabaseService } from "../lib/supabase.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
@@ -122,6 +123,7 @@ export default function AdminDashboard({
   const [searchQuery, setSearchQuery] = useState("");
   const [stats, setStats] = useState<Record<string, number | null> | null>(null);
   const [showAddProvider, setShowAddProvider] = useState(false);
+  const [claimFor, setClaimFor] = useState<any | null>(null);
   const [accountRole, setAccountRole] = useState<"all" | "provider" | "client" | "admin" | "suspended" | "offline">("all");
   const [navOpen, setNavOpen] = useState(false);
   
@@ -1564,8 +1566,11 @@ export default function AdminDashboard({
                               {acc.isSuspended && (
                                 <span className="bg-rose-100 text-rose-800 text-[8px] font-bold uppercase px-1 py-0.5 rounded">Suspendu</span>
                               )}
-                              {acc.createdByAdmin && (
-                                <span className="bg-sky-100 text-sky-800 text-[8px] font-bold uppercase px-1 py-0.5 rounded" title="Créé depuis la console">Hors ligne</span>
+                              {acc.createdByAdmin && !acc.claimedAt && (
+                                <span className="bg-sky-100 text-sky-800 text-[8px] font-bold uppercase px-1 py-0.5 rounded" title="Créé depuis la console, pas encore activé par le prestataire">Hors ligne</span>
+                              )}
+                              {acc.claimedAt && (
+                                <span className="bg-emerald-100 text-emerald-800 text-[8px] font-bold uppercase px-1 py-0.5 rounded" title={`Activé par le prestataire le ${new Date(acc.claimedAt).toLocaleDateString("fr-FR")}`}>Activé</span>
                               )}
                             </div>
                             <span className="text-[10px] text-amber-800/60 block font-mono">UID: {acc.id}</span>
@@ -1656,6 +1661,14 @@ export default function AdminDashboard({
                                   </button>
                                 )}
                               </>
+                            )}
+                            {acc.createdByAdmin && !acc.claimedAt && (
+                              <button
+                                onClick={() => setClaimFor(acc)}
+                                className="px-2 py-1 text-[10px] font-black bg-[#E8A317]/15 border border-[#E8A317]/50 text-amber-950 rounded-lg hover:bg-[#E8A317]/25 transition-colors cursor-pointer"
+                              >
+                                Lien d'activation
+                              </button>
                             )}
                             {acc.id !== currentUser?.id && (
                               <>
@@ -2775,9 +2788,12 @@ export default function AdminDashboard({
       )}
       </div>
 
+      {claimFor && <AdminClaimLink account={claimFor} onClose={() => setClaimFor(null)} onChanged={() => activeTab === "accounts" && fetchData()} />}
+
       {showAddProvider && (
         <AdminAddProvider
           onClose={() => setShowAddProvider(false)}
+          onClaim={(acc) => { setShowAddProvider(false); setClaimFor(acc); }}
           onCreated={() => {
             loadStats();
             if (activeTab === "accounts" || activeTab === "directory" || activeTab === "id_approvals") fetchData();

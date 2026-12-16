@@ -6,6 +6,7 @@
 //    only accept an admin's auth.uid(), and it keeps the database's own 2FA policies in force.
 import express from "express";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
+import { issueClaimToken } from "./claimRoutes.ts";
 
 type Res = express.Response;
 const SUSPENDED_PREFIX = "Compte suspendu";
@@ -146,6 +147,8 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
         isSuspended: !!u?.banned_until && new Date(u.banned_until).getTime() > Date.now(),
         createdByAdmin: !!u?.app_metadata?.created_by_admin,
         offline: !!u?.app_metadata?.offline,
+        claimedAt: u?.app_metadata?.claimed_at || null,
+        claimLinkExpiresAt: u?.app_metadata?.claim?.expires_at || null,
         provider: s ? {
           businessName: s.business_name,
           description: s.description_fr,
@@ -187,6 +190,29 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
       }).eq("user_id", id));
     }
     res.json({ success: true, isSuspended: suspend });
+  }));
+
+  // One-time link letting an offline provider set their own email and password (see claimRoutes.ts).
+  // Issuing a new link replaces any earlier one. The token is returned once and only its hash kept.
+  r.post("/accounts/:id/claim-link", route(async (req, res) => {
+    const db = service();
+    const { data, error } = await db.auth.admin.getUserById(req.params.id);
+    if (error || !data?.user) return res.status(404).json({ error: "Compte introuvable." });
+    const meta: any = data.user.app_metadata || {};
+    if (!meta.created_by_admin) return res.status(400).json({ error: "Seuls les comptes créés depuis la console peuvent être réclamés." });
+    if (meta.claimed_at) return res.status(409).json({ error: "Ce compte a déjà été réclamé par son propriétaire." });
+    const profile: any = must(await db.from("profiles").select("role").eq("id", req.params.id).maybeSingle());
+    if (profile?.role === "admin") return res.status(400).json({ error: "Impossible pour un compte administrateur." });
+    const { token, claim } = issueClaimToken();
+    const { error: upd } = await db.auth.admin.updateUserById(req.params.id, { app_metadata: { claim } });
+    if (upd) throw upd;
+    res.json({ userId: req.params.id, token, expiresAt: claim.expires_at });
+  }));
+
+  r.delete("/accounts/:id/claim-link", route(async (req, res) => {
+    const { error } = await service().auth.admin.updateUserById(req.params.id, { app_metadata: { claim: null } });
+    if (error) throw error;
+    res.json({ success: true });
   }));
 
   r.post("/accounts/:id/role", route(async (req, res) => {
@@ -530,7 +556,7 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
     const { data, error } = await db.from("admin_audit_log").select("*").order("created_at", { ascending: false }).limit(300);
     if (error) return res.status(503).json({ error: "Journal indisponible : appliquez la migration 20261218000000_admin_audit_log.sql dans Supabase." });
     const who = await names(db, (data || []).map((x: any) => x.admin_id));
-    res.json((data || []).map((x: any) => ({ ...x, adminName: who.get(x.admin_id)?.full_name || "—" })));
+    res.json((data || []).map((x: any) => ({ ...x, adminName: x.admin_id ? who.get(x.admin_id)?.full_name || "—" : "Prestataire" })));
   }));
 
   return r;

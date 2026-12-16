@@ -10,6 +10,7 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
 import { ServiceProvider, ServiceCategory } from "./src/types.ts";
 import { createAdminRouter, jwtClaims, mapPromotedAd, withProviderNames } from "./server/adminRoutes.ts";
+import { createClaimRouter } from "./server/claimRoutes.ts";
 import { CATEGORY_DETAILS, SUB_CATEGORIES, BERTOUA_NEIGHBORHOODS } from "./src/data/bertouaData.ts";
 import { getNeighborhoodsForCity, getRegionForCity, resolveCityName } from "./src/data/cameroonCities.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -133,6 +134,8 @@ async function requireAdmin(req: express.Request, res: express.Response, next: e
 }
 
 app.use("/api/admin", requireAdmin, createAdminRouter(getSupabaseAdmin, supabaseUrl));
+// Public: offline providers claiming the account an admin created for them.
+app.use("/api/claim", createClaimRouter(getSupabaseAdmin));
 
 // Lazy-loaded Gemini client
 let aiInstance: any = null;
