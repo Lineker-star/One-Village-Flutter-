@@ -19,15 +19,16 @@ import PwaUpdateBanner from "./components/PwaUpdateBanner.tsx";
 import { isMedianApp, isInstalledApp } from "./lib/platform.ts";
 import { requestPushPermission, loginPushUser, logoutPushUser, registerPushTapHandler } from "./lib/push.ts";
 import { navigateToIntent } from "./lib/deepLinks.ts";
+import { noteIncoming, refreshChatUnread, resetChatUnread, useChatUnreadTotal } from "./lib/chatInbox.ts";
+import type { MessageTarget } from "./components/MessagesView.tsx";
 import PromotedAdsCarousel from "./components/PromotedAdsCarousel.tsx";
-import { AIGuide, BookingModal, OnboardingFlow, ProviderProfile, ProfileSettings, PublicProfessionalProfile, PublicCompanyPage, JobsBrowsePage, JobDetailPage, ProfessionalDirectoryPage } from "./lazyViews.tsx";
+import { MessagesView, AIGuide, BookingModal, OnboardingFlow, ProviderProfile, ProfileSettings, PublicProfessionalProfile, PublicCompanyPage, JobsBrowsePage, JobDetailPage, ProfessionalDirectoryPage } from "./lazyViews.tsx";
 
 // Code-split heavy, route-level components so they (and their large dependencies — recharts in
 // AdminDashboard, jspdf + leaflet in ProviderWizard) are downloaded only when actually needed,
 // shrinking the initial bundle and speeding up first paint. Lazy components must be rendered
 // inside a <Suspense> boundary (see the app shell below).
 const ProviderWizard = React.lazy(() => import("./components/ProviderWizard.tsx"));
-const ChatInterface = React.lazy(() => import("./components/ChatInterface.tsx"));
 const AdBoard = React.lazy(() => import("./components/AdBoard.tsx"));
 const Dashboard = React.lazy(() => import("./components/Dashboard.tsx"));
 
@@ -101,7 +102,17 @@ import {
 const deepLinkedView = (() => {
   try {
     const v = new URLSearchParams(window.location.search).get("view");
-    return v && ["browse", "ai", "ads", "jobs", "professionals", "dashboard"].includes(v) ? v : null;
+    return v && ["browse", "ai", "ads", "jobs", "professionals", "dashboard", "messages"].includes(v) ? v : null;
+  } catch {
+    return null;
+  }
+})();
+
+// ?view=messages&thread=<chatId> (chat push notifications) opens that conversation.
+const deepLinkedThread = (() => {
+  try {
+    const id = new URLSearchParams(window.location.search).get("thread");
+    return id && /^[0-9a-f-]{36}$/i.test(id) ? id : null;
   } catch {
     return null;
   }
@@ -119,7 +130,7 @@ const setGuestSession = (on: boolean) => {
 
 export default function App() {
   const [lang, setLang] = useState<"fr" | "en">("fr");
-  const [activeView, setActiveView] = useState<"browse" | "ai" | "ads" | "jobs" | "professionals" | "dashboard">("browse");
+  const [activeView, setActiveView] = useState<"browse" | "ai" | "ads" | "jobs" | "professionals" | "dashboard" | "messages">((deepLinkedView as any) || "browse");
   // Nationwide: everything is scoped to the user's active city (or all of Cameroon).
   const activeCity = useActiveCity();
   const isAllCities = activeCity === ALL_CITIES;
@@ -136,7 +147,7 @@ export default function App() {
   // the new view's position in a fixed left-to-right order against the previous one, same idea as
   // how a native tab bar knows push (forward) vs pop (back).
   const isMedian = isMedianApp();
-  const VIEW_ORDER = ["browse", "ai", "ads", "jobs", "professionals", "dashboard"] as const;
+  const VIEW_ORDER = ["browse", "ai", "ads", "jobs", "professionals", "messages", "dashboard"] as const;
   const prevViewRef = useRef(activeView);
   const [navDirection, setNavDirection] = useState(1);
   useEffect(() => {
@@ -291,7 +302,38 @@ export default function App() {
 
   // Modals / Interventions
   const [activeBookingProvider, setActiveBookingProvider] = useState<ServiceProvider | null>(null);
-  const [activeChatProvider, setActiveChatProvider] = useState<ServiceProvider | null>(null);
+  // Conversation to open in the Messages view (from a profile, a booking, an ad or a notification).
+  const [messageTarget, setMessageTarget] = useState<MessageTarget | null>(() => (deepLinkedThread ? { chatId: deepLinkedThread, nonce: Date.now() } : null));
+  const chatUnread = useChatUnreadTotal();
+  const openChatWith = (p: ServiceProvider, draft?: string) => {
+    setMessageTarget({
+      peer: { id: p.id, name: p.name, avatarUrl: (p as any).avatarUrl, phone: p.phone || undefined, whatsapp: p.whatsappNumber || undefined },
+      draft,
+      nonce: Date.now(),
+    });
+    setSelectedProviderForProfile(null);
+    setShowLandingPage(false);
+    setActiveView("messages");
+    try { window.scrollTo({ top: 0 }); } catch { /* ignore */ }
+  };
+  // The assistant links the providers it recommends; open that profile (it may be outside the
+  // directory currently loaded, e.g. another city).
+  const openProviderById = async (id: string) => {
+    let match = realProviders.find((p) => p.id === id);
+    if (!match) {
+      try { match = (await supabaseService.getPublicProviderCards()).find((p) => p.id === id); } catch { /* offline */ }
+    }
+    if (!match) return;
+    setSelectedProviderForProfile(match);
+    setShowLandingPage(false);
+    setActiveView("browse");
+    try { window.scrollTo({ top: 0 }); } catch { /* ignore */ }
+  };
+  const openThread = (chatId: string) => {
+    setMessageTarget({ chatId, nonce: Date.now() });
+    setShowLandingPage(false);
+    setActiveView("messages");
+  };
   const [showAddServiceModal, setShowAddServiceModal] = useState(false);
   const [showProfileSettings, setShowProfileSettings] = useState(false);
   // Item 2: lets "Créer un Profil Professionnel" CTAs (Explorer menu, directory page) open
@@ -374,6 +416,9 @@ export default function App() {
       title = "Professionnels - One Village";
       description =
         "Annuaire des prestataires et professionnels de confiance a Bertoua.";
+    } else if (activeView === "messages") {
+      title = "Messages - One Village";
+      description = "Vos conversations avec les prestataires et clients sur One Village.";
     } else if (activeView === "dashboard") {
       title = "Tableau de bord - One Village";
       description =
@@ -534,18 +579,33 @@ export default function App() {
     // offered from the notification centre, on a tap.
     supabaseService.getAccessToken().then((token) => syncPushSubscription(token));
     // Live in-app alerts (and OS notifications when the app is in the background).
+    refreshChatUnread(currentUser.id).catch(() => {});
+    // Realtime can miss rows while the app sleeps in the background: recount when it comes back.
+    const uid = currentUser.id;
+    const onVisible = () => { if (document.visibilityState === "visible") refreshChatUnread(uid).catch(() => {}); };
+    document.addEventListener("visibilitychange", onVisible);
     const off = supabaseService.subscribeToLiveAlerts(currentUser.id, (a) => {
+      if (a.kind === "chat") {
+        const chatId = a.groupKey.replace(/^chat-/, "");
+        // Already reading that conversation: no badge, no toast, no notification.
+        if (!noteIncoming(chatId)) return;
+        addInboxItem({ id: `chat:${a.id}`, title: a.title, body: a.body, kind: "chat", view: "messages", groupKey: a.groupKey });
+        showSystemNotification(a.title, a.body, { activeView: "messages", chatId, groupKey: a.groupKey });
+        return;
+      }
       addInboxItem({ id: `${a.kind}:${a.id}`, title: a.title, body: a.body, kind: a.kind, view: "dashboard", groupKey: a.groupKey });
       showSystemNotification(a.title, a.body, { activeView: "dashboard", groupKey: a.groupKey });
     });
-    return off;
+    return () => { off(); document.removeEventListener("visibilitychange", onVisible); resetChatUnread(); };
   }, [currentUser?.id, currentUser?.onboarding_completed]);
 
   // Taps on push / local notifications (service worker → page, Capacitor → page).
   useEffect(() => {
     installNotificationBridges((data) => {
-      const views = ["browse", "ai", "ads", "jobs", "professionals", "dashboard"];
-      if (typeof data.activeView === "string" && views.includes(data.activeView)) {
+      const views = ["browse", "ai", "ads", "jobs", "professionals", "dashboard", "messages"];
+      if (data.kind === "chat" && typeof data.chatId === "string") {
+        openThread(data.chatId);
+      } else if (typeof data.activeView === "string" && views.includes(data.activeView)) {
         setShowLandingPage(false);
         setActiveView(data.activeView as any);
       } else if (typeof data.url === "string" && data.url.startsWith("/") && data.url !== "/") {
@@ -561,8 +621,10 @@ export default function App() {
   // path fields AND route any structured intent through the central deep-link navigator.
   useEffect(() => {
     registerPushTapHandler((intent, data) => {
-      const validViews = ["browse", "ai", "ads", "jobs", "professionals", "dashboard"] as const;
-      if (typeof data.activeView === "string" && (validViews as readonly string[]).includes(data.activeView)) {
+      const validViews = ["browse", "ai", "ads", "jobs", "professionals", "dashboard", "messages"] as const;
+      if (data.kind === "chat" && typeof data.chatId === "string") {
+        openThread(data.chatId);
+      } else if (typeof data.activeView === "string" && (validViews as readonly string[]).includes(data.activeView)) {
         setShowLandingPage(false);
         setActiveView(data.activeView as typeof validViews[number]);
       } else if (typeof data.path === "string") {
@@ -757,7 +819,7 @@ export default function App() {
     if (pendingAction.type === "book" && pendingAction.provider) {
       setActiveBookingProvider(pendingAction.provider);
     } else if (pendingAction.type === "chat" && pendingAction.provider) {
-      setActiveChatProvider(pendingAction.provider);
+      openChatWith(pendingAction.provider);
     } else if (pendingAction.type === "add_service") {
       setShowAddServiceModal(true);
     } else if (pendingAction.type === "professional_profile") {
@@ -1014,7 +1076,6 @@ export default function App() {
     setMobileMenuOpen(false);
     setExploreMenuOpen(false);
     setUserMenuOpen(false);
-    setActiveChatProvider(null);
     setActiveView(view);
     try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* ignore */ }
   };
@@ -1023,7 +1084,6 @@ export default function App() {
   const handleBottomNavigateAny = (view: AppView) => {
     setShowLandingPage(false);
     setMobileMenuOpen(false);
-    setActiveChatProvider(null);
     setSelectedProviderForProfile(null);
     if (view === "browse") setShowSavedOnly(false);
     setActiveView(view);
@@ -1031,7 +1091,6 @@ export default function App() {
   };
   const openSaved = () => {
     setShowLandingPage(false);
-    setActiveChatProvider(null);
     setSelectedProviderForProfile(null);
     setActiveView("browse");
     setBrowseMode("filtered");
@@ -1040,7 +1099,8 @@ export default function App() {
   };
   const openInboxItem = (item: InboxItem) => {
     setShowLandingPage(false);
-    if (item.view) setActiveView(item.view as any);
+    if (item.kind === "chat" && item.groupKey?.startsWith("chat-")) openThread(item.groupKey.slice(5));
+    else if (item.view) setActiveView(item.view as any);
     else if (item.url && item.url.startsWith("/") && item.url !== "/") window.location.href = item.url;
   };
   const openSignIn = () => { setAuthTab("signin"); setErrorMsg(""); setSuccessMsg(""); setShowAuthModal(true); };
@@ -1055,7 +1115,6 @@ export default function App() {
   const handleBottomAI = () => {
     setShowLandingPage(false);
     setMobileMenuOpen(false);
-    setActiveChatProvider(null);
     setActiveView("ai");
     try { window.scrollTo({ top: 0, behavior: "smooth" }); } catch { /* ignore */ }
   };
@@ -1851,6 +1910,7 @@ export default function App() {
         onLogout={handleLogout}
         onSettings={() => setShowProfileSettings(true)}
         onShowWelcome={() => setShowAboutPage(true)}
+        messagesBadge={chatUnread}
       />
 
       <div className="lg:pl-[260px] min-h-screen flex flex-col">
@@ -1873,7 +1933,6 @@ export default function App() {
           setSearchQuery(v);
           if (activeView !== "browse") setActiveView("browse");
           setSelectedProviderForProfile(null);
-          setActiveChatProvider(null);
         }}
         currentUser={currentUser}
         onSignIn={openSignIn}
@@ -1882,7 +1941,7 @@ export default function App() {
       />
 
       {/* Main Body */}
-      <main className="flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 lg:pt-7 pb-28 lg:pb-12">
+      <main className={`flex-1 w-full max-w-[1400px] mx-auto px-4 sm:px-6 lg:px-8 pt-4 lg:pt-7 ${activeView === "messages" ? "pb-24 lg:pb-6" : "pb-28 lg:pb-12"}`}>
         
         {/* IF LOGGED IN VIA GOOGLE (OR ANY FUTURE OAUTH PROVIDER) FOR THE FIRST TIME AND ROLE ISN'T
             CONFIRMED YET -> ASK THE "LOOKING FOR SERVICES" VS "OFFERING SERVICES" QUESTION THAT
@@ -1990,17 +2049,10 @@ export default function App() {
                         if (!currentUser) {
                           triggerAuthFunnel("chat", selectedProviderForProfile);
                         } else {
-                          setActiveChatProvider(selectedProviderForProfile);
-                          setSelectedProviderForProfile(null);
+                          openChatWith(selectedProviderForProfile);
                         }
                       }}
                     />
-                  </div>
-                ) : activeChatProvider && currentUser ? (
-                  <div className="max-w-3xl mx-auto">
-                    <React.Suspense fallback={<SectionFallback />}>
-                      <ChatInterface provider={activeChatProvider} currentUser={currentUser} lang={lang} onBack={() => setActiveChatProvider(null)} />
-                    </React.Suspense>
                   </div>
                 ) : (
                   <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_320px] gap-6 items-start">
@@ -2222,7 +2274,7 @@ export default function App() {
                                         isLoggedIn={!!currentUser}
                                         onGetService={() => triggerAuthFunnel("book", p)}
                                         onBook={() => (currentUser ? setActiveBookingProvider(p) : triggerAuthFunnel("book", p))}
-                                        onChat={() => (currentUser ? setActiveChatProvider(p) : triggerAuthFunnel("chat", p))}
+                                        onChat={() => (currentUser ? openChatWith(p) : triggerAuthFunnel("chat", p))}
                                         onViewProfile={() => setSelectedProviderForProfile(p)}
                                       />
                                     ))}
@@ -2305,7 +2357,7 @@ export default function App() {
                                       isLoggedIn={!!currentUser}
                                       onGetService={() => triggerAuthFunnel("book", p)}
                                       onBook={() => (currentUser ? setActiveBookingProvider(p) : triggerAuthFunnel("book", p))}
-                                      onChat={() => (currentUser ? setActiveChatProvider(p) : triggerAuthFunnel("chat", p))}
+                                      onChat={() => (currentUser ? openChatWith(p) : triggerAuthFunnel("chat", p))}
                                       onViewProfile={() => setSelectedProviderForProfile(p)}
                                     />
                                   </motion.div>
@@ -2453,7 +2505,7 @@ export default function App() {
             {activeView === "ai" && (
               <div className="animate-fade-in max-w-3xl mx-auto">
                 <div className="bg-white border border-amber-100 rounded-3xl p-1.5 sm:p-2 shadow-sm">
-                  <AIGuide lang={lang} onApplyPolishedDescription={() => {}} />
+                  <AIGuide lang={lang} onApplyPolishedDescription={() => {}} onOpenProvider={openProviderById} />
                 </div>
               </div>
             )}
@@ -2462,7 +2514,7 @@ export default function App() {
             {activeView === "ads" && (
               <div className="animate-fade-in">
                 <React.Suspense fallback={<SectionFallback />}>
-                  <AdBoard lang={lang} currentUser={currentUser} />
+                  <AdBoard lang={lang} currentUser={currentUser} onOpenChat={(poster, draft) => openChatWith(poster, draft)} />
                 </React.Suspense>
               </div>
             )}
@@ -2485,6 +2537,21 @@ export default function App() {
               </div>
             )}
 
+            {/* MESSAGES */}
+            {activeView === "messages" && (
+              <div className="animate-fade-in">
+                {currentUser ? (
+                  <MessagesView lang={lang} currentUser={currentUser} target={messageTarget} onBrowse={() => handleBottomNavigateAny("browse")} />
+                ) : (
+                  <div className="max-w-md mx-auto text-center py-16 space-y-4">
+                    <p className="font-display text-2xl text-amber-950">{lang === "fr" ? "Vos messages" : "Your messages"}</p>
+                    <p className="text-sm text-amber-800/70">{lang === "fr" ? "Connectez-vous pour discuter avec les prestataires." : "Sign in to chat with providers."}</p>
+                    <button onClick={openSignIn} className="px-5 py-2.5 rounded-full bg-amber-950 text-white text-sm font-semibold cursor-pointer">{lang === "fr" ? "Se connecter" : "Sign in"}</button>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* VIEW 3: USER/PROVIDER DASHBOARD */}
             {activeView === "dashboard" && (
               <div className="animate-fade-in max-w-4xl mx-auto">
@@ -2492,8 +2559,7 @@ export default function App() {
                   <React.Suspense fallback={<SectionFallback />}>
                     <Dashboard
                       lang={lang}
-                      activeChatProvider={activeChatProvider}
-                      setActiveChatProvider={setActiveChatProvider}
+                      onOpenChat={(p) => openChatWith(p)}
                       currentUser={currentUser}
                       setCurrentUser={setCurrentUser}
                       onOfferService={() => setShowAddServiceModal(true)}
@@ -2522,6 +2588,7 @@ export default function App() {
           onNavigate={(v) => handleBottomNavigateAny(v as AppView)}
           onOffer={handleBottomOffer}
           onMenu={() => setMobileMenuOpen(true)}
+          menuBadge={chatUnread}
         />,
         document.body
       )}
@@ -2542,6 +2609,7 @@ export default function App() {
         onLogout={handleLogout}
         onSettings={() => setShowProfileSettings(true)}
         onShowWelcome={() => setShowAboutPage(true)}
+        messagesBadge={chatUnread}
       />
       <LiveToast lang={lang} onOpenItem={openInboxItem} />
 

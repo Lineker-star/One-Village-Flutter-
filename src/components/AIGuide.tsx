@@ -18,8 +18,6 @@ import {
   Globe,
   Mic,
   MicOff,
-  Video,
-  VideoOff,
   Play,
   HelpCircle,
   AlertTriangle,
@@ -28,6 +26,9 @@ import {
   User,
   Paperclip,
   Bot,
+  Check,
+  RotateCcw,
+  Square,
 } from "lucide-react";
 
 import { cityText, useActiveCity } from "../lib/city.ts";
@@ -35,6 +36,8 @@ import { cityText, useActiveCity } from "../lib/city.ts";
 interface AIGuideProps {
   onApplyPolishedDescription?: (text: string) => void;
   lang: "fr" | "en";
+  /** Opens a provider's profile when the assistant recommends someone from the directory. */
+  onOpenProvider?: (providerId: string) => void;
 }
 
 // Curated local dialects phrase dictionary (Phase 8 - Stage C: Offline Phrase-Matching)
@@ -46,9 +49,9 @@ const localPhrases = [
   { fr: "Au revoir", en: "Goodbye", Gbaya: "Kpaa bɛn", Makaa: "Ngwul bo", Fulfulde: "Bo jam" },
 ];
 
-export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuideProps) {
+export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvider }: AIGuideProps) {
   useActiveCity(); // re-render when the city changes
-  const [activeTab, setActiveTab] = useState<"translate" | "polish" | "pricing" | "chat" | "video">("chat");
+  const [activeTab, setActiveTab] = useState<"translate" | "polish" | "pricing" | "chat">("chat");
   const [inputText, setInputText] = useState("");
   const [targetLang, setTargetLang] = useState("Gbaya");
   const [response, setResponse] = useState<string | null>(null);
@@ -56,18 +59,27 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
   const [audioPlaying, setAudioPlaying] = useState(false);
 
   // --- Stateful conversation (memory + continuity) -------------------------------------
-  // The chat tab keeps a real transcript so the assistant remembers prior turns. History is
-  // persisted to localStorage (keyed per browser) so continuity survives page reloads, and the
-  // full transcript is sent to /api/chat on each turn — the server is stateless per request and
+  // The chat tab keeps a real transcript so the assistant remembers prior turns. It is persisted to
+  // localStorage (per browser) and sent with every turn: the server is stateless per request and
   // uses the client history as the source of truth (works on Vercel serverless cold starts).
-  type ChatTurn = { role: "user" | "assistant"; content: string; ts?: number };
+  type ChatTurn = {
+    role: "user" | "assistant";
+    content: string;
+    ts?: number;
+    /** Small preview of a photo the user attached (data URL). */
+    image?: string;
+    /** Assistant turn that failed: shown with a retry button, never sent back to the model. */
+    error?: boolean;
+  };
   const [chatMessages, setChatMessages] = useState<ChatTurn[]>([]);
   const [chatLoading, setChatLoading] = useState(false);
   const [streaming, setStreaming] = useState(false);
   const [visionLoading, setVisionLoading] = useState(false);
   const chatSessionIdRef = React.useRef<string>("");
-  const chatBottomRef = React.useRef<HTMLDivElement | null>(null);
+  const chatScrollRef = React.useRef<HTMLDivElement | null>(null);
   const chatFileRef = React.useRef<HTMLInputElement | null>(null);
+  const abortRef = React.useRef<AbortController | null>(null);
+  const stickRef = React.useRef(true);
 
   // Load any prior transcript + session id once on mount (per browser).
   useEffect(() => {
@@ -81,167 +93,277 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
       const saved = localStorage.getItem("ov_chat_history");
       if (saved) {
         const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed)) setChatMessages(parsed.slice(-30));
+        // Drop bubbles left empty by a reply that was cut off when the page closed.
+        if (Array.isArray(parsed)) setChatMessages(parsed.filter((m: any) => m && typeof m.content === "string" && (m.content || m.image)).slice(-30));
       }
     } catch {
       chatSessionIdRef.current = `sess_${Date.now()}`;
     }
+    return () => abortRef.current?.abort();
   }, []);
 
-  // Persist transcript whenever it changes.
+  // Persist the transcript (photos only as small previews; drop them if storage is full).
   useEffect(() => {
+    const keep = chatMessages.filter((m) => m.content || m.image).slice(-30);
     try {
-      localStorage.setItem("ov_chat_history", JSON.stringify(chatMessages.slice(-30)));
+      localStorage.setItem("ov_chat_history", JSON.stringify(keep));
     } catch {
-      /* storage full / unavailable — non-fatal */
+      try { localStorage.setItem("ov_chat_history", JSON.stringify(keep.map(({ image, ...m }) => m))); } catch { /* ignore */ }
     }
-    chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
+    const el = chatScrollRef.current;
+    if (el && stickRef.current) el.scrollTop = el.scrollHeight;
   }, [chatMessages]);
 
-  // Streaming send: appends the user turn, then progressively fills an assistant bubble as
-  // tokens arrive over SSE (/api/chat/stream). Falls back to the non-streaming /api/chat if the
-  // stream errors before any token, so the UX degrades gracefully on any runtime.
-  const streamChat = async (turns: ChatTurn[]) => {
-    const assistantIndex = chatMessages.length; // index the assistant bubble will occupy
-    setChatMessages((prev) => {
-      const withUser = [...prev, { role: "user" as const, content: turns[turns.length - 1].content, ts: Date.now() }];
-      return [...withUser, { role: "assistant" as const, content: "", ts: Date.now() }];
-    });
+  const onChatScroll = () => {
+    const el = chatScrollRef.current;
+    if (el) stickRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
+  };
+
+  const errText = (status: number, serverMsg?: string) => {
+    if (serverMsg) return serverMsg;
+    if (status === 429) return lang === "fr" ? "Beaucoup de demandes en ce moment. Patientez une minute." : "Lots of requests right now. Please wait a minute.";
+    return lang === "fr" ? "Je n'ai pas pu répondre. Réessayez." : "I couldn't answer. Please try again.";
+  };
+
+  // Runs one assistant turn for `history` (which ends with the user's message). Tokens stream in
+  // over SSE (/api/chat/stream); if the stream fails before the first token it falls back to
+  // /api/chat. Stop aborts the request and keeps whatever was already written.
+  const runAssistant = async (history: ChatTurn[]) => {
+    const payload = history
+      .filter((m) => !m.error && m.content.trim())
+      .map((m) => ({ role: m.role, content: m.content }));
+    stickRef.current = true;
+    setChatMessages([...history, { role: "assistant", content: "", ts: Date.now() }]);
     setChatLoading(true);
     setStreaming(true);
 
-    const updateAssistant = (text: string) => {
+    const patchLast = (patch: Partial<ChatTurn>) =>
       setChatMessages((prev) => {
         const copy = [...prev];
-        // The assistant bubble is the last element while streaming.
-        const lastIdx = copy.length - 1;
-        if (lastIdx >= 0 && copy[lastIdx].role === "assistant" && copy[lastIdx].content === "") {
-          copy[lastIdx] = { ...copy[lastIdx], content: text };
-        }
+        const i = copy.length - 1;
+        if (i >= 0 && copy[i].role === "assistant") copy[i] = { ...copy[i], ...patch };
         return copy;
       });
-    };
 
-    let received = false;
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const body = JSON.stringify({ sessionId: chatSessionIdRef.current, lang, messages: payload });
+    let acc = "";
     try {
-      const res = await fetch("/api/chat/stream", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ sessionId: chatSessionIdRef.current, lang, messages: turns }),
-      });
-      if (!res.ok || !res.body) throw new Error("stream unavailable");
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      let acc = "";
-      while (true) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const parts = buffer.split("\n\n");
-        buffer = parts.pop() || "";
-        for (const part of parts) {
-          const line = part.trim();
-          if (!line.startsWith("data:")) continue;
-          try {
-            const evt = JSON.parse(line.slice(5).trim());
-            if (evt.delta) { acc += evt.delta; received = true; updateAssistant(acc); }
-            else if (evt.error) { if (!received) updateAssistant(evt.error); }
-          } catch { /* ignore malformed SSE line */ }
-        }
-      }
-      if (!received) throw new Error("no tokens");
-    } catch {
-      // Fallback to non-streaming endpoint.
+      let streamed = false;
       try {
-        const res2 = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ sessionId: chatSessionIdRef.current, lang, messages: turns }),
-        });
-        const data = await res2.json();
-        const reply = res2.ok && data.reply
-          ? data.reply
-          : data.error || (lang === "fr" ? "Désolé, je n'ai pas pu répondre." : "Sorry, I couldn't respond.");
-        updateAssistant(reply);
-        received = true;
-      } catch {
-        if (!received) {
-          updateAssistant(lang === "fr" ? "Impossible de me connecter. Vérifiez votre connexion." : "Couldn't connect. Check your connection.");
+        const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal: controller.signal });
+        if (res.status === 429) {
+          const data = await res.json().catch(() => ({}));
+          patchLast({ content: errText(429, data.error), error: true });
+          return;
         }
+        if (!res.ok || !res.body) throw new Error("stream unavailable");
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let buffer = "";
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split("\n\n");
+          buffer = parts.pop() || "";
+          for (const part of parts) {
+            const line = part.trim();
+            if (!line.startsWith("data:")) continue;
+            try {
+              const evt = JSON.parse(line.slice(5).trim());
+              if (evt.delta) {
+                acc += evt.delta;
+                streamed = true;
+                patchLast({ content: acc });
+              } else if (evt.error && !streamed) {
+                patchLast({ content: evt.error, error: true });
+                return;
+              }
+            } catch { /* ignore a malformed SSE line */ }
+          }
+        }
+        if (!streamed) throw new Error("no tokens");
+      } catch (err: any) {
+        if (controller.signal.aborted) throw err;
+        if (streamed) return; // connection dropped mid-answer: keep what arrived
+        const res2 = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal: controller.signal });
+        const data = await res2.json().catch(() => ({}));
+        if (res2.ok && data.reply) patchLast({ content: data.reply });
+        else patchLast({ content: errText(res2.status, data.error), error: true });
+      }
+    } catch {
+      if (controller.signal.aborted) {
+        // Stopped by the user: keep the partial answer, or remove the empty bubble.
+        if (!acc) setChatMessages((prev) => (prev.length && prev[prev.length - 1].role === "assistant" && !prev[prev.length - 1].content ? prev.slice(0, -1) : prev));
+      } else {
+        patchLast({ content: lang === "fr" ? "Connexion impossible. Vérifiez votre réseau puis réessayez." : "Couldn't connect. Check your network and try again.", error: true });
       }
     } finally {
+      if (abortRef.current === controller) abortRef.current = null;
       setChatLoading(false);
       setStreaming(false);
     }
   };
 
-  const handleChatSend = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const text = inputText.trim();
-    if (!text || chatLoading) return;
-    const nextTurns: ChatTurn[] = [...chatMessages, { role: "user", content: text }];
+  const sendChat = (raw: string) => {
+    const text = raw.trim();
+    if (!text || chatLoading || visionLoading) return;
     setInputText("");
-    await streamChat(nextTurns);
+    runAssistant([...chatMessages.filter((m) => !m.error), { role: "user", content: text, ts: Date.now() }]);
   };
 
-  // Image attach → Gemini vision. Reads the picked file as base64 and posts it to /api/ai-vision,
-  // then shows the analysis as an assistant message.
+  const handleChatSend = (e: React.FormEvent) => {
+    e.preventDefault();
+    sendChat(inputText);
+  };
+
+  const stopChat = () => abortRef.current?.abort();
+
+  // Retry a failed answer, or regenerate the last one: re-run from the last user message.
+  const rerunLast = () => {
+    if (chatLoading) return;
+    let end = chatMessages.length;
+    while (end > 0 && chatMessages[end - 1].role === "assistant") end--;
+    if (end === 0) return;
+    runAssistant(chatMessages.slice(0, end));
+  };
+
+  // Photo → vision analysis. The photo is downscaled first (phone photos are several MB), shown as
+  // a small preview in the conversation, and the analysis becomes part of the chat history.
   const handleImagePick = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-    if (!file.type.startsWith("image/")) return;
-    if (file.size > 5 * 1024 * 1024) return;
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = reader.result as string;
-      const base64 = dataUrl.split(",")[1] || "";
-      setVisionLoading(true);
-      setChatMessages((prev) => [...prev, { role: "user", content: lang === "fr" ? "📷 [Image jointe]" : "📷 [Image attached]", ts: Date.now() }]);
-      try {
-        const res = await fetch("/api/ai-vision", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ imageBase64: base64, mimeType: file.type, lang, prompt: inputText.trim() || undefined }),
-        });
-        const data = await res.json();
-        setChatMessages((prev) => [...prev, {
-          role: "assistant",
-          content: res.ok && data.text ? data.text : (data.error || (lang === "fr" ? "Impossible d'analyser l'image." : "Couldn't analyze the image.")),
-          ts: Date.now(),
-        }]);
-      } catch {
-        setChatMessages((prev) => [...prev, { role: "assistant", content: lang === "fr" ? "Échec de l'analyse de l'image." : "Image analysis failed.", ts: Date.now() }]);
-      } finally {
-        setVisionLoading(false);
-        setInputText("");
-      }
-    };
-    reader.readAsDataURL(file);
+    e.target.value = "";
+    if (!file || !file.type.startsWith("image/") || chatLoading || visionLoading) return;
+    const question = inputText.trim();
+    setInputText("");
+    setVisionLoading(true);
+    stickRef.current = true;
+    let preview: string | undefined;
+    try {
+      const { compressImage, blobToBase64 } = await import("../lib/image.ts");
+      const [full, thumb] = await Promise.all([compressImage(file, 1280, 0.8), compressImage(file, 240, 0.6)]);
+      preview = `data:${thumb.mimeType};base64,${await blobToBase64(thumb.blob)}`;
+      setChatMessages((prev) => [...prev.filter((m) => !m.error), {
+        role: "user",
+        content: question || (lang === "fr" ? "[Photo] Qu'est-ce que c'est, et quel service me faut-il ?" : "[Photo] What is this, and which service do I need?"),
+        image: preview,
+        ts: Date.now(),
+      }]);
+      const res = await fetch("/api/ai-vision", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ imageBase64: await blobToBase64(full.blob), mimeType: full.mimeType, lang, prompt: question || undefined }),
+      });
+      const data = await res.json().catch(() => ({}));
+      setChatMessages((prev) => [...prev, res.ok && data.text
+        ? { role: "assistant", content: data.text, ts: Date.now() }
+        : { role: "assistant", content: errText(res.status, data.error), ts: Date.now(), error: true }]);
+    } catch {
+      setChatMessages((prev) => [...prev, { role: "assistant", content: lang === "fr" ? "Échec de l'analyse de la photo." : "Photo analysis failed.", ts: Date.now(), error: true }]);
+    } finally {
+      setVisionLoading(false);
+    }
   };
+
+  const plainText = (text: string) => text.replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").replace(/[#*`_]/g, "").trim();
 
   // Per-message read-aloud (French/English TTS).
   const speakMessage = (text: string) => {
     if (!window.speechSynthesis) return;
     window.speechSynthesis.cancel();
-    const clean = text.replace(/[#*`_]/g, "").trim();
-    const u = new SpeechSynthesisUtterance(clean);
+    const u = new SpeechSynthesisUtterance(plainText(text));
     u.lang = lang === "fr" ? "fr-FR" : "en-US";
     window.speechSynthesis.speak(u);
   };
 
-  // Lightweight markdown -> safe HTML (bold, italic, code, line breaks). No raw HTML injection.
-  const renderRich = (text: string) => {
-    const escaped = text
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
-    const html = escaped
-      .replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>")
-      .replace(/\*(.+?)\*/g, "<em>$1</em>")
-      .replace(/`(.+?)`/g, "<code>$1</code>")
-      .replace(/\n/g, "<br/>");
-    return { __html: html };
+  const [copiedAt, setCopiedAt] = useState<number | null>(null);
+  const copyMessage = (i: number, text: string) => {
+    navigator.clipboard?.writeText(plainText(text)).then(() => {
+      setCopiedAt(i);
+      setTimeout(() => setCopiedAt((c) => (c === i ? null : c)), 1500);
+    }).catch(() => {});
+  };
+
+  // Small, safe markdown renderer (React nodes, no HTML injection): paragraphs, bullet and numbered
+  // lists, headings, **bold**, *italic*, `code` and links. [Name](provider:ID) becomes a button that
+  // opens that provider's profile; only http(s) links are rendered as real links.
+  const renderInline = (text: string, key: string): React.ReactNode[] => {
+    const out: React.ReactNode[] = [];
+    const re = /\[([^\]]+)\]\(([^)\s]+)\)|\*\*([^*]+)\*\*|`([^`]+)`|\*([^*\s][^*]*)\*/g;
+    let last = 0;
+    let m: RegExpExecArray | null;
+    let n = 0;
+    while ((m = re.exec(text))) {
+      if (m.index > last) out.push(text.slice(last, m.index));
+      const k = `${key}-${n++}`;
+      if (m[1] !== undefined) {
+        const target = m[2];
+        if (target.startsWith("provider:") && onOpenProvider) {
+          const id = target.slice(9);
+          out.push(
+            <button key={k} type="button" onClick={() => onOpenProvider(id)} className="inline font-semibold text-[#B2482A] underline decoration-[#B2482A]/40 underline-offset-2 hover:decoration-[#B2482A] cursor-pointer">
+              {m[1]}
+            </button>
+          );
+        } else if (/^https?:\/\//i.test(target)) {
+          out.push(<a key={k} href={target} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 text-amber-900">{m[1]}</a>);
+        } else {
+          out.push(<strong key={k}>{m[1]}</strong>);
+        }
+      } else if (m[3] !== undefined) out.push(<strong key={k}>{m[3]}</strong>);
+      else if (m[4] !== undefined) out.push(<code key={k} className="px-1 py-0.5 rounded bg-amber-100/70 text-[0.92em]">{m[4]}</code>);
+      else if (m[5] !== undefined) out.push(<em key={k}>{m[5]}</em>);
+      last = re.lastIndex;
+    }
+    if (last < text.length) out.push(text.slice(last));
+    return out;
+  };
+
+  const renderRich = (text: string): React.ReactNode => {
+    const blocks: React.ReactNode[] = [];
+    const lines = text.replace(/\r/g, "").split("\n");
+    let i = 0;
+    let b = 0;
+    while (i < lines.length) {
+      const line = lines[i];
+      if (!line.trim()) { i++; continue; }
+      const bullet = /^\s*[-*•]\s+/;
+      const numbered = /^\s*\d+[.)]\s+/;
+      if (bullet.test(line) || numbered.test(line)) {
+        const ordered = numbered.test(line);
+        const items: string[] = [];
+        while (i < lines.length && (ordered ? numbered : bullet).test(lines[i])) {
+          items.push(lines[i].replace(ordered ? numbered : bullet, ""));
+          i++;
+        }
+        const Tag = ordered ? "ol" : "ul";
+        blocks.push(
+          <Tag key={b++} className={`${ordered ? "list-decimal" : "list-disc"} pl-5 space-y-1 my-1.5`}>
+            {items.map((it, j) => <li key={j}>{renderInline(it, `l${b}-${j}`)}</li>)}
+          </Tag>
+        );
+        continue;
+      }
+      const heading = /^\s*#{1,4}\s+(.*)$/.exec(line);
+      if (heading) {
+        blocks.push(<p key={b++} className="font-semibold mt-2 mb-0.5">{renderInline(heading[1], `h${b}`)}</p>);
+        i++;
+        continue;
+      }
+      const para: string[] = [];
+      while (i < lines.length && lines[i].trim() && !bullet.test(lines[i]) && !numbered.test(lines[i]) && !/^\s*#{1,4}\s+/.test(lines[i])) {
+        para.push(lines[i]);
+        i++;
+      }
+      blocks.push(
+        <p key={b++} className="my-1 first:mt-0 last:mb-0">
+          {para.map((p, j) => <React.Fragment key={j}>{j > 0 && <br />}{renderInline(p, `p${b}-${j}`)}</React.Fragment>)}
+        </p>
+      );
+    }
+    return blocks;
   };
 
   const quickReplies = lang === "fr"
@@ -250,6 +372,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
 
   // Clears the conversation (memory reset) — local transcript + server session.
   const handleChatReset = () => {
+    abortRef.current?.abort();
     setChatMessages([]);
     try {
       localStorage.removeItem("ov_chat_history");
@@ -265,29 +388,15 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
     }
   };
 
-  // AI availability banner: the server returns a specific 503 body when GEMINI_API_KEY is not set,
-  // and the first request of every session used to just silently fall back to the generic error
-  // string ("Une erreur est survenue."). We now probe once on mount and keep a stable flag so the
-  // UI can show an explicit "AI unavailable — running in offline phrasebook mode" banner instead
-  // of letting the user type and wonder why nothing ever comes back.
+  // Is the assistant configured? A cheap status call (it used to send a real "ping" prompt to the
+  // model on every visit, spending quota just to find out).
   const [aiAvailable, setAiAvailable] = useState<boolean | null>(null);
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/ai-guide", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: "ping", task: "chat" }),
-    })
-      .then((r) => r.json())
-      .then((data) => {
-        if (cancelled) return;
-        // The route returns { error: "..." } with a 503 when the key is missing; any other shape
-        // (including a real answer) means the service is live.
-        setAiAvailable(!data?.error);
-      })
-      .catch(() => {
-        if (!cancelled) setAiAvailable(false);
-      });
+    fetch("/api/ai/status")
+      .then((r) => (r.ok ? r.json() : { chat: true }))
+      .then((data) => { if (!cancelled) setAiAvailable(data?.chat !== false); })
+      .catch(() => { if (!cancelled) setAiAvailable(navigator.onLine !== false); });
     return () => {
       cancelled = true;
     };
@@ -313,8 +422,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
         chat: "Discuter",
         translate: "Traducteur",
         polish: "Rédacteur Pro",
-        pricing: "Tarifs de l'Est",
-        video: "Guide Vidéo"
+        pricing: "Prix justes",
       },
       thinking: "L'assistant réfléchit...",
       audioPrompt: "Écouter la prononciation locale (Phonétique)",
@@ -322,10 +430,6 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
       offlinePhrasesTitle: `Phrases courantes de ${cityText(lang)} (Traduction Instantanée)`,
       listening: "Écoute en cours... parlez maintenant",
       voiceUnavailable: "La dictée vocale n'est pas activée sur ce navigateur.",
-      videoTitle: "Recherche par Guide Vidéo",
-      videoSubtitle: "Bientôt disponible (Phase post-lancement)",
-      videoDesc: `Enregistrez ou téléchargez une courte vidéo montrant votre panne ou votre besoin. Notre IA l'analysera pour vous proposer les meilleurs prestataires de ${cityText(lang)} !`,
-      startVideo: "Activer la caméra",
       speakResponse: "Lire à voix haute",
       stopSpeech: "Arrêter la lecture"
     },
@@ -344,8 +448,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
         chat: "Chat",
         translate: "Translator",
         polish: "Pro Writer",
-        pricing: "East Region Prices",
-        video: "Video Guide"
+        pricing: "Fair prices",
       },
       thinking: "The assistant is thinking...",
       audioPrompt: "Listen to local pronunciation (Phonetic)",
@@ -353,10 +456,6 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
       offlinePhrasesTitle: `Common ${cityText(lang)} Phrases (Instant Match)`,
       listening: "Listening... speak now",
       voiceUnavailable: "Voice recognition is not supported on this browser.",
-      videoTitle: "Video Guide Search",
-      videoSubtitle: "Coming Soon (Post-launch Phase)",
-      videoDesc: `Record or upload a short video showing your technical issue or project. Our AI will analyze it to suggest the best local providers in ${cityText(lang)}!`,
-      startVideo: "Activate camera",
       speakResponse: "Read response aloud",
       stopSpeech: "Stop reading"
     }
@@ -563,13 +662,12 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
 
       {/* Tabs */}
       <div className="flex flex-wrap bg-amber-100/50 p-1 rounded-xl gap-1 mb-5">
-        {(["chat", "translate", "polish", "pricing", "video"] as const).map((tab) => {
+        {(["chat", "translate", "polish", "pricing"] as const).map((tab) => {
           const icons = {
             chat: MessageSquare,
             translate: Languages,
             polish: FileText,
             pricing: Landmark,
-            video: Video,
           };
           const Icon = icons[tab];
           return (
@@ -594,31 +692,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
         })}
       </div>
 
-      {/* Stage D: Post-Launch Video Guide Tab Overlay */}
-      {activeTab === "video" ? (
-        <div className="bg-amber-100/30 border border-amber-200 rounded-2xl p-6 text-center space-y-4">
-          <div className="relative w-24 h-24 mx-auto bg-amber-950/10 rounded-full flex items-center justify-center">
-            <VideoOff className="w-10 h-10 text-amber-800" />
-            <span className="absolute -top-1 -right-1 bg-amber-600 text-[8px] font-black uppercase text-white px-1.5 py-0.5 rounded-full">
-              Soon
-            </span>
-          </div>
-          <div className="space-y-1.5">
-            <h4 className="text-sm font-bold text-amber-950">{t.videoTitle}</h4>
-            <p className="text-xs text-amber-800 font-medium">{t.videoSubtitle}</p>
-            <p className="text-xs text-amber-900/80 leading-relaxed font-serif max-w-sm mx-auto">
-              {t.videoDesc}
-            </p>
-          </div>
-          <button
-            disabled
-            className="px-5 py-2 bg-amber-900/20 text-amber-950/50 rounded-xl text-xs font-bold border border-amber-950/10 cursor-not-allowed"
-          >
-            {t.startVideo}
-          </button>
-        </div>
-      ) : (
-        <div className="space-y-4">
+      <div className="space-y-4">
           {/* Stateful chat thread (memory + continuity) — shown only on the Chat tab */}
           {activeTab === "chat" && (
             <div className="space-y-3">
@@ -644,7 +718,12 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                 )}
               </div>
 
-              <div className="h-[360px] overflow-y-auto space-y-3 pr-1 bg-gradient-to-b from-amber-50/40 to-white border border-amber-100 rounded-2xl p-3.5 scrollbar-thin">
+              <div
+                ref={chatScrollRef}
+                onScroll={onChatScroll}
+                aria-live="polite"
+                className="h-[min(58vh,520px)] min-h-[300px] overflow-y-auto space-y-3 pr-1 bg-gradient-to-b from-amber-50/40 to-white border border-amber-100 rounded-2xl p-3.5 scrollbar-thin"
+              >
                 {chatMessages.length === 0 && (
                   <div className="flex flex-col items-center text-center py-10 px-4 gap-3">
                     <div className="w-14 h-14 rounded-full bg-amber-600 overflow-hidden shadow-md border border-amber-500">
@@ -654,10 +733,10 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                       <p className="text-sm font-bold text-amber-950">
                         {lang === "fr" ? "Bonjour ! Je suis votre assistant One Village" : "Hi! I'm your One Village assistant"}
                       </p>
-                      <p className="text-xs text-amber-800/70 mt-1">
+                      <p className="text-xs text-amber-800/70 mt-1 max-w-sm">
                         {lang === "fr"
-                          ? `Posez une question sur les services à ${cityText(lang)}. Je me souviendrai de notre conversation.`
-                          : `Ask about services in ${cityText(lang)}. I'll remember our conversation.`}
+                          ? `Je connais les prestataires inscrits à ${cityText(lang)} et leurs tarifs. Posez votre question, ou envoyez une photo du problème.`
+                          : `I know the providers listed in ${cityText(lang)} and their rates. Ask a question, or send a photo of the problem.`}
                       </p>
                     </div>
                     <div className="flex flex-wrap justify-center gap-1.5 max-w-sm">
@@ -665,8 +744,9 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                         <button
                           key={q}
                           type="button"
-                          onClick={() => { setInputText(q); }}
-                          className="text-[11px] font-medium bg-white border border-amber-200 text-amber-900 px-3 py-1.5 rounded-full hover:bg-amber-100/60 transition-colors cursor-pointer"
+                          onClick={() => sendChat(q)}
+                          disabled={aiAvailable === false}
+                          className="text-[11px] font-medium bg-white border border-amber-200 text-amber-900 px-3 py-1.5 rounded-full hover:bg-amber-100/60 transition-colors cursor-pointer disabled:opacity-50"
                         >
                           {q}
                         </button>
@@ -677,8 +757,9 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
 
                 {chatMessages.map((m, i) => {
                   const isUser = m.role === "user";
-                  const isLastAssistant = !isUser && i === chatMessages.length - 1;
-                  const showTyping = isLastAssistant && m.content === "" && streaming;
+                  const isLast = i === chatMessages.length - 1;
+                  const showTyping = !isUser && isLast && m.content === "" && streaming;
+                  const canRerun = !isUser && isLast && !chatLoading && !visionLoading;
                   return (
                     <div key={i} className={`flex gap-2 ${isUser ? "justify-end" : "justify-start"} animate-fade-in`}>
                       {!isUser && (
@@ -686,44 +767,75 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                           <img src={brandLogo} alt="" className="w-full h-full object-cover" />
                         </div>
                       )}
-                      <div className={`max-w-[78%] ${isUser ? "items-end" : "items-start"} flex flex-col`}>
+                      <div className={`max-w-[85%] sm:max-w-[78%] ${isUser ? "items-end" : "items-start"} flex flex-col`}>
+                        {m.image && (
+                          <img src={m.image} alt={lang === "fr" ? "Photo envoyée" : "Photo sent"} className="mb-1 w-36 h-36 object-cover rounded-2xl border border-amber-200" />
+                        )}
                         <div
-                          className={`px-3.5 py-2.5 rounded-2xl text-xs leading-relaxed shadow-sm ${
+                          className={`px-3.5 py-2.5 rounded-2xl text-[13px] leading-relaxed shadow-sm ${
                             isUser
                               ? "bg-[#E8A317] text-[#11211A] rounded-tr-sm"
+                              : m.error
+                              ? "bg-red-50 text-red-900 border border-red-200 rounded-tl-sm"
                               : "bg-white text-amber-950 border border-amber-100 rounded-tl-sm"
                           }`}
                         >
                           {showTyping ? (
-                            <div className="flex items-center gap-1.5 py-1">
+                            <div className="flex items-center gap-1.5 py-1" aria-label={t.thinking}>
                               <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce" style={{ animationDelay: "0ms" }} />
                               <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce" style={{ animationDelay: "120ms" }} />
                               <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-bounce" style={{ animationDelay: "240ms" }} />
                             </div>
                           ) : isUser ? (
                             <span className="whitespace-pre-line">{m.content}</span>
+                          ) : m.error ? (
+                            <span className="flex items-start gap-1.5"><AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" />{m.content}</span>
                           ) : (
-                            <span className="whitespace-pre-wrap" dangerouslySetInnerHTML={renderRich(m.content)} />
+                            <div className="break-words">{renderRich(m.content)}</div>
                           )}
                         </div>
                         {!isUser && !showTyping && m.content && (
-                          <div className="flex items-center gap-2 mt-1 px-1">
-                            <button
-                              type="button"
-                              onClick={() => speakMessage(m.content)}
-                              className="text-amber-600 hover:text-amber-900 transition-colors cursor-pointer"
-                              title={lang === "fr" ? "Lire à voix haute" : "Read aloud"}
-                            >
-                              <Volume2 className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => navigator.clipboard?.writeText(m.content)}
-                              className="text-amber-600 hover:text-amber-900 transition-colors cursor-pointer"
-                              title={lang === "fr" ? "Copier" : "Copy"}
-                            >
-                              <Copy className="w-3.5 h-3.5" />
-                            </button>
+                          <div className="flex items-center gap-2.5 mt-1 px-1">
+                            {m.error ? (
+                              canRerun && (
+                                <button type="button" onClick={rerunLast} className="text-[11px] font-semibold text-amber-900 hover:text-amber-950 flex items-center gap-1 cursor-pointer">
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                  {lang === "fr" ? "Réessayer" : "Retry"}
+                                </button>
+                              )
+                            ) : (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => speakMessage(m.content)}
+                                  className="text-amber-600 hover:text-amber-900 transition-colors cursor-pointer"
+                                  title={lang === "fr" ? "Lire à voix haute" : "Read aloud"}
+                                  aria-label={lang === "fr" ? "Lire à voix haute" : "Read aloud"}
+                                >
+                                  <Volume2 className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => copyMessage(i, m.content)}
+                                  className="text-amber-600 hover:text-amber-900 transition-colors cursor-pointer"
+                                  title={lang === "fr" ? "Copier" : "Copy"}
+                                  aria-label={lang === "fr" ? "Copier" : "Copy"}
+                                >
+                                  {copiedAt === i ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                                </button>
+                                {canRerun && (
+                                  <button
+                                    type="button"
+                                    onClick={rerunLast}
+                                    className="text-amber-600 hover:text-amber-900 transition-colors cursor-pointer"
+                                    title={lang === "fr" ? "Autre réponse" : "Regenerate"}
+                                    aria-label={lang === "fr" ? "Autre réponse" : "Regenerate"}
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </>
+                            )}
                             {m.ts && (
                               <span className="text-[9px] text-amber-700/50">
                                 {new Date(m.ts).toLocaleTimeString(lang === "fr" ? "fr-FR" : "en-US", { hour: "2-digit", minute: "2-digit" })}
@@ -748,11 +860,10 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                     </div>
                     <div className="bg-white border border-amber-100 rounded-2xl rounded-tl-sm px-3.5 py-2.5 flex items-center gap-2 text-xs text-amber-700">
                       <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      {lang === "fr" ? "Analyse de l'image..." : "Analyzing image..."}
+                      {lang === "fr" ? "J'examine la photo…" : "Looking at the photo…"}
                     </div>
                   </div>
                 )}
-                <div ref={chatBottomRef} />
               </div>
             </div>
           )}
@@ -823,7 +934,8 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                 onChange={(e) => setInputText(e.target.value)}
                 onKeyDown={(e) => {
                   // Enter sends on the chat tab (Shift+Enter = newline); other tabs keep default.
-                  if (activeTab === "chat" && e.key === "Enter" && !e.shiftKey) {
+                  const coarse = window.matchMedia?.("(pointer: coarse)").matches;
+                  if (activeTab === "chat" && e.key === "Enter" && !e.shiftKey && !coarse && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     handleChatSend(e as any);
                   }
@@ -837,7 +949,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                     ? t.polishPlaceholder
                     : t.pricingPlaceholder
                 }
-                className="w-full min-h-[90px] max-h-[160px] bg-white border border-amber-200 rounded-xl p-3.5 text-sm text-amber-950 placeholder-amber-900/40 focus:outline-none focus:ring-2 focus:ring-amber-600 focus:border-transparent transition-all pr-24"
+                className={`w-full ${activeTab === "chat" ? "min-h-[64px]" : "min-h-[90px]"} max-h-[160px] bg-white border border-amber-200 rounded-xl p-3.5 text-sm text-amber-950 placeholder-amber-900/40 focus:outline-none focus:ring-2 focus:ring-amber-600 focus:border-transparent transition-all pr-32`}
               />
 
               <div className="absolute bottom-3 right-3 flex items-center gap-2">
@@ -880,9 +992,20 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                   )}
                 </button>
 
+                {activeTab === "chat" && streaming ? (
+                <button
+                  type="button"
+                  onClick={stopChat}
+                  title={lang === "fr" ? "Arrêter" : "Stop"}
+                  aria-label={lang === "fr" ? "Arrêter la réponse" : "Stop the answer"}
+                  className="p-2 bg-amber-950 text-white rounded-lg transition-all active:scale-95 cursor-pointer"
+                >
+                  <Square className="w-4 h-4 fill-current" />
+                </button>
+                ) : (
                 <button
                   type="submit"
-                  disabled={(activeTab === "chat" ? chatLoading : loading) || !inputText.trim()}
+                  disabled={(activeTab === "chat" ? chatLoading || visionLoading : loading) || !inputText.trim()}
                   id="btn-ai-submit"
                   className="p-2 bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] rounded-lg disabled:opacity-45 transition-all duration-150 hover:scale-105 active:scale-95 cursor-pointer"
                 >
@@ -892,14 +1015,14 @@ export default function AIGuide({ onApplyPolishedDescription, lang }: AIGuidePro
                     <Send className="w-4 h-4" />
                   )}
                 </button>
+                )}
               </div>
             </div>
           </form>
-        </div>
-      )}
+      </div>
 
       {/* Response Box (single-shot tools only — the Chat tab renders its own thread) */}
-      {(loading || response) && activeTab !== "video" && activeTab !== "chat" && (
+      {(loading || response) && activeTab !== "chat" && (
         <div className="mt-5 bg-white border border-amber-100 rounded-2xl p-4 shadow-inner space-y-3">
           {loading ? (
             <div className="flex items-center gap-2.5 text-xs text-amber-800 py-4">

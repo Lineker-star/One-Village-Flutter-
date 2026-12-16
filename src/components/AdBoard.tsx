@@ -8,7 +8,6 @@ import { motion } from "motion/react";
 import { ServiceProvider, UserProfile } from "../types.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 import { supabaseService } from "../lib/supabase.ts";
-import ChatInterface from "./ChatInterface.tsx";
 import {
   PlusCircle,
   Megaphone,
@@ -39,9 +38,11 @@ const URGENCY_STYLES: Record<string, string> = {
 interface AdBoardProps {
   lang: "fr" | "en";
   currentUser: UserProfile | null;
+  /** Opens the Messages view on a conversation with the ad's poster, composer pre-filled. */
+  onOpenChat?: (poster: ServiceProvider, draft: string) => void;
 }
 
-export default function AdBoard({ lang, currentUser }: AdBoardProps) {
+export default function AdBoard({ lang, currentUser, onOpenChat }: AdBoardProps) {
   const activeCity = useActiveCity();
   const [ads, setAds] = useState<CommunityAdRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -81,7 +82,6 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
 
   const [statusUpdatingId, setStatusUpdatingId] = useState<string | null>(null);
   const [deletingId, setDeletingId] = useState<string | null>(null);
-  const [activeChatWithPoster, setActiveChatWithPoster] = useState<ServiceProvider | null>(null);
 
   const t = {
     fr: {
@@ -311,7 +311,10 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
       verified: false,
       available: true,
     };
-    setActiveChatWithPoster(posterAsProvider);
+    onOpenChat?.(
+      posterAsProvider,
+      lang === "fr" ? `Bonjour, je vous écris au sujet de votre annonce « ${ad.title} ».` : `Hello, I'm writing about your request "${ad.title}".`
+    );
   };
 
   const getUrgencyBadge = (level: string) => {
@@ -337,19 +340,6 @@ export default function AdBoard({ lang, currentUser }: AdBoardProps) {
         : `Hello, I'm contacting you about your ad: ${ad.title}`;
     return `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
   };
-
-  if (activeChatWithPoster && currentUser) {
-    return (
-      <div className="animate-fade-in">
-        <ChatInterface
-          provider={activeChatWithPoster}
-          currentUser={currentUser}
-          lang={lang}
-          onBack={() => setActiveChatWithPoster(null)}
-        />
-      </div>
-    );
-  }
 
   return (
     <div id="community-ads-section" className="space-y-6">

@@ -26,7 +26,7 @@ import {
 } from "../lib/notifications.ts";
 import type { UserProfile } from "../types.ts";
 
-export type AppView = "browse" | "ai" | "ads" | "jobs" | "professionals" | "dashboard";
+export type AppView = "browse" | "ai" | "ads" | "jobs" | "professionals" | "dashboard" | "messages";
 type Lang = "fr" | "en";
 
 export const VIEW_META: Record<AppView, { fr: string; en: string; subFr: string; subEn: string; icon: React.ComponentType<any> }> = {
@@ -35,7 +35,8 @@ export const VIEW_META: Record<AppView, { fr: string; en: string; subFr: string;
   jobs: { fr: "Emplois", en: "Jobs", subFr: "Offres d'emploi locales", subEn: "Local job openings", icon: Briefcase },
   professionals: { fr: "Talents", en: "Talent", subFr: "Profils professionnels", subEn: "Professional profiles", icon: Users },
   ai: { fr: "Assistant", en: "Assistant", subFr: "Prix justes, traductions, conseils", subEn: "Fair prices, translations, advice", icon: Sparkles },
-  dashboard: { fr: "Mon espace", en: "My space", subFr: "Réservations, messages et profil", subEn: "Bookings, messages and profile", icon: LayoutDashboard },
+  messages: { fr: "Messages", en: "Messages", subFr: "Vos conversations", subEn: "Your conversations", icon: MessageCircle },
+  dashboard: { fr: "Mon espace", en: "My space", subFr: "Réservations et profil", subEn: "Bookings and profile", icon: LayoutDashboard },
 };
 
 export function initials(name?: string | null) {
@@ -318,13 +319,15 @@ interface ShellNavProps {
   onLogout: () => void;
   onSettings: () => void;
   onShowWelcome: () => void;
+  /** Unread direct messages, shown on the Messages entry. */
+  messagesBadge?: number;
 }
 
 export function DesktopSidebar(p: ShellNavProps & { brandLogo: string }) {
   const fr = p.lang === "fr";
   const discover: AppView[] = ["browse", "ads", "jobs", "professionals", "ai"];
   const mine: AppView[] = p.currentUser
-    ? ["dashboard"]
+    ? ["messages", "dashboard"]
     : [];
 
   const item = (v: AppView) => {
@@ -343,6 +346,11 @@ export function DesktopSidebar(p: ShellNavProps & { brandLogo: string }) {
         <Icon className={`w-[18px] h-[18px] ${active ? "text-[#F2B840]" : "text-amber-800/60 group-hover:text-amber-950"}`} strokeWidth={2} />
         <span className="font-medium">{fr ? meta.fr : meta.en}</span>
         {v === "ai" && <span className="ml-auto text-[10px] font-semibold uppercase tracking-wide text-[#B2482A]">IA</span>}
+        {v === "messages" && !!p.messagesBadge && (
+          <span className="ml-auto min-w-5 h-5 px-1.5 rounded-full bg-[#B2482A] text-white text-[11px] font-bold grid place-items-center" aria-label={fr ? `${p.messagesBadge} non lus` : `${p.messagesBadge} unread`}>
+            {p.messagesBadge > 99 ? "99+" : p.messagesBadge}
+          </span>
+        )}
       </button>
     );
   };
@@ -522,7 +530,8 @@ export function MobileAppBar({
 export function MobileMenuSheet(p: ShellNavProps & { open: boolean; onClose: () => void }) {
   const fr = p.lang === "fr";
   const go = (v: AppView) => { p.onClose(); p.onNavigate(v); };
-  const tiles: Array<{ key: string; label: string; icon: React.ComponentType<any>; onClick: () => void; tone: string; show?: boolean }> = [
+  const tiles: Array<{ key: string; label: string; icon: React.ComponentType<any>; onClick: () => void; tone: string; show?: boolean; badge?: number }> = [
+    { key: "messages", label: fr ? "Messages" : "Messages", icon: MessageCircle, onClick: () => go("messages"), tone: "bg-white text-amber-950 ring-1 ring-amber-900/10", show: !!p.currentUser, badge: p.messagesBadge },
     { key: "dashboard", label: fr ? "Mon espace" : "My space", icon: LayoutDashboard, onClick: () => go("dashboard"), tone: "bg-amber-950 text-[#F2B840]", show: !!p.currentUser },
     { key: "ai", label: fr ? "Assistant IA" : "AI assistant", icon: Sparkles, onClick: () => go("ai"), tone: "bg-[#B2482A] text-white" },
     { key: "pros", label: fr ? "Talents" : "Talent", icon: Users, onClick: () => go("professionals"), tone: "bg-[#E8A317] text-amber-950" },
@@ -582,12 +591,17 @@ export function MobileMenuSheet(p: ShellNavProps & { open: boolean; onClose: () 
               </div>
             )}
 
-            <div className="px-5 grid grid-cols-4 gap-2.5">
+            <div className={`px-5 grid ${tiles.filter((t) => t.show !== false).length > 4 ? "grid-cols-5 gap-2" : "grid-cols-4 gap-2.5"}`}>
               {tiles.filter((t) => t.show !== false).map((t) => {
                 const Icon = t.icon;
                 return (
-                  <button key={t.key} onClick={t.onClick} className="flex flex-col items-center gap-1.5 active:scale-95 transition cursor-pointer">
-                    <span className={`w-14 h-14 rounded-2xl flex items-center justify-center ${t.tone}`}><Icon className="w-6 h-6" /></span>
+                  <button key={t.key} onClick={t.onClick} aria-label={t.badge ? `${t.label}, ${t.badge} ${fr ? (t.badge > 1 ? "non lus" : "non lu") : "unread"}` : undefined} className="flex flex-col items-center gap-1.5 active:scale-95 transition cursor-pointer">
+                    <span className={`relative w-[52px] h-[52px] rounded-2xl flex items-center justify-center ${t.tone}`}>
+                      <Icon className="w-6 h-6" />
+                      {!!t.badge && (
+                        <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-[#B2482A] text-white text-[10px] font-bold grid place-items-center ring-2 ring-[#F5F1E6]">{t.badge > 99 ? "99+" : t.badge}</span>
+                      )}
+                    </span>
                     <span className="text-[11px] font-medium text-amber-950 text-center leading-tight">{t.label}</span>
                   </button>
                 );

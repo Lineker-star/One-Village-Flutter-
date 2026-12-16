@@ -144,6 +144,21 @@ function mapBookingRow(row: any): RealBooking {
 // "mine" (rendered right-aligned, reusing the "customer" literal) vs "theirs" ("provider") relative
 // to whichever user is viewing — not a literal client/provider role — since ChatInterface is only
 // ever opened from the client side in the current app (see App.tsx's onChat wiring).
+export interface ChatPeer {
+  id: string;
+  name: string;
+  avatarUrl?: string;
+  phone?: string;
+  whatsapp?: string;
+}
+
+export interface ChatSummary {
+  id: string;
+  peer: ChatPeer;
+  lastMessage: { text: string; kind: "text" | "image"; mine: boolean; at: string };
+  unread: number;
+}
+
 function mapChatMessageRow(row: any, viewerId: string): ChatMessage {
   const isMine = row.sender_id === viewerId;
   return {
@@ -2864,19 +2879,103 @@ export const supabaseService = {
     return data.id;
   },
 
-  // Full message history for a chat thread, oldest first.
-  async getChatMessages(chatId: string, viewerId: string): Promise<ChatMessage[]> {
+  // Looks up the thread between two people without creating one (opening a conversation should not
+  // leave an empty thread behind; the row is created on the first message).
+  async findChat(a: string, b: string): Promise<string | null> {
+    if (!supabaseClient) return null;
+    const [one, two] = [a, b].sort();
+    const { data } = await supabaseClient
+      .from("chats")
+      .select("id")
+      .eq("participant_one_id", one)
+      .eq("participant_two_id", two)
+      .maybeSingle();
+    return (data?.id as string) || null;
+  },
+
+  // Everything the conversation list needs, in three round trips: my threads, their recent messages
+  // (last message + unread count since this device last opened each one) and the other people's
+  // names/avatars. Threads with no message yet are left out.
+  async getMyChats(userId: string, readAt: (chatId: string) => string): Promise<ChatSummary[]> {
     if (!supabaseClient) return [];
-    const { data, error } = await supabaseClient
+    const { data: chats, error } = await supabaseClient
+      .from("chats")
+      .select("id, participant_one_id, participant_two_id, created_at")
+      .or(`participant_one_id.eq.${userId},participant_two_id.eq.${userId}`)
+      .limit(200);
+    if (error || !chats?.length) return [];
+    const ids = chats.map((c: any) => c.id);
+    const { data: msgs } = await supabaseClient
+      .from("chat_messages")
+      .select("chat_id, sender_id, message_type, content, created_at")
+      .in("chat_id", ids)
+      .order("created_at", { ascending: false })
+      .limit(500);
+    const last = new Map<string, any>();
+    const unread = new Map<string, number>();
+    for (const m of msgs || []) {
+      if (!last.has(m.chat_id)) last.set(m.chat_id, m);
+      if (m.sender_id !== userId && m.created_at > readAt(m.chat_id)) unread.set(m.chat_id, (unread.get(m.chat_id) || 0) + 1);
+    }
+    const peerIds = [...new Set(chats.map((c: any) => (c.participant_one_id === userId ? c.participant_two_id : c.participant_one_id)))];
+    const { data: people } = await supabaseClient.from("profiles").select("id, full_name, avatar_url").in("id", peerIds);
+    const byId = new Map((people || []).map((p: any) => [p.id, p]));
+    return chats
+      .filter((c: any) => last.has(c.id))
+      .map((c: any) => {
+        const peerId = c.participant_one_id === userId ? c.participant_two_id : c.participant_one_id;
+        const p: any = byId.get(peerId);
+        const m = last.get(c.id);
+        return {
+          id: c.id,
+          peer: { id: peerId, name: p?.full_name || "Membre One Village", avatarUrl: p?.avatar_url || undefined },
+          lastMessage: {
+            text: m.message_type === "image" ? "" : String(m.content || ""),
+            kind: m.message_type === "image" ? "image" : "text",
+            mine: m.sender_id === userId,
+            at: m.created_at,
+          },
+          unread: unread.get(c.id) || 0,
+        } as ChatSummary;
+      })
+      .sort((x, y) => (x.lastMessage.at < y.lastMessage.at ? 1 : -1));
+  },
+
+  // Name, avatar and (where the profile exposes them) contact numbers of the other participant.
+  async getChatPeer(peerId: string): Promise<ChatPeer> {
+    const fallback: ChatPeer = { id: peerId, name: "Membre One Village" };
+    if (!supabaseClient) return fallback;
+    const full = await supabaseClient.from("profiles").select("full_name, avatar_url, phone, whatsapp_number").eq("id", peerId).maybeSingle();
+    const row: any = full.error
+      ? (await supabaseClient.from("profiles").select("full_name, avatar_url").eq("id", peerId).maybeSingle()).data
+      : full.data;
+    if (!row) return fallback;
+    return {
+      id: peerId,
+      name: row.full_name || fallback.name,
+      avatarUrl: row.avatar_url || undefined,
+      phone: row.phone || undefined,
+      whatsapp: row.whatsapp_number || undefined,
+    };
+  },
+
+  // A page of a thread's history, oldest first: the latest `limit` messages, or the `limit`
+  // messages before `before` (ISO timestamp) when paging back.
+  async getChatMessages(chatId: string, viewerId: string, opts: { limit?: number; before?: string } = {}): Promise<ChatMessage[]> {
+    if (!supabaseClient) return [];
+    let q = supabaseClient
       .from("chat_messages")
       .select("id, sender_id, message_type, content, media_url, created_at")
       .eq("chat_id", chatId)
-      .order("created_at", { ascending: true });
+      .order("created_at", { ascending: false })
+      .limit(opts.limit ?? 50);
+    if (opts.before) q = q.lt("created_at", opts.before);
+    const { data, error } = await q;
     if (error) {
       console.error("Failed to load chat messages:", error);
       return [];
     }
-    return (data || []).map((row: any) => mapChatMessageRow(row, viewerId));
+    return (data || []).reverse().map((row: any) => mapChatMessageRow(row, viewerId));
   },
 
   // Sends a chat message. By default a text message; pass imageUrl + "image" to send an
@@ -2888,7 +2987,7 @@ export const supabaseService = {
     content: string,
     mediaUrl?: string,
     messageType: "text" | "image" = "text"
-  ): Promise<void> {
+  ): Promise<ChatMessage> {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
     const { data: msgRow, error } = await supabaseClient.from("chat_messages").insert({
       chat_id: chatId,
@@ -2896,17 +2995,18 @@ export const supabaseService = {
       message_type: messageType,
       content: content || (messageType === "image" ? "" : content),
       ...(mediaUrl ? { media_url: mediaUrl } : {}),
-    }).select("id").maybeSingle();
+    }).select("id, sender_id, message_type, content, media_url, created_at").single();
     if (error) throw error;
     notifyPushEvent("chat_message", msgRow?.id);
+    return mapChatMessageRow(msgRow, senderId);
   },
 
   // Uploads an image to the chat-images Supabase Storage bucket and returns its public URL.
   // The bucket is created by the migration (20260730000000_chat_images_bucket.sql); RLS on it
   // allows any authenticated participant of the chat to upload.
-  async uploadChatImage(chatId: string, senderId: string, file: File): Promise<string> {
+  async uploadChatImage(chatId: string, senderId: string, file: File | Blob): Promise<string> {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
-    const ext = file.name.split(".").pop()?.toLowerCase() || "jpg";
+    const ext = file.type === "image/jpeg" ? "jpg" : ((file as File).name?.split(".").pop()?.toLowerCase() || "jpg");
     const path = `${chatId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
     const { error } = await supabaseClient.storage
       .from("chat-images")

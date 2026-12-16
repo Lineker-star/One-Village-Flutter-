@@ -12,14 +12,14 @@ import { cityText, useActiveCity } from "../lib/city.ts";
 
 interface DashboardProps {
   lang: "fr" | "en";
-  activeChatProvider: ServiceProvider | null;
-  setActiveChatProvider: (p: ServiceProvider | null) => void;
+  /** Opens the Messages view on a conversation with this provider. */
+  onOpenChat: (p: ServiceProvider) => void;
   currentUser?: any;
   setCurrentUser?: (u: any) => void;
   onOfferService?: () => void;
 }
 
-export default function Dashboard({ lang, activeChatProvider, setActiveChatProvider, currentUser, setCurrentUser, onOfferService }: DashboardProps) {
+export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUser, onOfferService }: DashboardProps) {
   useActiveCity(); // re-render when the city changes
   const [activeTab, setActiveTab] = useState<"bookings" | "provider" | "referral" | "advertising">("bookings");
   const [copied, setCopied] = useState(false);
@@ -116,11 +116,11 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
     </span>
   );
 
-  // Minimal ServiceProvider stub built from a RealBooking's denormalized fields, just enough for
-  // the mock ChatInterface (chat itself hasn't moved to Supabase yet) to open a conversation.
+  // Minimal ServiceProvider stub built from a RealBooking's denormalized fields: enough to open the
+  // conversation (the chat window looks up the person's name, photo and numbers itself).
   const bookingToProviderStub = (b: RealBooking): ServiceProvider => ({
     id: b.providerId,
-    name: b.providerBusinessName || "Prestataire",
+    name: b.providerBusinessName || "", // empty: the chat window fills in the real name
     businessName: b.providerBusinessName,
     phone: "",
     whatsappNumber: "",
@@ -558,7 +558,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                     )}
 
                     <button
-                      onClick={() => setActiveChatProvider(bookingToProviderStub(b))}
+                      onClick={() => onOpenChat(bookingToProviderStub(b))}
                       className="w-full border border-amber-200 text-amber-950 hover:bg-amber-50 font-semibold text-xs py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <MessageSquare className="w-3.5 h-3.5" />
@@ -728,6 +728,14 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                           </span>
                         )}
                       </div>
+
+                      <button
+                        onClick={() => onOpenChat({ ...bookingToProviderStub(b), id: b.clientId, name: b.clientName || "", businessName: undefined, phone: b.clientPhone || "" })}
+                        className="w-full border border-amber-200 text-amber-950 hover:bg-amber-50 font-semibold text-xs py-2.5 rounded-xl transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5" />
+                        {lang === "fr" ? "Écrire au client" : "Message the client"}
+                      </button>
                     </div>
                   ))}
                 </div>

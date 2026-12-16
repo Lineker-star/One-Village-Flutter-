@@ -31,7 +31,29 @@ const app = express();
 // router only forwards traffic to the port it told the app to use. 3000 remains the local-dev fallback.
 const PORT = Number(process.env.PORT) || 3000;
 
-app.use(express.json());
+// Vercel's edge sets X-Forwarded-For itself, so req.ip is the real client there (per-IP limits
+// would otherwise see one shared address for everyone).
+if (process.env.VERCEL) app.set("trust proxy", true);
+
+// Photos for the assistant's image analysis arrive as base64 JSON; everything else stays small.
+const jsonSmall = express.json();
+const jsonImages = express.json({ limit: "6mb" });
+app.use((req, res, next) => (req.path === "/api/ai-vision" ? jsonImages : jsonSmall)(req, res, next));
+
+// Simple fixed-window limiter for the AI endpoints (each call costs model quota).
+const aiHits = new Map<string, { n: number; reset: number }>();
+function aiLimited(req: express.Request, bucket: string, max: number, windowMs = 60_000): boolean {
+  const key = `${bucket}:${req.ip || "?"}`;
+  const now = Date.now();
+  const hit = aiHits.get(key);
+  if (!hit || hit.reset < now) {
+    aiHits.set(key, { n: 1, reset: now + windowMs });
+    if (aiHits.size > 5000) for (const [k, v] of aiHits) if (v.reset < now) aiHits.delete(k);
+    return false;
+  }
+  hit.n += 1;
+  return hit.n > max;
+}
 
 // --- Per-request city (One Village is nationwide) ---------------------------------------
 // The client sends its active city as `x-ov-city` (URI-encoded). Everything the assistant says is
@@ -543,6 +565,7 @@ app.get("/api/health", (req, res) => {
 
 // Lightweight AI search box query / category matching
 app.post("/api/ai-search", async (req, res) => {
+  if (aiLimited(req, "search", 40)) return res.status(429).json({ error: "Trop de recherches. Patientez une minute." });
   const { query } = req.body;
   if (!query) {
     return res.status(400).json({ error: "Search query is required." });
@@ -827,6 +850,7 @@ app.get("/api/cron/refresh-popularity", (req, res) => {
 
 // Multilingual AI Guide Endpoint
 app.post("/api/ai-guide", async (req, res) => {
+  if (aiLimited(req, "guide", 20)) return res.status(429).json({ error: "Trop de demandes. Patientez une minute." });
   const { prompt, task, targetLang } = req.body;
   if (!prompt) {
     return res.status(400).json({ error: "Prompt is required." });
@@ -942,6 +966,16 @@ const chatMemory = new Map<string, { turns: ChatTurn[]; updatedAt: number }>();
 const CHAT_MEMORY_TTL_MS = 1000 * 60 * 60 * 6; // 6h
 const CHAT_MAX_TURNS = 30; // cap history sent to the model to bound tokens
 
+const CHAT_MAX_CHARS = 4000; // per message
+
+/** Well-formed user/assistant turns only, each capped, the last N kept. */
+function cleanTurns(messages: any[]): ChatTurn[] {
+  return messages
+    .filter((m: any) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
+    .slice(-CHAT_MAX_TURNS)
+    .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, CHAT_MAX_CHARS) }));
+}
+
 function pruneChatMemory() {
   const now = Date.now();
   for (const [id, entry] of chatMemory) {
@@ -959,7 +993,7 @@ function pruneChatMemory() {
 let knowledgeCache: { at: number; byLang: Record<string, string> } = { at: 0, byLang: {} };
 const KNOWLEDGE_TTL_MS = 4 * 60 * 1000;
 
-async function fetchProviderDirectory(): Promise<Array<{ name: string; business: string; category: string; neighborhood: string; rate: number; unit: string; verified: boolean; available: boolean; rating: number }>> {
+async function fetchProviderDirectory(): Promise<Array<{ id: string; name: string; business: string; category: string; neighborhood: string; rate: number; unit: string; verified: boolean; available: boolean; rating: number }>> {
   const city = cityStore.getStore() || "Bertoua";
   const admin = getSupabaseAdmin();
   if (admin) {
@@ -967,12 +1001,13 @@ async function fetchProviderDirectory(): Promise<Array<{ name: string; business:
       // public_provider_cards is the safe (no phone/ID) view used by the public directory.
       let q = admin
         .from("public_provider_cards")
-        .select("provider_name, business_name, category_slugs, neighborhood_id, city, base_price, has_fixed_pricing, rate_unit, is_verified, average_rating")
+        .select("provider_id, provider_name, business_name, category_slugs, neighborhood_id, city, base_price, has_fixed_pricing, rate_unit, is_verified, average_rating")
         .limit(100);
       if (city !== "ALL") q = q.ilike("city", city);
       const { data, error } = await q;
       if (!error && Array.isArray(data)) {
         return data.map((r: any) => ({
+          id: String(r.provider_id || ""),
           name: r.provider_name || "",
           business: r.business_name || "",
           category: (r.category_slugs || [])[0] || "",
@@ -991,6 +1026,7 @@ async function fetchProviderDirectory(): Promise<Array<{ name: string; business:
   // No database: only the Bertoua demo seeds exist, so never present them as another city's providers.
   if (city !== "Bertoua") return [];
   return providers.map((p) => ({
+    id: String(p.id || ""),
     name: p.name,
     business: (p as any).businessName || "",
     category: p.category,
@@ -1024,12 +1060,13 @@ async function getKnowledgeSnapshot(lang: "fr" | "en"): Promise<string> {
   const dirLines = directory.slice(0, 60).map((p) => {
     const status = p.available ? (lang === "en" ? "available" : "disponible") : (lang === "en" ? "busy" : "occupé");
     const ver = p.verified ? " ✓" : "";
-    return `- ${p.name}${p.business ? ` (${p.business})` : ""} — ${p.category}, ${p.neighborhood || cityNow()}, ${p.rate} FCFA/${p.unit}, ${p.rating ? p.rating + "★" : ""}, ${status}${ver}`;
+    const price = p.rate ? `${p.rate} FCFA/${p.unit}` : (lang === "en" ? "price on request" : "prix à discuter");
+    return `- [id:${p.id}] ${p.name}${p.business ? ` (${p.business})` : ""} — ${p.category}, ${p.neighborhood || cityNow()}, ${price}${p.rating ? `, ${p.rating}★` : ""}, ${status}${ver}`;
   });
 
   const block = lang === "en"
-    ? `\n\nLIVE PROVIDER DIRECTORY (use real names/services/prices when recommending):\n${hoodBlock}\n${dirLines.join("\n")}`
-    : `\n\nANNUAIRE DES PRESTATAIRES EN DIRECT (utilise les vrais noms/services/tarifs pour recommander) :\n${hoodBlock}\n${dirLines.join("\n")}`;
+    ? `\n\nLIVE PROVIDER DIRECTORY (use real names/services/prices when recommending):\n${hoodBlock}\n${dirLines.join("\n") || "(no provider listed in this city yet)"}\n\nWhen you recommend a provider from this directory, write their name as a link in exactly this form: [Name](provider:ID) using the id shown in brackets, so the user can open their profile in one tap. Never invent an id or a provider; never show the raw id otherwise.`
+    : `\n\nANNUAIRE DES PRESTATAIRES EN DIRECT (utilise les vrais noms/services/tarifs pour recommander) :\n${hoodBlock}\n${dirLines.join("\n") || "(aucun prestataire inscrit dans cette ville pour l'instant)"}\n\nQuand tu recommandes un prestataire de cet annuaire, écris son nom sous forme de lien exactement ainsi : [Nom](provider:ID) avec l'id indiqué entre crochets, pour que l'utilisateur ouvre son profil d'un geste. N'invente jamais d'id ni de prestataire ; n'affiche jamais l'id brut autrement.`;
 
   knowledgeCache = { at: now, byLang: { ...knowledgeCache.byLang, [cacheKey]: block } };
   return block;
@@ -1047,16 +1084,21 @@ async function buildChatSystemInstruction(lang: "fr" | "en"): Promise<string> {
   return `${intro}\n\nVoici les catégories et métiers RÉELLEMENT disponibles sur One Village — appuie-toi dessus pour des réponses concrètes :\n${buildCategoryContextBlock(liveCategories)}\n${knowledge}`;
 }
 
+// Which AI features are configured — a cheap check for the client (no model call).
+app.get("/api/ai/status", (_req, res) => {
+  const chat = !!getGeminiClient() || !!getCoarenaConfig();
+  res.setHeader("Cache-Control", "public, max-age=300");
+  res.json({ chat, vision: chat });
+});
+
 app.post("/api/chat", async (req, res) => {
+  if (aiLimited(req, "chat", 20)) return res.status(429).json({ error: "Vous envoyez beaucoup de messages. Patientez une minute." });
   const { sessionId, messages, lang } = req.body || {};
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: "messages is required and must be a non-empty array." });
   }
   // Keep only well-formed user/assistant turns, cap to the last N to bound tokens.
-  const turns: ChatTurn[] = messages
-    .filter((m: any) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
-    .slice(-CHAT_MAX_TURNS)
-    .map((m: any) => ({ role: m.role, content: m.content }));
+  const turns: ChatTurn[] = cleanTurns(messages);
 
   if (turns.length === 0 || turns[turns.length - 1].role !== "user") {
     return res.status(400).json({ error: "The last message must be from the user." });
@@ -1153,14 +1195,12 @@ app.post("/api/chat", async (req, res) => {
 // possible, otherwise sent as a single delta). A non-streaming client can still call /api/chat.
 
 app.post("/api/chat/stream", async (req, res) => {
+  if (aiLimited(req, "chat", 20)) return res.status(429).json({ error: "Vous envoyez beaucoup de messages. Patientez une minute." });
   const { sessionId, messages, lang } = req.body || {};
   if (!Array.isArray(messages) || messages.length === 0) {
     return res.status(400).json({ error: "messages is required and must be a non-empty array." });
   }
-  const turns: ChatTurn[] = messages
-    .filter((m: any) => m && (m.role === "user" || m.role === "assistant") && typeof m.content === "string" && m.content.trim())
-    .slice(-CHAT_MAX_TURNS)
-    .map((m: any) => ({ role: m.role, content: m.content }));
+  const turns: ChatTurn[] = cleanTurns(messages);
   if (turns.length === 0 || turns[turns.length - 1].role !== "user") {
     return res.status(400).json({ error: "The last message must be from the user." });
   }
@@ -1174,7 +1214,10 @@ app.post("/api/chat/stream", async (req, res) => {
   res.setHeader("X-Accel-Buffering", "no");
   (res as any).flushHeaders?.();
 
-  const send = (obj: any) => res.write(`data: ${JSON.stringify(obj)}\n\n`);
+  // Stop generating (and spending quota) as soon as the reader leaves or presses Stop.
+  let closed = false;
+  res.on("close", () => { closed = true; });
+  const send = (obj: any) => { if (!closed) res.write(`data: ${JSON.stringify(obj)}\n\n`); };
 
   // Build the system instruction (same grounding as /api/chat).
   let systemInstruction: string;
@@ -1205,6 +1248,7 @@ app.post("/api/chat/stream", async (req, res) => {
           config: { systemInstruction, temperature: 0.7 },
         });
         for await (const chunk of streamResp) {
+          if (closed) return res.end();
           const t = (chunk as any)?.text;
           if (t) { send({ delta: t }); emitted = true; }
         }
@@ -1249,24 +1293,30 @@ app.post("/api/chat/stream", async (req, res) => {
 // handwritten note"). Used by the AI Guide's new image-attach button. Falls back to a helpful
 // text response if Gemini isn't configured.
 app.post("/api/ai-vision", async (req, res) => {
+  if (aiLimited(req, "vision", 8)) return res.status(429).json({ error: "Trop d'images analysées. Patientez une minute." });
   const { imageBase64, mimeType, prompt, lang } = req.body || {};
   if (!imageBase64 || typeof imageBase64 !== "string") {
     return res.status(400).json({ error: "imageBase64 is required." });
   }
+  if (!/^image\/(jpeg|png|webp|gif|heic|heif)$/.test(String(mimeType || "image/jpeg"))) {
+    return res.status(400).json({ error: "Unsupported image type." });
+  }
   const ai = getGeminiClient();
   const effectiveLang: "fr" | "en" = lang === "en" ? "en" : "fr";
   const instruction = (prompt && String(prompt).trim())
-    ? String(prompt)
+    ? String(prompt).slice(0, 1000)
     : (effectiveLang === "en"
         ? "Describe this image and, if relevant, suggest which One Village service (plumbing, electrical, tailoring, agriculture, transport, childcare, etc.) it relates to. Be concise."
         : "Décris cette image et, si pertinent, indique à quel service One Village (plomberie, électricité, couture, agriculture, transport, garde d'enfants, etc.) elle se rapporte. Sois concis.");
 
-  if (!ai) {
+  // Either provider can read images: only give up when neither is configured.
+  if (!ai && !getCoarenaConfig()) {
     return res.status(503).json({ error: effectiveLang === "en" ? "Vision is not configured." : "La reconnaissance d'image n'est pas configurée." });
   }
 
-  const models = (process.env.GEMINI_MODELS || "gemini-3.5-flash,gemini-2.5-flash,gemini-2.0-flash")
-    .split(",").map((s) => s.trim()).filter(Boolean);
+  const models = ai
+    ? (process.env.GEMINI_MODELS || "gemini-3.5-flash,gemini-2.5-flash,gemini-2.0-flash").split(",").map((s) => s.trim()).filter(Boolean)
+    : [];
 
   const contents = [{
     role: "user",
@@ -1281,7 +1331,7 @@ app.post("/api/ai-vision", async (req, res) => {
 
   for (const model of models) {
     try {
-      const response = await generateContentWithResilience(ai, {
+      const response = await generateContentWithResilience(ai!, {
         model,
         contents,
         config: { systemInstruction, temperature: 0.5 },
@@ -1490,9 +1540,9 @@ app.post("/api/push/event", async (req, res) => {
       payload = {
         title: who,
         body: m.message_type === "image" ? "📷 Photo" : clip(String(m.content || "")),
-        url: "/?view=dashboard",
+        url: `/?view=messages&thread=${m.chat_id}`,
         tag: `chat-${m.chat_id}`,
-        data: { kind: "chat", chatId: m.chat_id, activeView: "dashboard" },
+        data: { kind: "chat", chatId: m.chat_id, activeView: "messages" },
       };
     } else if (type === "booking_created" || type === "booking_status") {
       const { data: b } = await admin.from("bookings").select("id, client_id, provider_id, status, scheduled_at").eq("id", id).maybeSingle();

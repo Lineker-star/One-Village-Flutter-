@@ -29,6 +29,7 @@ function deferred<C extends ComponentType<any>>(load: () => Promise<{ default: C
 
 const page = <PageFallback />;
 
+export const MessagesView = deferred(() => import("./components/MessagesView.tsx"), page);
 export const AIGuide = deferred(() => import("./components/AIGuide.tsx"), page);
 export const JobsBrowsePage = deferred(() => import("./components/JobsBrowsePage.tsx"), page);
 export const JobDetailPage = deferred(() => import("./components/JobDetailPage.tsx"), page);
