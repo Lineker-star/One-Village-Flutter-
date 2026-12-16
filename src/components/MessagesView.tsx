@@ -7,9 +7,9 @@
 // screens the list sits beside the open conversation; on phones one is shown at a time.
 
 import React, { useCallback, useEffect, useMemo, useState } from "react";
-import { Loader2, MessageCircle, Search, Image as ImageIcon, RefreshCw } from "lucide-react";
+import { Loader2, MessageCircle, Search, Image as ImageIcon, RefreshCw, ShieldCheck } from "lucide-react";
 import type { UserProfile } from "../types.ts";
-import type { ChatPeer, ChatSummary } from "../lib/supabase.ts";
+import { adminAuth, type ChatPeer, type ChatSummary } from "../lib/supabase.ts";
 import { refreshChatUnread, subscribeUnread, subscribeChatActivity, getUnreadFor } from "../lib/chatInbox.ts";
 import ChatInterface, { PeerAvatar } from "./ChatInterface.tsx";
 
@@ -28,7 +28,80 @@ interface Props {
   onBrowse: () => void;
 }
 
-export default function MessagesView({ lang, currentUser, target, onBrowse }: Props) {
+// Admin accounts must hold a 2FA-verified session for the database to accept any read or write
+// (see 20261217000000_admin_mfa_and_promoted_ads.sql). Signed in to the app with only a password,
+// an admin would see an empty inbox and every send refused, so ask for the code here instead.
+function AdminTwoFactorGate({ lang, onReady }: { lang: "fr" | "en"; onReady: () => void }) {
+  const fr = lang === "fr";
+  const [state, setState] = useState<"checking" | "verify" | "enroll" | "ready">("checking");
+  const [factorId, setFactorId] = useState("");
+  const [code, setCode] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    adminAuth.getState().then((st) => {
+      if (st.step === "ready") { setState("ready"); onReady(); }
+      else if (st.step === "verify") { setFactorId(st.factorId); setState("verify"); }
+      else setState("enroll");
+    }).catch(() => setState("enroll"));
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  if (state === "ready") return null;
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (code.trim().length !== 6 || busy) return;
+    setBusy(true);
+    setError("");
+    try {
+      await adminAuth.verify(factorId, code.trim());
+      setState("ready");
+      onReady();
+    } catch (err: any) {
+      setError(err?.message || (fr ? "Code incorrect." : "Wrong code."));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="max-w-md mx-auto bg-white border border-amber-900/10 rounded-3xl p-6 sm:p-8 text-center space-y-4">
+      <span className="mx-auto w-14 h-14 rounded-2xl bg-amber-950 text-[#F2B840] grid place-items-center"><ShieldCheck className="w-7 h-7" /></span>
+      <h2 className="font-display text-2xl text-amber-950">{fr ? "Compte administrateur protégé" : "Protected admin account"}</h2>
+      {state === "checking" ? (
+        <Loader2 className="w-5 h-5 animate-spin mx-auto text-amber-800" />
+      ) : state === "verify" ? (
+        <form onSubmit={submit} className="space-y-3">
+          <p className="text-sm text-amber-800/80">
+            {fr ? "Pour lire et envoyer des messages avec ce compte, entrez le code à 6 chiffres de votre application d'authentification." : "To read and send messages with this account, enter the 6-digit code from your authenticator app."}
+          </p>
+          <input
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            aria-label={fr ? "Code 2FA" : "2FA code"}
+            placeholder="123456"
+            className="w-40 mx-auto block text-center tracking-[0.4em] text-lg bg-[#F5F1E6] rounded-xl px-3 py-2.5 focus:outline-none focus:ring-2 focus:ring-amber-900/20"
+          />
+          {error && <p className="text-xs text-red-700">{error}</p>}
+          <button disabled={busy || code.length !== 6} className="px-5 py-2.5 rounded-full bg-amber-950 text-white text-sm font-semibold disabled:opacity-40 cursor-pointer">
+            {busy ? (fr ? "Vérification…" : "Checking…") : fr ? "Valider" : "Verify"}
+          </button>
+        </form>
+      ) : (
+        <p className="text-sm text-amber-800/80">
+          {fr ? "Activez d'abord la double authentification depuis la console d'administration, ou utilisez un compte client ou prestataire pour la messagerie." : "Set up two-factor authentication in the admin console first, or use a client or provider account for messaging."}
+        </p>
+      )}
+    </div>
+  );
+}
+
+export default function MessagesView(props: Props) {
+  const [unlocked, setUnlocked] = useState(props.currentUser.role !== "admin");
+  if (!unlocked) return <AdminTwoFactorGate lang={props.lang} onReady={() => setUnlocked(true)} />;
+  return <Inbox {...props} />;
+}
+
+function Inbox({ lang, currentUser, target, onBrowse }: Props) {
   const fr = lang === "fr";
   const [list, setList] = useState<ChatSummary[] | null>(null);
   const [failed, setFailed] = useState(false);

@@ -44,6 +44,8 @@ const T = {
     emptyBody: "Présentez votre besoin : ce qu'il faut faire, où et quand.",
     suggestions: ["Bonjour, êtes-vous disponible cette semaine ?", "Quel est votre tarif pour ce travail ?", "Pouvez-vous passer voir le travail sur place ?"],
     openError: "Impossible d'ouvrir la discussion. Vérifiez votre connexion.",
+    refused: "Envoi refusé par la sécurité du compte. Reconnectez-vous puis réessayez.",
+    adminBlocked: "Compte administrateur : validez votre code 2FA (rechargez la page Messages) pour envoyer des messages.",
     imageType: "Choisissez une image (JPG, PNG, WebP).",
     imageBig: "Image trop lourde (15 Mo maximum).",
     failed: "Échec de l'envoi",
@@ -70,6 +72,8 @@ const T = {
     emptyBody: "Describe what you need: the job, where and when.",
     suggestions: ["Hello, are you available this week?", "What is your rate for this job?", "Could you come and see the job on site?"],
     openError: "Couldn't open the conversation. Check your connection.",
+    refused: "Sending was refused by account security. Sign in again and retry.",
+    adminBlocked: "Admin account: verify your 2FA code (reload Messages) to send messages.",
     imageType: "Choose an image (JPG, PNG, WebP).",
     imageBig: "Image too large (15 MB max).",
     failed: "Not sent",
@@ -305,8 +309,10 @@ export default function ChatInterface({ peer: peerProp, chatId: chatIdProp, curr
       });
       if (local.imageUrl?.startsWith("blob:")) setTimeout(() => URL.revokeObjectURL(local.imageUrl!), 4000);
       onActivity?.(id);
-    } catch (err) {
+    } catch (err: any) {
       console.error("Chat send failed:", err);
+      // Refused by row-level security: say why instead of a bare "not sent".
+      if (err?.code === "42501" || /row-level security/i.test(err?.message || "")) setError(currentUser.role === "admin" ? t.adminBlocked : t.refused);
       setMessages((prev) => prev.map((m) => (m.id === local.id ? { ...m, pending: false, failed: true } : m)));
     }
   }, [me, peer.id]); // eslint-disable-line react-hooks/exhaustive-deps
