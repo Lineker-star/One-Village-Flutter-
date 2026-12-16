@@ -220,7 +220,6 @@ export interface PromotedAd {
   rejectionReason?: string;
   paymentMethod?: string;
   paymentPhone?: string;
-  momoTransactionId?: string;
   impressions: number;
   clicks: number;
   createdAt: string;

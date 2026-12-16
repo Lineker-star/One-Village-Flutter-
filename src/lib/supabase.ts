@@ -374,6 +374,88 @@ function writableCity(): string {
 }
 
 // Unified service API matching the real / mock capabilities seamlessly
+// ─── ADMIN CONSOLE AUTH ─── password + mandatory TOTP (Supabase MFA). Used only by AdminConsole and
+// its tabs; server.ts and the RLS policies enforce the same aal2 requirement independently.
+export type AdminAuthState =
+  | { step: "signin" }
+  | { step: "enroll" }
+  | { step: "verify"; factorId: string }
+  | { step: "ready"; user: UserProfile };
+
+function requireClient(): SupabaseClient {
+  if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
+  return supabaseClient;
+}
+
+export const adminAuth = {
+  async getState(): Promise<AdminAuthState> {
+    const sb = requireClient();
+    const { data: { session } } = await sb.auth.getSession();
+    if (!session?.user) return { step: "signin" };
+    const user = await fetchProfile(session.user);
+    if (user.role !== "admin") return { step: "signin" };
+    const { data: aal, error } = await sb.auth.mfa.getAuthenticatorAssuranceLevel();
+    if (error) throw error;
+    if (aal.currentLevel === "aal2") return { step: "ready", user };
+    const { data: factors, error: factorError } = await sb.auth.mfa.listFactors();
+    if (factorError) throw factorError;
+    const verified = factors.totp[0];
+    return verified ? { step: "verify", factorId: verified.id } : { step: "enroll" };
+  },
+
+  async signIn(email: string, password: string): Promise<void> {
+    const sb = requireClient();
+    const { data, error } = await sb.auth.signInWithPassword({ email, password });
+    if (error) throw new Error(error.status === 429 ? "Trop de tentatives. Réessayez dans quelques minutes." : "E-mail ou mot de passe incorrect.");
+    const user = await fetchProfile(data.user);
+    if (user.role !== "admin") {
+      await sb.auth.signOut({ scope: "local" });
+      // Same wording as a bad password: don't reveal which accounts are admins.
+      throw new Error("E-mail ou mot de passe incorrect.");
+    }
+  },
+
+  async enroll(): Promise<{ factorId: string; qr: string; secret: string }> {
+    const sb = requireClient();
+    const { data: factors, error: listError } = await sb.auth.mfa.listFactors();
+    if (listError) throw listError;
+    // Leftovers from an abandoned setup would block a new one with the same name.
+    for (const f of factors.all.filter((x) => x.status === "unverified")) await sb.auth.mfa.unenroll({ factorId: f.id });
+    const { data, error } = await sb.auth.mfa.enroll({ factorType: "totp", friendlyName: "Console admin", issuer: "One Village Admin" });
+    if (error) throw error;
+    return { factorId: data.id, qr: data.totp.qr_code, secret: data.totp.secret };
+  },
+
+  async verify(factorId: string, code: string): Promise<void> {
+    const { error } = await requireClient().auth.mfa.challengeAndVerify({ factorId, code });
+    if (error) throw new Error("Code incorrect ou expiré. Vérifiez l'heure de votre téléphone et réessayez.");
+  },
+
+  async signOut(): Promise<void> {
+    await requireClient().auth.signOut({ scope: "local" });
+  },
+
+  onSignedOut(callback: () => void): () => void {
+    if (!supabaseClient) return () => {};
+    const { data: { subscription } } = supabaseClient.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") callback();
+    });
+    return () => subscription.unsubscribe();
+  },
+
+  // Calls /api/admin/<path> as the signed-in admin and throws with the server's message on failure.
+  async api(path: string, init: RequestInit = {}): Promise<any> {
+    const { data: { session } } = await requireClient().auth.getSession();
+    const res = await fetch(`/api/admin${path}`, {
+      ...init,
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${session?.access_token || ""}` },
+    });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || `Erreur ${res.status}`);
+    return body;
+  },
+};
+
 export const supabaseService = {
   isRealConnected(): boolean {
     return supabaseClient !== null;

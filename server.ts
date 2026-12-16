@@ -8,7 +8,8 @@ import path from "path";
 import { GoogleGenAI } from "@google/genai";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
-import { ServiceProvider, ServiceCategory, PromotedAd } from "./src/types.ts";
+import { ServiceProvider, ServiceCategory } from "./src/types.ts";
+import { createAdminRouter, jwtClaims, mapPromotedAd, withProviderNames } from "./server/adminRoutes.ts";
 import { CATEGORY_DETAILS, SUB_CATEGORIES, BERTOUA_NEIGHBORHOODS } from "./src/data/bertouaData.ts";
 import { getNeighborhoodsForCity, getRegionForCity, resolveCityName } from "./src/data/cameroonCities.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -69,9 +70,10 @@ let supabaseAdmin: SupabaseClient | null = null;
 // service-role key is secret). This keeps server-side admin working even if VITE_SUPABASE_URL is
 // not exported into the serverless runtime environment — only SUPABASE_SERVICE_ROLE_KEY is needed.
 const SUPABASE_URL_FALLBACK = "https://meqegazofwxrzvviixhl.supabase.co";
+const supabaseUrl = () => process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || SUPABASE_URL_FALLBACK;
 function getSupabaseAdmin(): SupabaseClient | null {
   if (!supabaseAdmin) {
-    const url = process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL || SUPABASE_URL_FALLBACK;
+    const url = supabaseUrl();
     const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
     if (!serviceRoleKey) {
       console.warn("SUPABASE_SERVICE_ROLE_KEY is not defined. Admin routes will reject all requests.");
@@ -116,6 +118,13 @@ async function requireAdmin(req: express.Request, res: express.Response, next: e
       return res.status(403).json({ error: "Admin access required." });
     }
 
+    // Password alone is not enough: the session must have passed the TOTP step. The token's
+    // signature was verified by getUser above, so its claims can be trusted.
+    if (jwtClaims(token).aal !== "aal2") {
+      return res.status(403).json({ error: "Two-factor authentication required.", code: "mfa_required" });
+    }
+
+    res.locals.adminId = user.id;
     next();
   } catch (err) {
     console.error("requireAdmin verification failed:", err);
@@ -123,7 +132,7 @@ async function requireAdmin(req: express.Request, res: express.Response, next: e
   }
 }
 
-app.use("/api/admin", requireAdmin);
+app.use("/api/admin", requireAdmin, createAdminRouter(getSupabaseAdmin, supabaseUrl));
 
 // Lazy-loaded Gemini client
 let aiInstance: any = null;
@@ -1657,34 +1666,6 @@ const userReferrals: any[] = [
   }
 ];
 
-// Let's add standard categories list we can modify
-let categoriesList = [
-  { id: "AGRICULTURE", nameFR: "Agriculture & Labour", nameEN: "Agriculture & Farm Labor", count: 12 },
-  { id: "TRANSPORT", nameFR: "Transport & Moto-Taxi", nameEN: "Transport & Moto-Taxi", count: 35 },
-  { id: "HOME_HELP", nameFR: "Aide Ménagère", nameEN: "Home Help", count: 8 },
-  { id: "CHILDCARE", nameFR: "Garde d'enfants (Nounou)", nameEN: "Childcare & Babysitting", count: 5 },
-  { id: "CONSTRUCTION", nameFR: "Maçonnerie & Construction", nameEN: "Masonry & Construction", count: 14 },
-  { id: "TAILORING", nameFR: "Couture & Mode", nameEN: "Tailoring & Fashion", count: 22 },
-  { id: "EDUCATION", nameFR: "Répétiteur & Enseignement", nameEN: "Tutoring & Education", count: 10 },
-  { id: "HEALTH", nameFR: "Santé & Soins à domicile", nameEN: "Health & Home Care", count: 3 }
-];
-
-// In-memory list of Category Suggestions ("Other - specify") submitted by providers
-const categorySuggestions: any[] = [
-  { id: "sug1", providerId: "p4", providerName: "Abel Dzang", suggestedName: "Électricien bâtiment", status: "pending", createdAt: "2026-07-09T08:00:00Z" }
-];
-
-// Flagged reviews queue
-const flaggedReviews: any[] = [
-  { id: "flag1", reviewId: "rev2", reason: "Langage agressif suspect", status: "pending", createdAt: "2026-07-09T09:15:00Z" }
-];
-
-// Flagged messages queue
-const flaggedMessages: any[] = [];
-
-// Track suspended user IDs in memory
-const suspendedUserIds = new Set<string>();
-
 // Endpoint to fetch all referrals
 app.get("/api/referrals", (req, res) => {
   res.json(userReferrals);
@@ -1729,506 +1710,94 @@ function triggerReferralReward(userIdOrPhone: string) {
   }
 }
 
-// Admin API: Accounts list
-app.get("/api/admin/accounts", (req, res) => {
-  // Generate a list of client and admin accounts
-  const clientAccounts = [
-    {
-      id: "admin_123",
-      role: "admin",
-      fullName: "Admin One Village",
-      phone: "+237 600 00 00 00",
-      email: "admin@onevillage.org",
-      referralCode: "OV-ADM",
-      rewardsCredit: 5000,
-      isSuspended: false
-    },
-    {
-      id: "u_client1",
-      role: "client",
-      fullName: "Amadou Diallo",
-      phone: "+237 677 88 99 00",
-      email: "amadou@gmail.com",
-      referralCode: "OV-AMA",
-      rewardsCredit: 2000,
-      isSuspended: suspendedUserIds.has("u_client1")
-    },
-    {
-      id: "u_client2",
-      role: "client",
-      fullName: "Chantal Bella",
-      phone: "+237 655 11 22 33",
-      email: "chantal@yahoo.fr",
-      referralCode: "OV-CHA",
-      rewardsCredit: 1000,
-      isSuspended: suspendedUserIds.has("u_client2")
-    }
-  ];
-
-  const providerAccounts = providers.map(p => ({
-    id: p.id,
-    role: "provider",
-    fullName: p.name,
-    phone: p.phone,
-    email: (p as any).email || `${p.name.toLowerCase().replace(/\s+/g, "")}@onevillage.net`,
-    referralCode: `OV-${p.name.slice(0, 3).toUpperCase()}`,
-    rewardsCredit: (p as any).rewardsCredit || 0,
-    isSuspended: suspendedUserIds.has(p.id)
-  }));
-
-  res.json([...clientAccounts, ...providerAccounts]);
-});
-
-// Admin API: Suspend or Toggle suspension on user/provider account
-app.post("/api/admin/accounts/:id/suspend", (req, res) => {
-  const { id } = req.params;
-  const { suspend } = req.body;
-  
-  if (suspend !== undefined) {
-    if (suspend) {
-      suspendedUserIds.add(id);
-      const provider = providers.find(p => p.id === id);
-      if (provider) provider.available = false;
-    } else {
-      suspendedUserIds.delete(id);
-      const provider = providers.find(p => p.id === id);
-      if (provider) provider.available = true;
-    }
-  } else {
-    // toggle mode as fallback
-    if (suspendedUserIds.has(id)) {
-      suspendedUserIds.delete(id);
-      const provider = providers.find(p => p.id === id);
-      if (provider) provider.available = true;
-    } else {
-      suspendedUserIds.add(id);
-      const provider = providers.find(p => p.id === id);
-      if (provider) provider.available = false;
-    }
-  }
-  res.json({ success: true, isSuspended: suspendedUserIds.has(id) });
-});
-
-app.post("/api/admin/accounts/:id/toggle-suspend", (req, res) => {
-  const { id } = req.params;
-  if (suspendedUserIds.has(id)) {
-    suspendedUserIds.delete(id);
-    const provider = providers.find(p => p.id === id);
-    if (provider) provider.available = true;
-  } else {
-    suspendedUserIds.add(id);
-    const provider = providers.find(p => p.id === id);
-    if (provider) provider.available = false;
-  }
-  res.json({ success: true, isSuspended: suspendedUserIds.has(id) });
-});
-
-// Change user role
-app.post("/api/admin/accounts/:id/role", (req, res) => {
-  const { id } = req.params;
-  const { role } = req.body;
-  const provider = providers.find(p => p.id === id);
-  if (provider) {
-    (provider as any).role = role;
-  }
-  res.json({ success: true, role });
-});
-
-// Admin API: Delete a service provider / person completely
-app.delete("/api/admin/providers/:id", (req, res) => {
-  const { id } = req.params;
-  const index = providers.findIndex(p => p.id === id);
-  if (index !== -1) {
-    providers.splice(index, 1);
-    return res.json({ success: true, message: "Provider deleted successfully." });
-  }
-  res.status(404).json({ error: "Provider not found" });
-});
-
-// Admin API: Edit a service provider / person details
-app.post("/api/admin/providers/:id/edit", (req, res) => {
-  const { id } = req.params;
-  const provider = providers.find(p => p.id === id);
-  if (!provider) {
-    return res.status(404).json({ error: "Provider not found" });
-  }
-  const { name, businessName, phone, category, neighborhoodId, rateFCFA, rateUnit, description, languages, verified } = req.body;
-  if (name) provider.name = name;
-  if (businessName !== undefined) provider.businessName = businessName;
-  if (phone) {
-    provider.phone = phone;
-    provider.whatsappNumber = phone;
-  }
-  if (category) {
-    provider.category = category as any;
-    if (!provider.categories) provider.categories = [];
-    if (!provider.categories.includes(category as any)) {
-      provider.categories.push(category as any);
-    }
-  }
-  if (neighborhoodId) provider.neighborhoodId = neighborhoodId;
-  if (rateFCFA !== undefined) provider.rateFCFA = Number(rateFCFA);
-  if (rateUnit) provider.rateUnit = rateUnit;
-  if (description) provider.description = description;
-  if (languages) provider.languages = languages;
-  if (verified !== undefined) {
-    provider.verified = verified;
-    provider.status = verified ? "approved" : "pending";
-  }
-  res.json({ success: true, provider });
-});
-
-// Admin API: Category Management
-app.get("/api/admin/categories", (req, res) => {
-  // Ensure every category has id and slug
-  const cleanCategories = categoriesList.map(cat => ({
-    ...cat,
-    slug: (cat as any).slug || cat.id.toLowerCase()
-  }));
-  res.json({
-    categories: cleanCategories,
-    suggestions: categorySuggestions
-  });
-});
-
-app.post("/api/admin/categories", (req, res) => {
-  const { id, nameFR, nameEN, slug, icon } = req.body;
-  const finalId = (id || slug || nameFR).toUpperCase().replace(/\s+/g, "_");
-  const finalSlug = slug || id || nameFR.toLowerCase().replace(/\s+/g, "-");
-  
-  const newCat = { 
-    id: finalId, 
-    slug: finalSlug,
-    nameFR, 
-    nameEN: nameEN || nameFR, 
-    icon: icon || "Sprout",
-    count: 0 
-  };
-  categoriesList.push(newCat);
-  
-  // Return updated cleanCategories array!
-  const cleanCategories = categoriesList.map(cat => ({
-    ...cat,
-    slug: (cat as any).slug || cat.id.toLowerCase()
-  }));
-  res.status(201).json(cleanCategories);
-});
-
-app.post("/api/admin/categories/merge", (req, res) => {
-  const source = req.body.sourceId || req.body.sourceSlug;
-  const target = req.body.targetId || req.body.targetSlug;
-  if (!source || !target) {
-    return res.status(400).json({ error: "Source and Target category IDs/slugs are required." });
-  }
-  
-  const sourceId = source.toUpperCase();
-  const targetId = target.toUpperCase();
-  
-  // Move all providers in source category to target category
-  providers.forEach(p => {
-    if (p.category === sourceId || p.category === source || p.category === source.toLowerCase()) {
-      p.category = targetId as any;
-    }
-  });
-  // Delete source category
-  categoriesList = categoriesList.filter(c => c.id !== sourceId && c.id !== source && (c as any).slug !== source);
-  res.json({ success: true, message: `Merged ${source} into ${target}.` });
-});
-
-// Admin API: Review and promote "Other - specify" submissions
-app.post("/api/admin/categories/suggestions/:id/approve", (req, res) => {
-  const { id } = req.params;
-  const sug = categorySuggestions.find(s => s.id === id);
-  if (!sug) return res.status(404).json({ error: "Suggestion not found" });
-
-  sug.status = "approved";
-  // Promote to a real category!
-  const catId = sug.suggestedName.toUpperCase().replace(/\s+/g, "_").replace(/[^A-Z0-9_]/g, "");
-  const newCat = { id: catId, nameFR: sug.suggestedName, nameEN: sug.suggestedName, count: 1 };
-  categoriesList.push(newCat);
-
-  // Update provider category
-  const provider = providers.find(p => p.id === sug.providerId);
-  if (provider) {
-    provider.category = catId as any;
-  }
-
-  res.json({ success: true, promotedCategory: newCat });
-});
-
-// Admin API: Bookings & Disputes Management
-app.get("/api/admin/bookings", (req, res) => {
-  res.json(bookings);
-});
-
-// Force complete or force cancel bookings (Admin override on disputes)
-app.post("/api/admin/bookings/:id/force-action", (req, res) => {
-  const { id } = req.params;
-  const { action } = req.body; // "complete" | "cancel"
-  const booking = bookings.find(b => b.id === id);
-  if (!booking) return res.status(404).json({ error: "Booking not found" });
-
-  if (action === "complete") {
-    booking.status = "COMPLETED";
-    booking.clientCompleted = true;
-    booking.providerCompleted = true;
-    // Reward trigger if referred!
-    triggerReferralReward(booking.customerPhone); 
-  } else if (action === "cancel") {
-    booking.status = "CANCELLED";
-  }
-  res.json({ success: true, booking });
-});
-
-// Admin API: Flag review/message
-app.post("/api/reviews/:id/flag", (req, res) => {
-  const { id } = req.params;
-  const { reason } = req.body;
-  const review = reviews.find(r => r.id === id);
-  if (!review) return res.status(404).json({ error: "Review not found" });
-
-  const alreadyFlagged = flaggedReviews.some(f => f.reviewId === id);
-  if (!alreadyFlagged) {
-    flaggedReviews.push({
-      id: `flag_${Date.now()}`,
-      reviewId: id,
-      reviewerName: review.reviewerName,
-      text: review.text,
-      reason: reason || "Inapproprié",
-      status: "pending",
-      createdAt: new Date().toISOString()
-    });
-  }
-  res.json({ success: true });
-});
-
-// Admin API: Moderation Queue
-app.get("/api/admin/moderation", (req, res) => {
-  res.json({
-    flaggedReviews: flaggedReviews.map(f => {
-      const rev = reviews.find(r => r.id === f.reviewId);
-      return { ...f, review: rev };
-    })
-  });
-});
-
-app.post("/api/admin/moderation/reviews/:id/:action", (req, res) => {
-  const { id, action } = req.params; // action = "keep" | "delete"
-  const flagIndex = flaggedReviews.findIndex(f => f.id === id);
-  if (flagIndex === -1) return res.status(404).json({ error: "Flag not found" });
-
-  const flag = flaggedReviews[flagIndex];
-  if (action === "delete") {
-    // Delete review
-    const revIndex = reviews.findIndex(r => r.id === flag.reviewId);
-    if (revIndex !== -1) reviews.splice(revIndex, 1);
-    flag.status = "deleted";
-  } else {
-    flag.status = "dismissed";
-  }
-
-  // Remove from active queue
-  flaggedReviews.splice(flagIndex, 1);
-  res.json({ success: true });
-});
-
-// Admin API: Single provider verification
-app.post("/api/providers/:id/verify", (req, res) => {
-  const { id } = req.params;
-  const { approve, rejectionReason } = req.body;
-  const provider = providers.find(p => p.id === id);
-  if (!provider) return res.status(404).json({ error: "Provider not found" });
-
-  provider.verified = !!approve;
-  provider.status = approve ? "approved" : "rejected";
-  if (!approve && rejectionReason) {
-    (provider as any).rejectionReason = rejectionReason;
-  }
-  res.json({ success: true, provider });
-});
-
-// Admin API: Direct review moderation
-app.post("/api/reviews/:id/moderation", (req, res) => {
-  const { id } = req.params;
-  const { action } = req.body; // action: "keep" | "delete"
-  
-  // Find in flagged reviews
-  const flagIndex = flaggedReviews.findIndex(f => f.reviewId === id || f.id === id);
-  const flag = flagIndex !== -1 ? flaggedReviews[flagIndex] : null;
-  const targetReviewId = flag ? flag.reviewId : id;
-
-  if (action === "delete") {
-    const revIndex = reviews.findIndex(r => r.id === targetReviewId);
-    if (revIndex !== -1) reviews.splice(revIndex, 1);
-    if (flag) flag.status = "deleted";
-  } else {
-    if (flag) flag.status = "dismissed";
-  }
-
-  if (flagIndex !== -1) {
-    flaggedReviews.splice(flagIndex, 1);
-  }
-  res.json({ success: true });
-});
-
-// Admin API: Bulk approve/reject pending providers
-app.post("/api/admin/providers/bulk-verify", (req, res) => {
-  const { ids, action } = req.body; // ids: string[], action: "approve" | "reject"
-  if (!ids || !Array.isArray(ids)) {
-    return res.status(400).json({ error: "Provider IDs array required." });
-  }
-
-  const updated: string[] = [];
-  providers.forEach(p => {
-    if (ids.includes(p.id)) {
-      p.verified = action === "approve";
-      p.status = action === "approve" ? "approved" : "rejected";
-      updated.push(p.id);
-    }
-  });
-
-  res.json({ success: true, updatedCount: updated.length });
-});
-
-// --- Phase 13: Provider Advertising (Facebook-style Promotion) ---
-// This in-memory array is the entire backing store for promoted ads (no Supabase table exists for
-// this feature yet — see POST /api/promoted-ads below, which just unshifts onto this same array).
-// It used to be seeded with two hardcoded demo entries ("pad1"/"pad2", referencing the mock
-// INITIAL_PROVIDERS "Alhadji Bouba"/"Maman Solange" from bertouaData.ts, complete with hardcoded
-// Unsplash stock photo URLs). Root cause of the "Sponsorisé" banner showing an unrelated stock
-// motorcycle photo: PromotedAdsCarousel.tsx only falls back to real-provider rotation when
-// GET /api/promoted-ads returns zero rows — these two permanently-seeded demo rows meant that
-// branch was never reached at all, regardless of any fix to the fallback logic itself. Starting
-// empty lets the carousel's real-provider fallback (with real bannerUrl/avatarUrl prioritized)
-// take over until a genuine paid campaign is submitted through the real flow below.
-const promotedAds: PromotedAd[] = [];
-
-// 1. Get approved ads (optionally filter by placement)
-app.get("/api/promoted-ads", (req, res) => {
-  const { placement } = req.query;
+// --- Provider advertising -------------------------------------------------------------------
+// Stored in public.promoted_ads; moderation lives in server/adminRoutes.ts. No payment provider is
+// connected, so "pay" only records how the provider says they paid: an admin must check the money
+// actually arrived before approving the campaign.
+app.get("/api/promoted-ads", async (req, res) => {
+  const db = getSupabaseAdmin();
+  if (!db) return res.json([]);
   const today = new Date().toISOString().slice(0, 10);
-  // Respect endDate — a promotion that has run out shouldn't keep showing forever just because
-  // nothing else was ever submitted to replace it.
-  let filtered = promotedAds.filter(ad => ad.status === "approved" && ad.endDate >= today);
-  if (placement) {
-    filtered = filtered.filter(ad => ad.placement === placement || ad.placement === "home");
+  let q = db.from("promoted_ads").select("*").eq("status", "approved").lte("start_date", today).gte("end_date", today);
+  const placement = req.query.placement;
+  if (typeof placement === "string" && placement) q = q.in("placement", [placement, "home"]);
+  const { data, error } = await q.limit(20);
+  if (error) {
+    console.error("Failed to load promoted ads:", error);
+    return res.json([]);
   }
-  res.json(filtered);
+  try {
+    // Public response: no payment details.
+    res.json((await withProviderNames(db, data || [])).map(({ paymentMethod, paymentPhone, ...ad }) => ad));
+  } catch (err) {
+    console.error("Failed to load promoted ad owners:", err);
+    res.json([]);
+  }
 });
 
-// 2. Get ads belonging to a specific provider
-app.get("/api/promoted-ads/provider/:providerId", (req, res) => {
-  const { providerId } = req.params;
-  const filtered = promotedAds.filter(ad => ad.providerId === providerId);
-  res.json(filtered);
+app.get("/api/promoted-ads/mine", async (req, res) => {
+  const uid = await userIdFromRequest(req);
+  if (!uid) return res.status(401).json({ error: "Sign in required." });
+  const { data, error } = await getSupabaseAdmin()!.from("promoted_ads").select("*").eq("provider_id", uid).order("created_at", { ascending: false });
+  if (error) return res.status(500).json({ error: "Could not load your campaigns." });
+  res.json((data || []).map((row) => mapPromotedAd(row)));
 });
 
-// 3. Submit a new ad campaign
-app.post("/api/promoted-ads", (req, res) => {
-  const { providerId, mediaUrl, mediaType, placement, budgetFCFA, startDate, endDate } = req.body;
-  if (!providerId || !mediaUrl || !placement || !budgetFCFA || !startDate || !endDate) {
-    return res.status(400).json({ error: "Missing required fields for ad promotion." });
+app.post("/api/promoted-ads", async (req, res) => {
+  const uid = await userIdFromRequest(req);
+  if (!uid) return res.status(401).json({ error: "Sign in required." });
+  const { mediaUrl, mediaType, placement, budgetFCFA, startDate, endDate } = req.body || {};
+  const isDate = (d: any) => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
+  if (!/^https:\/\//.test(String(mediaUrl || "")) || !placement || !(Number(budgetFCFA) > 0) || !isDate(startDate) || !isDate(endDate) || endDate < startDate) {
+    return res.status(400).json({ error: "Missing or invalid fields for ad promotion." });
   }
-
-  const provider = providers.find(p => p.id === providerId);
-  const providerName = provider ? provider.name : "Prestataire";
-  const providerPhone = provider ? provider.phone : "";
-
-  const newAd: PromotedAd = {
-    id: `pad_${Date.now()}`,
-    providerId,
-    providerName,
-    providerPhone,
-    mediaUrl,
-    mediaType: mediaType || "image",
-    placement,
-    budgetFCFA: Number(budgetFCFA),
-    startDate,
-    endDate,
-    status: "pending_payment",
-    impressions: 0,
-    clicks: 0,
-    createdAt: new Date().toISOString()
-  };
-
-  promotedAds.unshift(newAd);
-  res.status(201).json(newAd);
+  const { data, error } = await getSupabaseAdmin()!.from("promoted_ads").insert({
+    provider_id: uid,
+    media_url: mediaUrl,
+    media_type: mediaType === "video" ? "video" : "image",
+    placement: String(placement),
+    budget_fcfa: Number(budgetFCFA),
+    start_date: startDate,
+    end_date: endDate,
+  }).select("*").single();
+  if (error) {
+    console.error("Failed to create promoted ad:", error);
+    // 23503: the caller has no service_providers row.
+    return res.status(error.code === "23503" ? 403 : 500).json({ error: error.code === "23503" ? "Only providers can advertise." : "Could not create the campaign." });
+  }
+  res.status(201).json(mapPromotedAd(data));
 });
 
-// 4. Pay for an ad spend campaign via Mobile Money
-app.post("/api/promoted-ads/:id/pay", (req, res) => {
-  const { id } = req.params;
-  const { paymentMethod, paymentPhone } = req.body;
-
-  const ad = promotedAds.find(a => a.id === id);
-  if (!ad) {
-    return res.status(404).json({ error: "Promoted ad not found." });
-  }
-  if (!paymentMethod || !paymentPhone) {
-    return res.status(400).json({ error: "Missing payment method or phone number." });
-  }
-
-  const transactionId = `TX_${paymentMethod.includes("MTN") ? "MTN" : "ORANGE"}_${Math.floor(100000 + Math.random() * 900000)}`;
-
-  ad.status = "pending_approval";
-  ad.paymentMethod = paymentMethod;
-  ad.paymentPhone = paymentPhone;
-  ad.momoTransactionId = transactionId;
-
-  console.log(`[MoMo Ad Spend Payment] Initiated ${paymentMethod} to ${paymentPhone} of amount ${ad.budgetFCFA} FCFA`);
-
+app.post("/api/promoted-ads/:id/pay", async (req, res) => {
+  const uid = await userIdFromRequest(req);
+  if (!uid) return res.status(401).json({ error: "Sign in required." });
+  const { paymentMethod, paymentPhone } = req.body || {};
+  if (!paymentMethod || !paymentPhone) return res.status(400).json({ error: "Missing payment method or phone number." });
+  const { data, error } = await getSupabaseAdmin()!.from("promoted_ads")
+    .update({ status: "pending_approval", payment_method: String(paymentMethod).slice(0, 40), payment_phone: String(paymentPhone).slice(0, 30) })
+    .eq("id", req.params.id).eq("provider_id", uid).eq("status", "pending_payment")
+    .select("*").maybeSingle();
+  if (error) return res.status(500).json({ error: "Could not update the campaign." });
+  if (!data) return res.status(404).json({ error: "Promoted ad not found." });
   res.json({
     success: true,
-    message: `Payment of ${ad.budgetFCFA} FCFA request pushed to phone ${paymentPhone}. Transaction ${transactionId} confirmed. Sent to admin review queue.`,
-    ad
+    message: "Demande envoyée. Un administrateur vérifiera votre paiement avant la mise en ligne.",
+    ad: mapPromotedAd(data),
   });
 });
 
-// 5. Track impressions
-app.post("/api/promoted-ads/:id/track-impression", (req, res) => {
-  const { id } = req.params;
-  const ad = promotedAds.find(a => a.id === id);
-  if (ad) {
-    ad.impressions += 1;
-    return res.json({ success: true, impressions: ad.impressions });
-  }
-  res.status(404).json({ error: "Ad not found" });
-});
-
-// 6. Track clicks
-app.post("/api/promoted-ads/:id/track-click", (req, res) => {
-  const { id } = req.params;
-  const ad = promotedAds.find(a => a.id === id);
-  if (ad) {
-    ad.clicks += 1;
-    return res.json({ success: true, clicks: ad.clicks });
-  }
-  res.status(404).json({ error: "Ad not found" });
-});
-
-// 7. Admin API: List all ads for management
-app.get("/api/admin/promoted-ads", (req, res) => {
-  res.json(promotedAds);
-});
-
-// 8. Admin API: Approve or reject promotion
-app.post("/api/admin/promoted-ads/:id/moderate", (req, res) => {
-  const { id } = req.params;
-  const { action, reason } = req.body; // action: "approve" | "reject"
-  const ad = promotedAds.find(a => a.id === id);
-  if (!ad) {
-    return res.status(404).json({ error: "Ad not found" });
-  }
-
-  if (action === "approve") {
-    ad.status = "approved";
-  } else if (action === "reject") {
-    ad.status = "rejected";
-    ad.rejectionReason = reason || "Le contenu de la publicité ne respecte pas les critères d'approbation.";
-  }
-
-  res.json({ success: true, ad });
-});
+// Best-effort counters (read then write): fine for display, not for billing.
+const trackAd = (column: "impressions" | "clicks") => async (req: express.Request, res: express.Response) => {
+  const db = getSupabaseAdmin();
+  if (!db) return res.status(503).json({ error: "Not configured." });
+  const { data } = await db.from("promoted_ads").select("impressions, clicks").eq("id", req.params.id).maybeSingle();
+  if (!data) return res.status(404).json({ error: "Ad not found" });
+  const value = data[column] + 1;
+  await db.from("promoted_ads").update({ [column]: value }).eq("id", req.params.id);
+  res.json({ success: true, [column]: value });
+};
+app.post("/api/promoted-ads/:id/track-impression", trackAd("impressions"));
+app.post("/api/promoted-ads/:id/track-click", trackAd("clicks"));
 
 // --- Push Notifications (Median.co-wrapped mobile app, backed by OneSignal) ---
 // Sends via OneSignal's own REST API directly, not a Median-specific endpoint — this is exactly

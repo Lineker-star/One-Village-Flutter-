@@ -167,10 +167,9 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
   const [createAdSubmitting, setCreateAdSubmitting] = useState(false);
 
   const fetchProviderAds = async () => {
-    const activeProviderId = isProviderMode ? "p1" : (currentUser?.id || "p1");
     setLoadingAds(true);
     try {
-      const res = await fetch(`/api/promoted-ads/provider/${activeProviderId}`);
+      const res = await fetch("/api/promoted-ads/mine", { headers: { Authorization: `Bearer ${await supabaseService.getAccessToken()}` } });
       if (res.ok) {
         setProviderAds(await res.json());
       }
@@ -189,14 +188,12 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
 
   const handleCreateAd = async (e: React.FormEvent) => {
     e.preventDefault();
-    const activeProviderId = isProviderMode ? "p1" : (currentUser?.id || "p1");
     setCreateAdSubmitting(true);
     try {
       const res = await fetch("/api/promoted-ads", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await supabaseService.getAccessToken()}` },
         body: JSON.stringify({
-          providerId: activeProviderId,
           mediaUrl: newAdMediaUrl,
           mediaType: "image",
           placement: newAdPlacement,
@@ -228,7 +225,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
     try {
       const res = await fetch(`/api/promoted-ads/${payingAd.id}/pay`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${await supabaseService.getAccessToken()}` },
         body: JSON.stringify({
           paymentMethod: adPaymentMethod,
           paymentPhone: adPaymentPhone,
@@ -1362,7 +1359,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                             </>
                           ) : (
                             <div className="col-span-2">
-                              <strong>Transaction:</strong> <span className="font-mono text-amber-950 text-[8px]">{ad.momoTransactionId || "N/A"}</span>
+                              <strong>Paiement:</strong> <span className="text-amber-950">{ad.paymentMethod || "—"}</span>
                             </div>
                           )}
                         </div>

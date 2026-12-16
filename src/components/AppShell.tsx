@@ -26,7 +26,7 @@ import {
 } from "../lib/notifications.ts";
 import type { UserProfile } from "../types.ts";
 
-export type AppView = "browse" | "ai" | "ads" | "jobs" | "professionals" | "dashboard" | "admin";
+export type AppView = "browse" | "ai" | "ads" | "jobs" | "professionals" | "dashboard";
 type Lang = "fr" | "en";
 
 export const VIEW_META: Record<AppView, { fr: string; en: string; subFr: string; subEn: string; icon: React.ComponentType<any> }> = {
@@ -36,7 +36,6 @@ export const VIEW_META: Record<AppView, { fr: string; en: string; subFr: string;
   professionals: { fr: "Talents", en: "Talent", subFr: "Profils professionnels", subEn: "Professional profiles", icon: Users },
   ai: { fr: "Assistant", en: "Assistant", subFr: "Prix justes, traductions, conseils", subEn: "Fair prices, translations, advice", icon: Sparkles },
   dashboard: { fr: "Mon espace", en: "My space", subFr: "Réservations, messages et profil", subEn: "Bookings, messages and profile", icon: LayoutDashboard },
-  admin: { fr: "Administration", en: "Admin", subFr: "Console de modération", subEn: "Moderation console", icon: ShieldCheck },
 };
 
 export function initials(name?: string | null) {
@@ -325,7 +324,7 @@ export function DesktopSidebar(p: ShellNavProps & { brandLogo: string }) {
   const fr = p.lang === "fr";
   const discover: AppView[] = ["browse", "ads", "jobs", "professionals", "ai"];
   const mine: AppView[] = p.currentUser
-    ? (["dashboard", ...(p.currentUser.role === "admin" ? ["admin"] : [])] as AppView[])
+    ? ["dashboard"]
     : [];
 
   const item = (v: AppView) => {
@@ -528,7 +527,6 @@ export function MobileMenuSheet(p: ShellNavProps & { open: boolean; onClose: () 
     { key: "ai", label: fr ? "Assistant IA" : "AI assistant", icon: Sparkles, onClick: () => go("ai"), tone: "bg-[#B2482A] text-white" },
     { key: "pros", label: fr ? "Talents" : "Talent", icon: Users, onClick: () => go("professionals"), tone: "bg-[#E8A317] text-amber-950" },
     { key: "saved", label: fr ? "Favoris" : "Saved", icon: Heart, onClick: () => { p.onClose(); p.onToggleSaved(); }, tone: "bg-white text-[#B2482A] ring-1 ring-amber-900/10" },
-    { key: "admin", label: "Admin", icon: ShieldCheck, onClick: () => go("admin"), tone: "bg-white text-amber-950 ring-1 ring-amber-900/10", show: p.currentUser?.role === "admin" },
   ];
   const row = (icon: React.ComponentType<any>, label: string, onClick: () => void, danger = false) => {
     const Icon = icon;

@@ -28,9 +28,10 @@ import {
   Briefcase,
   UserCheck,
   Download,
+  Bell,
 } from "lucide-react";
-import { ServiceProvider } from "../types.ts";
-import { supabaseService } from "../lib/supabase.ts";
+import { AdminBroadcastTab, AdminContentTab } from "./AdminContentTabs.tsx";
+import { adminAuth, supabaseService } from "../lib/supabase.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 
 import { cityText, writableCityNeighborhoods, useActiveCity } from "../lib/city.ts";
@@ -39,12 +40,9 @@ import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
 interface AdminDashboardProps {
   lang: "fr" | "en";
   currentUser: any;
-  providers: ServiceProvider[];
-  onRefreshProviders: () => void;
-  onOpenWizard: () => void;
 }
 
-type AdminTab = "overview" | "directory" | "accounts" | "categories" | "category_suggestions" | "bookings" | "moderation" | "id_approvals" | "promoted_ads" | "job_postings" | "professional_profiles";
+type AdminTab = "overview" | "directory" | "accounts" | "categories" | "category_suggestions" | "bookings" | "moderation" | "id_approvals" | "promoted_ads" | "job_postings" | "professional_profiles" | "content" | "broadcast";
 
 // Item 3: donut/bar chart colors — status semantics (amber=pending, forest green=approved,
 // terracotta-red=rejected) plus a general rotating palette for multi-series bar charts.
@@ -57,10 +55,7 @@ const CHART_COLORS = ["#E8A317", "#1E5B40", "#9A3B1F", "#3C8562", "#F2B840", "#B
 
 export default function AdminDashboard({ 
   lang, 
-  currentUser, 
-  providers, 
-  onRefreshProviders,
-  onOpenWizard
+  currentUser
 }: AdminDashboardProps) {
   useActiveCity(); // re-render when the city changes
   const [activeTab, setActiveTab] = useState<AdminTab>("overview");
@@ -115,6 +110,7 @@ export default function AdminDashboard({
 
   // Loading & Action states
   const [loading, setLoading] = useState<Record<string, boolean>>({});
+  const [loadError, setLoadError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   
   // Forms states
@@ -136,7 +132,6 @@ export default function AdminDashboard({
   const [editName, setEditName] = useState("");
   const [editBusinessName, setEditBusinessName] = useState("");
   const [editPhone, setEditPhone] = useState("");
-  const [editCategory, setEditCategory] = useState("");
   const [editNeighborhood, setEditNeighborhood] = useState("");
   const [editRate, setEditRate] = useState(0);
   const [editRateUnit, setEditRateUnit] = useState("jour");
@@ -144,17 +139,10 @@ export default function AdminDashboard({
   const [editLanguages, setEditLanguages] = useState<string[]>([]);
   const [editVerified, setEditVerified] = useState(false);
 
-  // Sends the current Supabase session's JWT so server.ts's requireAdmin middleware can verify it
-  // server-side (via the service role key) and look up the caller's role in profiles — replaces the
-  // old client-trusted "x-user-role" header.
-  const getAdminHeaders = async (): Promise<Record<string, string>> => {
-    const token = await supabaseService.getAccessToken();
-    return token ? { Authorization: `Bearer ${token}` } : {};
-  };
-
   // Load section-specific data on tab switch
   const fetchData = async () => {
     setLoading(prev => ({ ...prev, [activeTab]: true }));
+    setLoadError("");
     try {
       if (activeTab === "overview") {
         setOverviewStats(await supabaseService.getAdminOverviewStats());
@@ -170,26 +158,15 @@ export default function AdminDashboard({
       } else if (activeTab === "category_suggestions") {
         setCategorySuggestions(await supabaseService.getCategorySuggestions());
       } else if (activeTab === "accounts") {
-        const res = await fetch("/api/admin/accounts", { headers: await getAdminHeaders() });
-        if (res.ok) setAccounts(await res.json());
+        setAccounts(await adminAuth.api("/accounts"));
       } else if (activeTab === "categories") {
-        const res = await fetch("/api/admin/categories", { headers: await getAdminHeaders() });
-        if (res.ok) {
-          const data = await res.json();
-          setCategories(Array.isArray(data) ? data : (data.categories || []));
-        }
+        setCategories((await adminAuth.api("/categories")).categories);
       } else if (activeTab === "bookings") {
-        const res = await fetch("/api/admin/bookings", { headers: await getAdminHeaders() });
-        if (res.ok) setBookingsList(await res.json());
+        setBookingsList(await adminAuth.api("/bookings"));
       } else if (activeTab === "moderation") {
-        const res = await fetch("/api/admin/moderation", { headers: await getAdminHeaders() });
-        if (res.ok) {
-          const data = await res.json();
-          setFlaggedReviews(Array.isArray(data) ? data : (data.flaggedReviews || []));
-        }
+        setFlaggedReviews(await adminAuth.api("/reviews"));
       } else if (activeTab === "promoted_ads") {
-        const res = await fetch("/api/admin/promoted-ads", { headers: await getAdminHeaders() });
-        if (res.ok) setPromotedAdsList(await res.json());
+        setPromotedAdsList(await adminAuth.api("/promoted-ads"));
       } else if (activeTab === "job_postings") {
         const [jobs, cats] = await Promise.all([
           supabaseService.getAllJobPostingsAdmin(),
@@ -202,6 +179,7 @@ export default function AdminDashboard({
       }
     } catch (err) {
       console.error("Admin data fetch error:", err);
+      setLoadError((err as any)?.message || "Chargement impossible.");
     } finally {
       setLoading(prev => ({ ...prev, [activeTab]: false }));
     }
@@ -412,118 +390,69 @@ export default function AdminDashboard({
     });
   }, [professionalProfilesAdmin, profFilterAvailability, searchQuery]);
 
+  // Every write goes through the admin API; failures are shown, never swallowed.
+  const attempt = async (work: () => Promise<any>): Promise<boolean> => {
+    try {
+      await work();
+      return true;
+    } catch (err: any) {
+      console.error("Admin action failed:", err);
+      alert(`${lang === "fr" ? "Échec" : "Failed"} : ${err?.message || err}`);
+      return false;
+    }
+  };
+  const post = (path: string, body: any) => adminAuth.api(path, { method: "POST", body: JSON.stringify(body) });
+
   // Account operations
   const handleToggleSuspension = async (userId: string, isSuspended: boolean) => {
-    try {
-      const res = await fetch(`/api/admin/accounts/${userId}/suspend`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(await getAdminHeaders()) },
-        body: JSON.stringify({ suspend: !isSuspended }),
-      });
-      if (res.ok) {
-        setAccounts(prev => prev.map(acc => acc.id === userId ? { ...acc, isSuspended: !isSuspended } : acc));
-        onRefreshProviders();
-      }
-    } catch (err) {
-      console.error("Error toggling suspension:", err);
-    }
+    if (!isSuspended && !window.confirm("Suspendre ce compte ? La personne ne pourra plus se connecter et sa fiche sera masquée.")) return;
+    if (await attempt(() => post(`/accounts/${userId}/suspend`, { suspend: !isSuspended }))) fetchData();
   };
 
-  const handleMakeAdmin = async (userId: string) => {
-    if (!window.confirm("Rendre cet utilisateur Administrateur ?")) return;
-    try {
-      const res = await fetch(`/api/admin/accounts/${userId}/role`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(await getAdminHeaders()) },
-        body: JSON.stringify({ role: "admin" }),
-      });
-      if (res.ok) {
-        setAccounts(prev => prev.map(acc => acc.id === userId ? { ...acc, role: "admin" } : acc));
-      }
-    } catch (err) {
-      console.error("Error setting admin role:", err);
-    }
+  const handleSetRole = async (acc: any, role: "admin" | "client" | "provider") => {
+    const message = role === "admin"
+      ? `Donner TOUS les droits d'administration à ${acc.fullName || acc.email} ?`
+      : `Retirer les droits d'administration de ${acc.fullName || acc.email} ?`;
+    if (!window.confirm(message)) return;
+    if (await attempt(() => post(`/accounts/${acc.id}/role`, { role }))) fetchData();
   };
 
-  // Provider Custom Editing & Deleting
+  const handleDeleteAccount = async (acc: any) => {
+    if (!window.confirm(`Supprimer DÉFINITIVEMENT ${acc.fullName || acc.email} ? Son compte, sa fiche, ses réservations et ses messages seront effacés. Cette action est irréversible.`)) return;
+    if (await attempt(() => adminAuth.api(`/accounts/${acc.id}`, { method: "DELETE" }))) fetchData();
+  };
+
   const handleStartEdit = (acc: any) => {
-    const prov = providers.find(p => p.id === acc.id);
-    if (prov) {
-      setEditingProvider(prov);
-      setEditName(prov.name);
-      setEditBusinessName(prov.businessName || "");
-      setEditPhone(prov.phone);
-      setEditCategory(prov.category);
-      setEditNeighborhood(prov.neighborhoodId);
-      setEditRate(prov.rateFCFA);
-      setEditRateUnit(prov.rateUnit || "jour");
-      setEditDescription(prov.description);
-      setEditLanguages(prov.languages || ["FR"]);
-      setEditVerified(!!prov.verified);
-    } else {
-      alert(lang === "fr" ? "Cet utilisateur n'est pas répertorié comme prestataire." : "This user is not registered as a provider.");
-    }
+    const prov = acc.provider;
+    setEditingProvider(acc);
+    setEditName(acc.fullName || "");
+    setEditBusinessName(prov.businessName || "");
+    setEditPhone(acc.phone || "");
+    setEditNeighborhood(prov.neighborhoodId);
+    setEditRate(prov.rateFCFA);
+    setEditRateUnit(prov.rateUnit);
+    setEditDescription(prov.description || "");
+    setEditLanguages(prov.languages);
+    setEditVerified(prov.verified);
   };
 
   const handleSaveEdit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingProvider) return;
-    try {
-      // Item 2 fix: this used to also call supabaseService.updateProvider(), which targeted a
-      // table literally named "providers" that was never created (404 every time). Since it threw
-      // BEFORE the real API call below, every provider edit through this dashboard failed with a
-      // generic "Erreur réseau" and never actually reached /api/admin/providers/:id/edit at all.
-      // Removed — this endpoint is the real, working update path.
-      const res = await fetch(`/api/admin/providers/${editingProvider.id}/edit`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(await getAdminHeaders()) },
-        body: JSON.stringify({
-          name: editName.trim(),
-          businessName: editBusinessName.trim(),
-          phone: editPhone.trim(),
-          category: editCategory,
-          neighborhoodId: editNeighborhood,
-          rateFCFA: editRate,
-          rateUnit: editRateUnit,
-          description: editDescription.trim(),
-          languages: editLanguages,
-          verified: editVerified
-        }),
-      });
-      if (res.ok) {
-        setEditingProvider(null);
-        alert(lang === "fr" ? "Prestataire modifié avec succès !" : "Provider updated successfully!");
-        onRefreshProviders();
-        fetchData();
-      } else {
-        alert("Erreur lors de la modification");
-      }
-    } catch (err) {
-      console.error(err);
-      alert("Erreur réseau");
-    }
-  };
-
-  const handleDeleteProvider = async (providerId: string) => {
-    if (!window.confirm(lang === "fr" ? "Voulez-vous vraiment supprimer ce prestataire définitivement ?" : "Are you sure you want to delete this provider permanently?")) return;
-    try {
-      // Item 2 fix: this used to also call supabaseService.deleteProvider(), targeting the same
-      // nonexistent "providers" table (see handleSaveEdit above) — every delete failed with
-      // "Erreur réseau" before ever reaching the real endpoint below. Removed.
-      const res = await fetch(`/api/admin/providers/${providerId}`, {
-        method: "DELETE",
-        headers: await getAdminHeaders(),
-      });
-      if (res.ok) {
-        alert(lang === "fr" ? "Prestataire supprimé avec succès !" : "Provider deleted successfully!");
-        onRefreshProviders();
-        fetchData();
-      } else {
-        alert("Erreur lors de la suppression");
-      }
-    } catch (err) {
-      console.error(err);
-      alert("Erreur réseau");
+    const ok = await attempt(() => post(`/providers/${editingProvider.id}/edit`, {
+      name: editName.trim(),
+      businessName: editBusinessName.trim(),
+      phone: editPhone.trim(),
+      neighborhoodId: editNeighborhood,
+      rateFCFA: editRate,
+      rateUnit: editRateUnit,
+      description: editDescription.trim(),
+      languages: editLanguages,
+      verified: editVerified,
+    }));
+    if (ok) {
+      setEditingProvider(null);
+      fetchData();
     }
   };
 
@@ -537,32 +466,19 @@ export default function AdminDashboard({
       return;
     }
     try {
-      const res = await fetch("/api/admin/categories", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(await getAdminHeaders()) },
-        body: JSON.stringify({
-          nameFR: newCatNameFR.trim(),
-          nameEN: newCatNameEN.trim(),
-          slug: newCatSlug.trim(),
-          icon: newCatIcon.trim() || "Sprout"
-        }),
-      });
-      if (res.ok) {
-        const updatedCats = await res.json();
-        setCategories(updatedCats);
-        setFormSuccess("Catégorie créée avec succès !");
-        setNewCatNameFR("");
-        setNewCatNameEN("");
-        setNewCatSlug("");
-        setNewCatIcon("");
-        onRefreshProviders();
-      } else {
-        const data = await res.json();
-        setFormError(data.error || "Une erreur est survenue.");
-      }
-    } catch (err) {
-      console.error(err);
-      setFormError("Impossible de se connecter au serveur.");
+      setCategories(await post("/categories", {
+        nameFR: newCatNameFR.trim(),
+        nameEN: newCatNameEN.trim(),
+        slug: newCatSlug.trim(),
+        icon: newCatIcon.trim() || "Sprout",
+      }));
+      setFormSuccess("Catégorie créée avec succès !");
+      setNewCatNameFR("");
+      setNewCatNameEN("");
+      setNewCatSlug("");
+      setNewCatIcon("");
+    } catch (err: any) {
+      setFormError(err?.message || "Une erreur est survenue.");
     }
   };
 
@@ -583,72 +499,24 @@ export default function AdminDashboard({
     }
 
     try {
-      const res = await fetch("/api/admin/categories/merge", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(await getAdminHeaders()) },
-        body: JSON.stringify({ sourceSlug, targetSlug }),
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setMergeSuccess(data.message || "Catégories fusionnées !");
-        fetchData();
-        onRefreshProviders();
-      } else {
-        const data = await res.json();
-        setMergeError(data.error || "Échec de la fusion.");
-      }
-    } catch (err) {
-      console.error(err);
-      setMergeError("Erreur réseau lors de la fusion.");
+      setMergeSuccess((await post("/categories/merge", { sourceSlug, targetSlug })).message);
+      setSourceSlug("");
+      setTargetSlug("");
+      fetchData();
+    } catch (err: any) {
+      setMergeError(err?.message || "Échec de la fusion.");
     }
   };
 
   // Booking operations
-  const handleForceBookingStatus = async (bookingId: string, status: "COMPLETED" | "CANCELLED") => {
-    const actionLabel = status === "COMPLETED" ? "Terminer de force" : "Annuler de force";
-    if (!window.confirm(`${actionLabel} cette réservation ?`)) return;
-
-    try {
-      const endpoint = status === "COMPLETED" 
-        ? `/api/bookings/${bookingId}/confirm-completion` 
-        : `/api/bookings/${bookingId}/status`;
-        
-      const body = status === "COMPLETED"
-        ? { role: "admin" }
-        : { status: "CANCELLED" };
-
-      const res = await fetch(endpoint, {
-        method: status === "COMPLETED" ? "POST" : "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-
-      if (res.ok) {
-        setBookingsList(prev => prev.map(b => b.id === bookingId ? { ...b, status } : b));
-        alert("Action appliquée avec succès !");
-      }
-    } catch (err) {
-      console.error("Error updating dispute status:", err);
-    }
+  const handleForceBookingStatus = async (bookingId: string, action: "complete" | "cancel") => {
+    if (!window.confirm(`${action === "complete" ? "Terminer de force" : "Annuler de force"} cette réservation ?`)) return;
+    if (await attempt(() => post(`/bookings/${bookingId}/force-action`, { action }))) fetchData();
   };
 
-  // Moderation operations
-  const handleModerateReview = async (reviewId: string, action: "keep" | "delete") => {
-    if (!window.confirm(`Voulez-vous vraiment ${action === "delete" ? "supprimer" : "conserver"} cet avis ?`)) return;
-
-    try {
-      const res = await fetch(`/api/reviews/${reviewId}/moderation`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action }),
-      });
-      if (res.ok) {
-        setFlaggedReviews(prev => prev.filter(r => r.id !== reviewId));
-        alert("Avis modéré avec succès.");
-      }
-    } catch (err) {
-      console.error("Error moderating review:", err);
-    }
+  const handleDeleteReview = async (reviewId: string) => {
+    if (!window.confirm("Supprimer définitivement cet avis ?")) return;
+    if (await attempt(() => adminAuth.api(`/reviews/${reviewId}`, { method: "DELETE" }))) fetchData();
   };
 
   // ID Approval operations — writes directly to service_providers.verification_status/is_verified
@@ -658,7 +526,7 @@ export default function AdminDashboard({
     try {
       await supabaseService.verifyProvider(providerId, true);
       setPendingProviders(prev => prev.filter(p => p.id !== providerId));
-      onRefreshProviders();
+      if (activeTab === "accounts") fetchData();
     } catch (err) {
       console.error("Error approving provider:", err);
     }
@@ -668,7 +536,7 @@ export default function AdminDashboard({
     try {
       await supabaseService.verifyProvider(providerId, false, reason);
       setPendingProviders(prev => prev.filter(p => p.id !== providerId));
-      onRefreshProviders();
+      if (activeTab === "accounts") fetchData();
     } catch (err) {
       console.error("Error rejecting provider:", err);
     }
@@ -688,7 +556,7 @@ export default function AdminDashboard({
         providerId: suggestion.providerId,
       });
       setCategorySuggestions(prev => prev.filter(s => s.id !== suggestion.id));
-      onRefreshProviders();
+      if (activeTab === "accounts") fetchData();
     } catch (err: any) {
       // Surfaces the real Postgrest/Supabase error (which step failed + message/code/details/hint —
       // see reviewCategorySuggestion's describeError) instead of a one-size-fits-all alert that
@@ -710,24 +578,14 @@ export default function AdminDashboard({
       if (input === null) return; // cancelled
       reason = input || "Le contenu de la publicité ne respecte pas nos critères d'approbation.";
     } else {
-      if (!window.confirm(lang === "fr" ? "Approuver cette publicité pour mise en ligne ?" : "Approve this ad and launch the campaign live?")) return;
+      if (!window.confirm(lang === "fr" ? "Avez-vous vérifié la réception du paiement ? Approuver met cette publicité en ligne." : "Have you checked the payment arrived? Approving puts this ad live.")) return;
     }
 
     try {
-      const res = await fetch(`/api/admin/promoted-ads/${adId}/moderate`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", ...(await getAdminHeaders()) },
-        body: JSON.stringify({ action, reason }),
-      });
-      if (res.ok) {
-        alert(lang === "fr" ? "Campagne publicitaire mise à jour !" : "Ad campaign updated!");
-        const updated = await fetch("/api/admin/promoted-ads", { headers: await getAdminHeaders() });
-        if (updated.ok) setPromotedAdsList(await updated.json());
-      } else {
-        alert("Erreur lors de la mise à jour");
-      }
-    } catch (err) {
-      console.error("Error moderating ad:", err);
+      await post(`/promoted-ads/${adId}/moderate`, { action, reason });
+      fetchData();
+    } catch (err: any) {
+      alert(`Échec : ${err?.message || err}`);
     }
   };
 
@@ -743,23 +601,16 @@ export default function AdminDashboard({
             <div className="flex items-center gap-2">
               <ShieldAlert className="w-6 h-6 text-[#F2B840]" />
               <h2 className="text-lg font-black uppercase tracking-wider text-[#F2B840]">
-                {lang === "fr" ? `Console de Supervision Globale — ${cityText(lang)}` : `Global Supervision Console — ${cityText(lang)}`}
+                {lang === "fr" ? "Console de supervision — Cameroun" : "Supervision console — Cameroon"}
               </h2>
             </div>
             <p className="text-xs font-serif text-amber-100/90 max-w-2xl">
               {lang === "fr"
-                ? `Gérez les validations d'identité, la modération de commentaires abusifs, la résolution de litiges et l'architecture des métiers de ${cityText(lang)}.`
-                : "Manage merchant identity compliance, moderation of reported abusive reviews, settlement of trade disputes, and trade category architectures."}
+                ? "Comptes, prestataires, réservations, avis, annonces, emplois, métiers, publicités et notifications."
+                : "Accounts, providers, bookings, reviews, requests, jobs, trades, ads and notifications."}
             </p>
           </div>
 
-          <button
-            onClick={onOpenWizard}
-            className="bg-[#E8A317] hover:bg-[#F2B840] text-[#11211A] font-black text-xs px-4 py-3 rounded-xl flex items-center gap-1.5 cursor-pointer shadow-sm transition-colors w-full sm:w-auto text-center justify-center"
-          >
-            <Plus className="w-4 h-4" />
-            <span>{lang === "fr" ? "Enregistrer un Prestataire Hors-Ligne" : "Add Offline Provider"}</span>
-          </button>
         </div>
       </div>
 
@@ -774,9 +625,11 @@ export default function AdminDashboard({
           { id: "accounts", labelFr: "Comptes Utilisateurs", labelEn: "User Accounts", icon: Users },
           { id: "categories", labelFr: "Métiers & Fusion", labelEn: "Categories & Merge", icon: FolderTree },
           { id: "category_suggestions", labelFr: "Suggestions de Métiers", labelEn: "Category Suggestions", icon: Sparkles },
-          { id: "bookings", labelFr: "Litiges Réservations", labelEn: "Dispute Bookings", icon: BookOpen },
-          { id: "moderation", labelFr: "Sécurité & Abus", labelEn: "Abuse Moderation", icon: AlertTriangle },
+          { id: "bookings", labelFr: "Réservations", labelEn: "Bookings", icon: BookOpen },
+          { id: "moderation", labelFr: "Avis", labelEn: "Reviews", icon: AlertTriangle },
           { id: "promoted_ads", labelFr: "Sponsoring & Pubs", labelEn: "Sponsored Ads", icon: Megaphone },
+          { id: "content", labelFr: "Annonces & Entreprises", labelEn: "Requests & Companies", icon: Table2 },
+          { id: "broadcast", labelFr: "Notifications", labelEn: "Notifications", icon: Bell },
         ].map((tab) => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -798,7 +651,7 @@ export default function AdminDashboard({
       </div>
 
       {/* SEARCH BAR / GLOBAL FILTER (except for tabs with their own filter UI) */}
-      {activeTab !== "categories" && activeTab !== "moderation" && activeTab !== "category_suggestions" && activeTab !== "overview" && (
+      {activeTab !== "categories" && activeTab !== "broadcast" && activeTab !== "category_suggestions" && activeTab !== "overview" && (
         <div className="relative">
           <input
             type="text"
@@ -811,7 +664,11 @@ export default function AdminDashboard({
         </div>
       )}
 
+      {loadError && <p role="alert" className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-2xl px-4 py-3">{loadError}</p>}
+
       {/* TAB CONTENTS */}
+      {activeTab === "content" && <AdminContentTab search={searchQuery} />}
+      {activeTab === "broadcast" && <AdminBroadcastTab />}
 
       {/* 0. VUE D'ENSEMBLE / OVERVIEW (Item 3) */}
       {activeTab === "overview" && (
@@ -1496,7 +1353,7 @@ export default function AdminDashboard({
                     <th className="px-4 py-3">Rôle</th>
                     <th className="px-4 py-3">Statut CNI / Vérif.</th>
                     <th className="px-4 py-3">Code Parrainage</th>
-                    <th className="px-4 py-3">Solde MoMo</th>
+                    <th className="px-4 py-3">Dernière connexion</th>
                     <th className="px-4 py-3 text-right">Actions de modération</th>
                   </tr>
                 </thead>
@@ -1508,7 +1365,7 @@ export default function AdminDashboard({
                       acc.email?.toLowerCase().includes(searchQuery.toLowerCase())
                     )
                     .map((acc) => {
-                      const pObj = providers.find(p => p.id === acc.id);
+                      const pObj = acc.provider;
                       return (
                         <tr key={acc.id} className={`hover:bg-amber-50/40 transition-colors ${acc.isSuspended ? "bg-rose-50/40" : ""}`}>
                           <td className="px-4 py-3">
@@ -1536,7 +1393,7 @@ export default function AdminDashboard({
                             </span>
                           </td>
                           <td className="px-4 py-3">
-                            {acc.role === "provider" && pObj ? (
+                            {pObj ? (
                               <div className="flex flex-col gap-1">
                                 <span className={`px-2 py-0.5 rounded text-[9px] font-black uppercase text-center w-max ${
                                   pObj.verified 
@@ -1562,9 +1419,9 @@ export default function AdminDashboard({
                             )}
                           </td>
                           <td className="px-4 py-3 font-mono text-amber-950 font-bold">{acc.referralCode || "—"}</td>
-                          <td className="px-4 py-3 font-mono font-black text-amber-900">{acc.rewardsCredit || 0} F</td>
+                          <td className="px-4 py-3 text-amber-900 whitespace-nowrap">{acc.lastSignInAt ? new Date(acc.lastSignInAt).toLocaleDateString("fr-FR") : "—"}</td>
                           <td className="px-4 py-3 text-right space-x-2">
-                            {acc.role === "provider" && (
+                            {pObj && (
                               <>
                                 <button
                                   onClick={() => handleStartEdit(acc)}
@@ -1572,18 +1429,12 @@ export default function AdminDashboard({
                                 >
                                   {lang === "fr" ? "Modifier" : "Edit"}
                                 </button>
-                                <button
-                                  onClick={() => handleDeleteProvider(acc.id)}
-                                  className="px-2 py-1 text-[10px] font-black bg-rose-50 border border-rose-200 text-rose-900 rounded-lg hover:bg-rose-100 transition-colors cursor-pointer"
-                                >
-                                  {lang === "fr" ? "Supprimer" : "Delete"}
-                                </button>
-                                {pObj && (
+                                {acc.phone && (
                                   <a
-                                    href={`https://wa.me/${(pObj.whatsappNumber || pObj.phone).replace(/[\s+]/g, "")}?text=${encodeURIComponent(
+                                    href={`https://wa.me/${acc.phone.replace(/\D/g, "")}?text=${encodeURIComponent(
                                       lang === "fr"
-                                        ? `Bonjour ${pObj.name}, je suis l'administrateur de la plateforme One Village ${cityText(lang)}. Je vous contacte concernant votre compte prestataire.`
-                                        : `Hello ${pObj.name}, I am the administrator of the One Village ${cityText(lang)} platform. I am contacting you regarding your provider account.`
+                                        ? `Bonjour ${acc.fullName}, je suis l'administrateur de la plateforme One Village ${cityText(lang)}. Je vous contacte concernant votre compte prestataire.`
+                                        : `Hello ${acc.fullName}, I am the administrator of the One Village ${cityText(lang)} platform. I am contacting you regarding your provider account.`
                                     )}`}
                                     target="_blank"
                                     rel="noreferrer"
@@ -1615,24 +1466,32 @@ export default function AdminDashboard({
                                 )}
                               </>
                             )}
-                            {acc.role !== "admin" && (
-                              <button
-                                onClick={() => handleMakeAdmin(acc.id)}
-                                className="px-2 py-1 text-[10px] font-black bg-amber-50 border border-amber-200 text-amber-900 rounded-lg hover:bg-amber-100 transition-colors cursor-pointer"
-                              >
-                                Rendre Admin
-                              </button>
+                            {acc.id !== currentUser?.id && (
+                              <>
+                                <button
+                                  onClick={() => handleSetRole(acc, acc.role === "admin" ? (pObj ? "provider" : "client") : "admin")}
+                                  className="px-2 py-1 text-[10px] font-black bg-amber-50 border border-amber-200 text-amber-900 rounded-lg hover:bg-amber-100 transition-colors cursor-pointer"
+                                >
+                                  {acc.role === "admin" ? "Retirer Admin" : "Rendre Admin"}
+                                </button>
+                                <button
+                                  onClick={() => handleToggleSuspension(acc.id, acc.isSuspended)}
+                                  className={`px-2.5 py-1 text-[10px] font-black rounded-lg transition-colors cursor-pointer ${
+                                    acc.isSuspended
+                                      ? "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100"
+                                      : "bg-red-50 text-red-800 border border-red-200 hover:bg-red-100"
+                                  }`}
+                                >
+                                  {acc.isSuspended ? "Débloquer" : "Suspendre"}
+                                </button>
+                                <button
+                                  onClick={() => handleDeleteAccount(acc)}
+                                  className="px-2 py-1 text-[10px] font-black bg-rose-50 border border-rose-200 text-rose-900 rounded-lg hover:bg-rose-100 transition-colors cursor-pointer"
+                                >
+                                  Supprimer
+                                </button>
+                              </>
                             )}
-                            <button
-                              onClick={() => handleToggleSuspension(acc.id, !!acc.isSuspended)}
-                              className={`px-2.5 py-1 text-[10px] font-black rounded-lg transition-colors cursor-pointer ${
-                                acc.isSuspended 
-                                  ? "bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100" 
-                                  : "bg-red-50 text-red-800 border border-red-200 hover:bg-red-100"
-                              }`}
-                            >
-                              {acc.isSuspended ? "Débloquer" : "Suspendre"}
-                            </button>
                           </td>
                         </tr>
                       );
@@ -1858,8 +1717,8 @@ export default function AdminDashboard({
             </h3>
             <p className="text-[11px] text-amber-800 font-serif leading-relaxed">
               {lang === "fr"
-                ? `En cas de désaccord entre le prestataire et le client sur l'état d'avancement d'un chantier à ${cityText(lang)}, l'administrateur peut trancher le litige en forçant soit la complétion de la prestation (ce qui débloque les fonds Mobile Money), soit son annulation.`
-                : "Arbitrate disputes between clients and merchants. Admin has powers to force-complete a trade (disbursing Mobile Money escrow to merchant) or force-cancel."}
+                ? `En cas de désaccord entre le prestataire et le client sur l'état d'avancement d'un chantier à ${cityText(lang)}, l'administrateur peut trancher le litige en forçant soit la complétion de la prestation , soit son annulation. Cela change le statut de la réservation ; aucun paiement n'est déclenché.`
+                : "Arbitrate disputes between clients and merchants. Admin has powers to force-complete or force-cancel a booking. This changes its status only; no money moves."}
             </p>
           </div>
 
@@ -1886,10 +1745,10 @@ export default function AdminDashboard({
                       <div className="flex items-center gap-2">
                         <span className="font-bold text-amber-950 text-xs">Commande #{b.id}</span>
                         <span className={`px-2 py-0.5 rounded-full text-[9px] font-bold uppercase tracking-wider ${
-                          b.status === "COMPLETED" 
+                          b.status === "completed" 
                             ? "bg-neutral-100 text-neutral-800" 
-                            : b.status === "PAID" 
-                              ? "bg-emerald-100 text-emerald-800 animate-pulse border border-emerald-200" 
+                            : b.status === "cancelled"
+                              ? "bg-red-100 text-red-800"
                               : "bg-amber-100 text-amber-800 border border-amber-200"
                         }`}>
                           {b.status}
@@ -1899,21 +1758,21 @@ export default function AdminDashboard({
                         Client: <strong>{b.customerName}</strong> ({b.customerPhone}) → Prestataire: <strong>{b.providerName}</strong>
                       </p>
                       <p className="text-[10px] text-amber-800 font-mono">
-                        Date: {b.scheduledDate} • Montant: <strong className="text-amber-950">{b.agreedRateFCFA || b.rateFCFA} F</strong>
+                        Date: {new Date(b.scheduledDate).toLocaleString("fr-FR", { dateStyle: "medium", timeStyle: "short" })} • Montant: <strong className="text-amber-950">{b.agreedRateFCFA.toLocaleString("fr-FR")} F</strong>
                       </p>
                     </div>
 
                     <div className="flex gap-2 w-full md:w-auto">
-                      {b.status === "PAID" && (
+                      {!["completed", "cancelled"].includes(b.status) && (
                         <>
                           <button
-                            onClick={() => handleForceBookingStatus(b.id, "COMPLETED")}
+                            onClick={() => handleForceBookingStatus(b.id, "complete")}
                             className="flex-1 md:flex-none bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-black uppercase px-3 py-2 rounded-xl cursor-pointer"
                           >
                             Forcer la complétion (Arbitrer en faveur du Prestataire)
                           </button>
                           <button
-                            onClick={() => handleForceBookingStatus(b.id, "CANCELLED")}
+                            onClick={() => handleForceBookingStatus(b.id, "cancel")}
                             className="flex-1 md:flex-none bg-red-800 hover:bg-red-900 text-white text-[10px] font-black uppercase px-3 py-2 rounded-xl cursor-pointer"
                           >
                             Forcer l'annulation (Arbitrer en faveur du Client)
@@ -1921,9 +1780,6 @@ export default function AdminDashboard({
                         </>
                       )}
                       
-                      {b.status !== "PAID" && (
-                        <span className="text-[10px] text-amber-800 italic">{lang === "fr" ? "Aucun litige d'engagement (Non payé par MoMo)" : "No escrow active"}</span>
-                      )}
                     </div>
                   </div>
                 ))}
@@ -1937,12 +1793,12 @@ export default function AdminDashboard({
         <motion.div key="moderation" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} className="bg-white border border-amber-100 rounded-3xl p-6 shadow-sm space-y-4">
           <div className="space-y-1">
             <h3 className="font-black text-amber-950 text-sm uppercase">
-              {lang === "fr" ? "File de modération des avis" : "Abuse & Profanity Moderation Queue"}
+              {lang === "fr" ? "Avis des clients" : "Customer Reviews"}
             </h3>
             <p className="text-[11px] text-amber-800 font-serif leading-relaxed">
               {lang === "fr"
-                ? "Examinez les commentaires signalés automatiquement par notre filtre anti-abus ou nos dictionnaires de mots vulgaires. Vous pouvez supprimer un avis s'il viole la charte ou le valider pour le rendre visible."
-                : "Audit public reviews that triggered profanity filters or was reported for abuse. Keep review if constructive, or permanently delete."}
+                ? "Tous les avis publiés, du plus récent au plus ancien. Supprimer un avis recalcule la note du prestataire."
+                : "Every published review, newest first. Deleting one recalculates the provider's rating."}
             </p>
           </div>
 
@@ -1953,38 +1809,28 @@ export default function AdminDashboard({
             </div>
           ) : flaggedReviews.length === 0 ? (
             <div className="text-center py-12 text-xs font-serif text-emerald-800 border border-dashed border-emerald-200 rounded-2xl bg-emerald-50/20">
-              ✓ {lang === "fr" ? "Aucun commentaire suspect en attente de modération !" : "Compliance queue is fully clean! No flagged items."}
+              {lang === "fr" ? "Aucun avis pour le moment." : "No reviews yet."}
             </div>
           ) : (
             <div className="space-y-3">
-              {flaggedReviews.map((rev) => (
-                <div key={rev.id} className="border border-red-100 bg-red-50/10 rounded-2xl p-4 space-y-3 hover:shadow-md transition-shadow">
+              {flaggedReviews.filter((rev) => `${rev.reviewerName} ${rev.providerName} ${rev.text}`.toLowerCase().includes(searchQuery.toLowerCase())).map((rev) => (
+                <div key={rev.id} className="border border-amber-100 rounded-2xl p-4 space-y-3 hover:shadow-md transition-shadow">
                   <div className="flex justify-between items-start flex-wrap gap-2">
                     <div>
-                      <span className="font-bold text-amber-950 text-xs">{rev.reviewerName}</span>
-                      <span className="text-[10px] text-red-800 block font-mono">ID de l'avis: {rev.id}</span>
+                      <span className="font-bold text-amber-950 text-xs">{rev.reviewerName} → {rev.providerName}</span>
+                      <span className="text-[10px] text-amber-800/60 block">{new Date(rev.createdAt).toLocaleDateString("fr-FR")}</span>
                     </div>
 
-                    <div className="flex items-center gap-1 text-[10px] text-red-800 font-black uppercase bg-red-100/50 px-2.5 py-0.5 rounded border border-red-200/50">
-                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-                      <span>{rev.flaggedReason || "Contenu Suspect / Profanité"}</span>
-                    </div>
+                    <span className="inline-flex items-center gap-1 text-xs font-bold text-amber-950"><Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />{rev.stars}/5</span>
                   </div>
 
                   <p className="text-xs text-amber-950 bg-white/70 border border-amber-100 p-3.5 rounded-xl font-serif italic">
-                    "{rev.text}"
+                    {rev.text || "(sans commentaire)"}
                   </p>
 
                   <div className="flex gap-2 pt-1 justify-end">
                     <button
-                      onClick={() => handleModerateReview(rev.id, "keep")}
-                      className="bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-black uppercase px-3 py-2 rounded-xl cursor-pointer flex items-center gap-1"
-                    >
-                      <Check className="w-3.5 h-3.5" />
-                      <span>Autoriser l'avis (Valider)</span>
-                    </button>
-                    <button
-                      onClick={() => handleModerateReview(rev.id, "delete")}
+                      onClick={() => handleDeleteReview(rev.id)}
                       className="bg-red-800 hover:bg-red-900 text-white text-[10px] font-black uppercase px-3 py-2 rounded-xl cursor-pointer flex items-center gap-1"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -2047,7 +1893,7 @@ export default function AdminDashboard({
                             "bg-gray-100 text-gray-800 border-gray-200"
                           }`}>
                             {ad.status === "approved" ? (lang === "fr" ? "Actif / Diffusé" : "Live / Active") :
-                             ad.status === "pending_approval" ? (lang === "fr" ? "Payé - En attente" : "Paid - Review") :
+                             ad.status === "pending_approval" ? (lang === "fr" ? "Paiement à vérifier" : "Check payment") :
                              ad.status === "rejected" ? (lang === "fr" ? "Rejeté" : "Rejected") :
                              (lang === "fr" ? "En attente paiement" : "Unpaid / Draft")}
                           </span>
@@ -2068,9 +1914,9 @@ export default function AdminDashboard({
                             <span className="font-bold text-amber-950">{ad.startDate} / {ad.endDate}</span>
                           </div>
                           <div>
-                            <span className="text-amber-800 block">Transaction MoMo:</span>
-                            <span className="font-bold text-amber-950 text-[9px] truncate block" title={ad.momoTransactionId || "N/A"}>
-                              {ad.momoTransactionId || "N/A"}
+                            <span className="text-amber-800 block">Paiement déclaré:</span>
+                            <span className="font-bold text-amber-950 text-[9px] truncate block" title={ad.paymentPhone || ""}>
+                              {ad.paymentMethod ? `${ad.paymentMethod} ${ad.paymentPhone || ""}` : "Aucun"}
                             </span>
                           </div>
                         </div>
@@ -2205,22 +2051,6 @@ export default function AdminDashboard({
                     className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-2.5 text-xs font-mono text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   />
                 </div>
-                <div className="space-y-1">
-                  <label className="text-[10px] font-black text-amber-950 uppercase block">
-                    {lang === "fr" ? "Métier / Catégorie Principale" : "Main Category"}
-                  </label>
-                  <select
-                    value={editCategory}
-                    onChange={(e) => setEditCategory(e.target.value)}
-                    className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
-                  >
-                    {categories.map((cat) => (
-                      <option key={cat.id} value={cat.id}>
-                        {cat.nameFR}
-                      </option>
-                    ))}
-                  </select>
-                </div>
               </div>
 
               {/* Neighborhood & Rate */}
@@ -2234,6 +2064,9 @@ export default function AdminDashboard({
                     onChange={(e) => setEditNeighborhood(e.target.value)}
                     className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-3 py-2.5 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-500"
                   >
+                    {!writableCityNeighborhoods().some((nh) => nh.id === editNeighborhood) && (
+                      <option value={editNeighborhood}>{ALL_NEIGHBORHOODS.find((nh) => nh.id === editNeighborhood)?.name || editNeighborhood || "—"}</option>
+                    )}
                     {writableCityNeighborhoods().map((nh) => (
                       <option key={nh.id} value={nh.id}>
                         {nh.name}

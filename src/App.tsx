@@ -33,7 +33,6 @@ const ProviderWizard = React.lazy(() => import("./components/ProviderWizard.tsx"
 const ChatInterface = React.lazy(() => import("./components/ChatInterface.tsx"));
 const AdBoard = React.lazy(() => import("./components/AdBoard.tsx"));
 const Dashboard = React.lazy(() => import("./components/Dashboard.tsx"));
-const AdminDashboard = React.lazy(() => import("./components/AdminDashboard.tsx"));
 
 // Lightweight placeholder shown while a code-split chunk loads (avoids a blank flash).
 function SectionFallback() {
@@ -129,7 +128,7 @@ const setGuestSession = (on: boolean) => {
 
 export default function App() {
   const [lang, setLang] = useState<"fr" | "en">("fr");
-  const [activeView, setActiveView] = useState<"browse" | "ai" | "ads" | "jobs" | "professionals" | "dashboard" | "admin">("browse");
+  const [activeView, setActiveView] = useState<"browse" | "ai" | "ads" | "jobs" | "professionals" | "dashboard">("browse");
   // Nationwide: everything is scoped to the user's active city (or all of Cameroon).
   const activeCity = useActiveCity();
   const isAllCities = activeCity === ALL_CITIES;
@@ -146,7 +145,7 @@ export default function App() {
   // the new view's position in a fixed left-to-right order against the previous one, same idea as
   // how a native tab bar knows push (forward) vs pop (back).
   const isMedian = isMedianApp();
-  const VIEW_ORDER = ["browse", "ai", "ads", "jobs", "professionals", "dashboard", "admin"] as const;
+  const VIEW_ORDER = ["browse", "ai", "ads", "jobs", "professionals", "dashboard"] as const;
   const prevViewRef = useRef(activeView);
   const [navDirection, setNavDirection] = useState(1);
   useEffect(() => {
@@ -299,7 +298,6 @@ export default function App() {
   const [activeBookingProvider, setActiveBookingProvider] = useState<ServiceProvider | null>(null);
   const [activeChatProvider, setActiveChatProvider] = useState<ServiceProvider | null>(null);
   const [showAddServiceModal, setShowAddServiceModal] = useState(false);
-  const [adminCreatingProvider, setAdminCreatingProvider] = useState(false);
   const [showProfileSettings, setShowProfileSettings] = useState(false);
   // Item 2: lets "Créer un Profil Professionnel" CTAs (Explorer menu, directory page) open
   // ProfileSettings directly on its "professional" tab instead of always landing on "personal".
@@ -385,9 +383,6 @@ export default function App() {
       title = "Tableau de bord - One Village";
       description =
         "Gerez vos reservations, conversations et profil sur One Village.";
-    } else if (activeView === "admin") {
-      title = "Administration - One Village";
-      description = "Panneau d'administration One Village.";
     }
 
     const setTag = (selector: string, attr: string, value: string) => {
@@ -481,17 +476,12 @@ export default function App() {
       if (!user) return;
       setCurrentUser(user);
       setShowLandingPage(false);
-      if (user.role === "admin") {
-        setActiveView("admin");
-      }
     });
 
     const unsubscribe = supabaseService.onAuthStateChange((user) => {
       if (!active) return;
       setCurrentUser(user);
-      if (user?.role === "admin") {
-        setActiveView("admin");
-      } else if (!user && !deepLinkedView) {
+      if (!user && !deepLinkedView) {
         setActiveView("browse");
       }
       // Session-based landing page visibility: signing in dismisses it; signing out brings it
@@ -559,7 +549,7 @@ export default function App() {
   // Taps on push / local notifications (service worker → page, Capacitor → page).
   useEffect(() => {
     installNotificationBridges((data) => {
-      const views = ["browse", "ai", "ads", "jobs", "professionals", "dashboard", "admin"];
+      const views = ["browse", "ai", "ads", "jobs", "professionals", "dashboard"];
       if (typeof data.activeView === "string" && views.includes(data.activeView)) {
         setShowLandingPage(false);
         setActiveView(data.activeView as any);
@@ -576,7 +566,7 @@ export default function App() {
   // path fields AND route any structured intent through the central deep-link navigator.
   useEffect(() => {
     registerPushTapHandler((intent, data) => {
-      const validViews = ["browse", "ai", "ads", "jobs", "professionals", "dashboard", "admin"] as const;
+      const validViews = ["browse", "ai", "ads", "jobs", "professionals", "dashboard"] as const;
       if (typeof data.activeView === "string" && (validViews as readonly string[]).includes(data.activeView)) {
         setShowLandingPage(false);
         setActiveView(data.activeView as typeof validViews[number]);
@@ -877,7 +867,7 @@ export default function App() {
       setAuthPassword("");
 
       if (res.user.role === "admin") {
-        setActiveView("admin");
+        setActiveView("browse"); // the admin console has its own link
       } else if (!res.user.onboarding_completed) {
         // Shown onboarding flow automatically by layout
       } else {
@@ -912,7 +902,7 @@ export default function App() {
 
       // Route based on role
       if (res.user.role === "admin") {
-        setActiveView("admin");
+        setActiveView("browse"); // the admin console has its own link
       } else if (!res.user.onboarding_completed) {
         // Shown onboarding flow automatically by layout
       } else {
@@ -977,7 +967,7 @@ export default function App() {
       setOtpCode("");
 
       if (res.user.role === "admin") {
-        setActiveView("admin");
+        setActiveView("browse"); // the admin console has its own link
       } else if (!res.user.onboarding_completed) {
         // Shown onboarding flow automatically by layout
       } else {
@@ -2605,20 +2595,6 @@ export default function App() {
               </div>
             )}
 
-            {/* VIEW 4: ADMIN CONSOLE */}
-            {activeView === "admin" && (
-              <div className="animate-fade-in max-w-5xl mx-auto">
-                <React.Suspense fallback={<SectionFallback />}>
-                  <AdminDashboard
-                    lang={lang}
-                    currentUser={currentUser}
-                    providers={providers}
-                    onRefreshProviders={() => { fetchProviders(); fetchRealProviders(); }}
-                    onOpenWizard={() => setAdminCreatingProvider(true)}
-                  />
-                </React.Suspense>
-              </div>
-            )}
             </motion.div>
           </AnimatePresence>
         )}
@@ -2656,45 +2632,6 @@ export default function App() {
         onShowWelcome={() => setShowAboutPage(true)}
       />
       <LiveToast lang={lang} onOpenItem={openInboxItem} />
-
-      {/* ADMIN ASSISTED SETUP OVERLAY */}
-      {adminCreatingProvider && (
-        <div className="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 overflow-y-auto p-4">
-          <div className="bg-white rounded-3xl max-w-2xl w-full p-6 border border-amber-100 shadow-xl space-y-4 mx-auto my-8">
-            <div className="flex justify-between items-center">
-              <div>
-                <h3 className="font-black text-amber-950 text-sm uppercase">
-                  {lang === "fr" ? "Enregistrement Prestataire Assisté" : "Admin-Assisted Provider Wizard"}
-                </h3>
-                <span className="text-[10px] text-red-800 bg-red-50 border border-red-100 px-2 py-0.5 rounded font-bold uppercase mt-1 inline-block">
-                  Mode Administrateur (created_by_admin = true)
-                </span>
-              </div>
-              <button
-                onClick={() => setAdminCreatingProvider(false)}
-                className="text-amber-800 hover:text-amber-950 bg-amber-50 p-2 rounded-xl transition-colors cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <React.Suspense fallback={<SectionFallback />}>
-              <ProviderWizard
-                lang={lang}
-                userId={`admin_setup_${Date.now()}`}
-                fullName=""
-                userPhone=""
-                isAdminCreating={true}
-                onSuccess={(pData) => {
-                  setAdminCreatingProvider(false);
-                  fetchProviders();
-                }}
-                onCancel={() => setAdminCreatingProvider(false)}
-              />
-            </React.Suspense>
-          </div>
-        </div>
-      )}
 
       {/* Combined Sign In / Sign Up Modal */}
       {showAuthModal && (

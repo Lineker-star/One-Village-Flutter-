@@ -1,4 +1,4 @@
-import {StrictMode, useEffect, useState} from 'react';
+import {StrictMode, Suspense, lazy, useEffect, useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import LaunchSplash from './components/LaunchSplash.tsx';
@@ -7,6 +7,9 @@ import {isMedianApp} from './lib/platform.ts';
 import {useAppLifecycle} from './hooks/useAppLifecycle.ts';
 import './index.css';
 import {installCityHeaderOnFetch} from './lib/city.ts';
+import {adminSecretFromPath, isAdminLink} from './lib/adminLink.ts';
+
+const AdminConsole = lazy(() => import('./components/AdminConsole.tsx'));
 
 // Every /api/* call carries the user's active city so the assistant answers for the right town.
 installCityHeaderOnFetch();
@@ -227,9 +230,14 @@ if (typeof window !== 'undefined') {
   });
 }
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <Root />
-  </StrictMode>,
-);
+async function mount() {
+  const secret = adminSecretFromPath(window.location.pathname);
+  const isConsole = secret !== null && (await isAdminLink(secret));
+  createRoot(document.getElementById('root')!).render(
+    <StrictMode>
+      {isConsole ? <Suspense fallback={null}><AdminConsole /></Suspense> : <Root />}
+    </StrictMode>,
+  );
+}
+mount();
 
