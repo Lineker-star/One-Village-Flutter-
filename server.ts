@@ -135,7 +135,7 @@ async function requireAdmin(req: express.Request, res: express.Response, next: e
 
 app.use("/api/admin", requireAdmin, createAdminRouter(getSupabaseAdmin, supabaseUrl));
 // Public: offline providers claiming the account an admin created for them.
-app.use("/api/claim", createClaimRouter(getSupabaseAdmin));
+app.use("/api/claim", createClaimRouter(getSupabaseAdmin, supabaseUrl));
 
 // Lazy-loaded Gemini client
 let aiInstance: any = null;

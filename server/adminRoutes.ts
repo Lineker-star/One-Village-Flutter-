@@ -6,7 +6,7 @@
 //    only accept an admin's auth.uid(), and it keeps the database's own 2FA policies in force.
 import express from "express";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
-import { issueClaimToken } from "./claimRoutes.ts";
+import { dropVerifier, isVerifier, issueClaimToken, sweepVerifiers } from "./claimRoutes.ts";
 
 type Res = express.Response;
 const SUSPENDED_PREFIX = "Compte suspendu";
@@ -129,9 +129,11 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
       fetchAll((a, b) => db.from("profiles").select("id, role, full_name, phone, referral_code, city, created_at").order("created_at", { ascending: false }).range(a, b)),
       fetchAll((a, b) => db.from("service_providers").select("user_id, business_name, description_fr, base_price, rate_unit, languages, neighborhood_id, is_verified, verification_status, rejection_reason").order("user_id").range(a, b)),
     ]);
+    sweepVerifiers(db, authUsers);
     const auth = new Map(authUsers.map((u) => [u.id, u]));
     const prov = new Map(provs.map((p) => [p.user_id, p]));
-    res.json(profiles.map((p) => {
+    // Claim verifiers are short-lived helper accounts (see claimRoutes.ts), not members.
+    res.json(profiles.filter((p) => !isVerifier(auth.get(p.id))).map((p) => {
       const u: any = auth.get(p.id);
       const s: any = prov.get(p.id);
       return {
@@ -149,6 +151,8 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
         offline: !!u?.app_metadata?.offline,
         claimedAt: u?.app_metadata?.claimed_at || null,
         claimLinkExpiresAt: u?.app_metadata?.claim?.expires_at || null,
+        claimPendingEmail: u?.app_metadata?.claim?.pending?.email || null,
+        claimCodeSentAt: u?.app_metadata?.claim?.pending?.sent_at || null,
         provider: s ? {
           businessName: s.business_name,
           description: s.description_fr,
@@ -203,6 +207,7 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
     if (meta.claimed_at) return res.status(409).json({ error: "Ce compte a déjà été réclamé par son propriétaire." });
     const profile: any = must(await db.from("profiles").select("role").eq("id", req.params.id).maybeSingle());
     if (profile?.role === "admin") return res.status(400).json({ error: "Impossible pour un compte administrateur." });
+    await dropVerifier(db, meta.claim);
     const { token, claim } = issueClaimToken();
     const { error: upd } = await db.auth.admin.updateUserById(req.params.id, { app_metadata: { claim } });
     if (upd) throw upd;
@@ -210,6 +215,8 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
   }));
 
   r.delete("/accounts/:id/claim-link", route(async (req, res) => {
+    const { data } = await service().auth.admin.getUserById(req.params.id);
+    await dropVerifier(service(), (data?.user?.app_metadata as any)?.claim);
     const { error } = await service().auth.admin.updateUserById(req.params.id, { app_metadata: { claim: null } });
     if (error) throw error;
     res.json({ success: true });

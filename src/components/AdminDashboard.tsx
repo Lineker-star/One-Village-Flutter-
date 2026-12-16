@@ -1569,6 +1569,9 @@ export default function AdminDashboard({
                               {acc.createdByAdmin && !acc.claimedAt && (
                                 <span className="bg-sky-100 text-sky-800 text-[8px] font-bold uppercase px-1 py-0.5 rounded" title="Créé depuis la console, pas encore activé par le prestataire">Hors ligne</span>
                               )}
+                              {acc.claimPendingEmail && !acc.claimedAt && (
+                                <span className="bg-amber-100 text-amber-900 text-[8px] font-bold uppercase px-1 py-0.5 rounded" title={`Code de confirmation envoyé à ${acc.claimPendingEmail}`}>Code envoyé</span>
+                              )}
                               {acc.claimedAt && (
                                 <span className="bg-emerald-100 text-emerald-800 text-[8px] font-bold uppercase px-1 py-0.5 rounded" title={`Activé par le prestataire le ${new Date(acc.claimedAt).toLocaleDateString("fr-FR")}`}>Activé</span>
                               )}

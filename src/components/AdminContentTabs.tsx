@@ -128,7 +128,7 @@ const ACTION_LABELS: Array<[RegExp, string]> = [
   [/^POST \/uploads$/, "Envoi de fichier"],
   [/^POST \/accounts\/[^/]+\/claim-link$/, "Lien d'activation créé"],
   [/^DELETE \/accounts\/[^/]+\/claim-link$/, "Lien d'activation désactivé"],
-  [/^CLAIM$/, "Compte activé par le prestataire"],
+  [/^CLAIM$/, "Compte activé par le prestataire (e-mail confirmé)"],
   [/^POST \/accounts\/[^/]+\/suspend$/, "Suspension / réactivation"],
   [/^POST \/accounts\/[^/]+\/role$/, "Changement de rôle"],
   [/^DELETE \/accounts\/[^/]+$/, "Compte supprimé"],

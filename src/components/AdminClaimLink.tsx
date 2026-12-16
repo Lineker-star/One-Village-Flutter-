@@ -59,7 +59,7 @@ export default function AdminClaimLink({ account, onClose, onChanged }: { accoun
   const until = link ? new Date(link.expiresAt).toLocaleDateString("fr-FR", { day: "numeric", month: "long" }) : "";
   const phone = String(account.phone || "").replace(/\D/g, "");
   const message = link
-    ? `Bonjour ${account.fullName || ""}, votre fiche One Village est prête. Ouvrez ce lien pour choisir votre e-mail et votre mot de passe (valable jusqu'au ${until}, une seule fois) : ${link.url}`
+    ? `Bonjour ${account.fullName || ""}, votre fiche One Village est prête. Ouvrez ce lien pour confirmer votre e-mail et choisir votre mot de passe (valable jusqu'au ${until}, une seule fois) : ${link.url}`
     : "";
 
   return (
@@ -77,8 +77,14 @@ export default function AdminClaimLink({ account, onClose, onChanged }: { accoun
         {!link ? (
           <>
             <p className="text-sm text-amber-900">
-              Le prestataire ouvre ce lien pour choisir son e-mail et son mot de passe, puis gère sa fiche lui-même. Le lien est valable 7 jours et ne sert qu'une fois.
+              Le prestataire ouvre ce lien, confirme son e-mail avec un code reçu par courrier, choisit son mot de passe, puis gère sa fiche lui-même. Le lien est valable 7 jours et ne sert qu'une fois.
             </p>
+            {hadLink && account.claimPendingEmail && (
+              <p className="text-xs bg-emerald-50 border border-emerald-200 rounded-xl p-3 text-emerald-900">
+                Le prestataire a ouvert le lien : un code de confirmation a été envoyé à <strong>{account.claimPendingEmail}</strong>
+                {account.claimCodeSentAt ? ` le ${new Date(account.claimCodeSentAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}` : ""}. Il lui reste à saisir ce code.
+              </p>
+            )}
             {hadLink && (
               <p className="text-xs bg-amber-50 border border-amber-200 rounded-xl p-3 text-amber-900">
                 Un lien est déjà actif jusqu'au {new Date(account.claimLinkExpiresAt).toLocaleDateString("fr-FR")}. Il n'est pas réaffichable : créez-en un nouveau si besoin.
