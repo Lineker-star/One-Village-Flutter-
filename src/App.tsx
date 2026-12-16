@@ -19,11 +19,8 @@ import PwaUpdateBanner from "./components/PwaUpdateBanner.tsx";
 import { isMedianApp, isInstalledApp } from "./lib/platform.ts";
 import { requestPushPermission, loginPushUser, logoutPushUser, registerPushTapHandler } from "./lib/push.ts";
 import { navigateToIntent } from "./lib/deepLinks.ts";
-import AIGuide from "./components/AIGuide.tsx";
-import BookingModal from "./components/BookingModal.tsx";
-import OnboardingFlow from "./components/OnboardingFlow.tsx";
-import ProviderProfile from "./components/ProviderProfile.tsx";
 import PromotedAdsCarousel from "./components/PromotedAdsCarousel.tsx";
+import { AIGuide, BookingModal, OnboardingFlow, ProviderProfile, ProfileSettings, PublicProfessionalProfile, PublicCompanyPage, JobsBrowsePage, JobDetailPage, ProfessionalDirectoryPage } from "./lazyViews.tsx";
 
 // Code-split heavy, route-level components so they (and their large dependencies — recharts in
 // AdminDashboard, jspdf + leaflet in ProviderWizard) are downloaded only when actually needed,
@@ -43,13 +40,7 @@ function SectionFallback() {
     </div>
   );
 }
-import ProfileSettings from "./components/ProfileSettings.tsx";
 import LandingPage from "./components/LandingPage.tsx";
-import PublicProfessionalProfile from "./components/PublicProfessionalProfile.tsx";
-import PublicCompanyPage from "./components/PublicCompanyPage.tsx";
-import JobsBrowsePage from "./components/JobsBrowsePage.tsx";
-import JobDetailPage from "./components/JobDetailPage.tsx";
-import ProfessionalDirectoryPage from "./components/ProfessionalDirectoryPage.tsx";
 import { supabaseService } from "./lib/supabase.ts";
 import brandLogo from "./assets/images/one_village_logo_1784027088635.jpg";
 import ErrorBoundary from "./components/ErrorBoundary.tsx";
@@ -285,14 +276,18 @@ export default function App() {
   const [aiSearching, setAiSearching] = useState(false);
 
   // Providers & DB state
-  // `providers`: legacy mock/in-memory feed (server.ts + Supabase-simulation localStorage) — still
-  // powers the Discovery Dashboard trending/most-rated sections and promoted ads, since those are
-  // derived from booking/chat activity that hasn't moved to Supabase yet (a later step).
-  const [providers, setProviders] = useState<ServiceProvider[]>([]);
   // `realProviders`: real Supabase-backed public discovery feed (public_provider_cards view) —
   // powers the main searchable/filterable directory grid.
-  const [realProviders, setRealProviders] = useState<ServiceProvider[]>([]);
-  const [loading, setLoading] = useState(true);
+  // Starts from the last list seen on this device so the directory shows instantly (and offline),
+  // then refreshes from Supabase.
+  const [realProviders, setRealProviders] = useState<ServiceProvider[]>(() => {
+    try {
+      const cached = JSON.parse(localStorage.getItem("ov_provider_cards") || "null");
+      return Array.isArray(cached) ? cached : [];
+    } catch {
+      return [];
+    }
+  });
 
   // Modals / Interventions
   const [activeBookingProvider, setActiveBookingProvider] = useState<ServiceProvider | null>(null);
@@ -650,58 +645,6 @@ export default function App() {
     }
   }[lang];
 
-  // Fetch providers list (merging static pre-loaded database & local Supabase simulation database)
-  const fetchProviders = async () => {
-    setLoading(true);
-    try {
-      // 1. Get static list from the API
-      const headers: any = {};
-      if (currentUser) {
-        headers["x-user-id"] = currentUser.id;
-      }
-      const url = `/api/providers${currentUser ? `?userId=${currentUser.id}` : ""}`;
-      const res = await fetch(url, { headers });
-      let staticList: ServiceProvider[] = [];
-      if (res.ok) {
-        staticList = await res.json();
-      }
-
-      // Item 2 fix: this used to also call supabaseService.loadAllProviders(), which queried a
-      // table literally named "providers" that was never actually created (the real table is
-      // service_providers, with a normalized schema that doesn't match this flat ServiceProvider
-      // shape at all) — every single call 404'd, and since it threw, it silently aborted this
-      // whole try block BEFORE setProviders(merged) below ever ran, forcing every load to fall
-      // back to a stale localStorage cache (or nothing, on a first visit) instead of the freshly
-      // fetched staticList. Removed entirely; staticList from /api/providers is the real data.
-      const merged = staticList;
-
-      // Save to local cache for offline/low-connectivity resilience (Phase 14 requirement)
-      try {
-        localStorage.setItem("onevillage_providers_cache", JSON.stringify(merged));
-      } catch (cacheErr) {
-        console.error("Failed to write to localStorage providers cache:", cacheErr);
-      }
-
-      setProviders(merged);
-    } catch (err) {
-      console.error("Error fetching providers, attempting to use offline cache:", err);
-      try {
-        const cached = localStorage.getItem("onevillage_providers_cache");
-        if (cached) {
-          setProviders(JSON.parse(cached));
-        }
-      } catch (cacheErr) {
-        console.error("Failed to read from offline cache:", cacheErr);
-      }
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchProviders();
-  }, [currentUser]);
-
   // Fetch the real Supabase-backed public discovery feed for the main browse/search grid.
   const fetchRealProviders = async () => {
     try {
@@ -713,6 +656,11 @@ export default function App() {
         if (own) cards.unshift(own);
       }
       setRealProviders(cards);
+      try {
+        // Only the public directory (never the signed-in provider's own pending record).
+        localStorage.setItem("ov_provider_cards", JSON.stringify(cards.filter((p) => p.verified || p.status === "approved").slice(0, 300)));
+        localStorage.removeItem("onevillage_providers_cache"); // old demo-data cache
+      } catch { /* storage full or disabled */ }
     } catch (err) {
       console.error("Error fetching real providers:", err);
     } finally {
@@ -1352,43 +1300,6 @@ export default function App() {
     (p) => (p.verified || p.status === "approved") && (isAllCities || sameCity(p.city || "Bertoua", activeCity))
   ).length;
 
-  // Legacy demo feed (/api/providers) only has Bertoua seed data — scope it to the active city so
-  // other towns never see Bertoua placeholders in their trending rails.
-  const cityScopedLegacy = providers.filter((p) => isAllCities || sameCity(p.city || "Bertoua", activeCity));
-
-  // Calculate trending/most-rated lists (only approved ones)
-  const trendingProviders = [...cityScopedLegacy]
-    .filter((p) => p.verified || p.status === "approved")
-    .sort((a, b) => (b.bookingsCount || 0) - (a.bookingsCount || 0))
-    .slice(0, 3);
-
-  const mostRatedProvidersList = [...cityScopedLegacy]
-    .filter((p) => p.verified || p.status === "approved")
-    .sort((a, b) => (b.reviewCount || 0) - (a.reviewCount || 0));
-
-  const trendingTodayList = [...cityScopedLegacy]
-    .filter((p) => p.verified || p.status === "approved")
-    .sort((a, b) => {
-      const scoreA = (a.popularityBookingsToday || 0) * 10 + (a.popularityChatsToday || 0) * 5 + (a.popularityViewsToday || 0);
-      const scoreB = (b.popularityBookingsToday || 0) * 10 + (b.popularityChatsToday || 0) * 5 + (b.popularityViewsToday || 0);
-      return scoreB - scoreA;
-    });
-
-  const trendingWeekList = [...cityScopedLegacy]
-    .filter((p) => p.verified || p.status === "approved")
-    .sort((a, b) => {
-      const scoreA = (a.popularityBookingsWeek || 0) * 10 + (a.popularityChatsWeek || 0) * 5 + (a.popularityViewsWeek || 0);
-      const scoreB = (b.popularityBookingsWeek || 0) * 10 + (b.popularityChatsWeek || 0) * 5 + (b.popularityViewsWeek || 0);
-      return scoreB - scoreA;
-    });
-
-  const trendingMonthList = [...cityScopedLegacy]
-    .filter((p) => p.verified || p.status === "approved")
-    .sort((a, b) => {
-      const scoreA = (a.popularityBookingsMonth || 0) * 10 + (a.popularityChatsMonth || 0) * 5 + (a.popularityViewsMonth || 0);
-      const scoreB = (b.popularityBookingsMonth || 0) * 10 + (b.popularityChatsMonth || 0) * 5 + (b.popularityViewsMonth || 0);
-      return scoreB - scoreA;
-    });
 
   // Resolve category icons dynamically
   const getCategoryIcon = (category: string) => {
@@ -1440,13 +1351,13 @@ export default function App() {
   // Admin Approval Action
   const handleAdminApprove = async (providerId: string) => {
     await supabaseService.verifyProvider(providerId, true);
-    fetchProviders();
+    fetchRealProviders();
   };
 
   // Admin Rejection Action
   const handleAdminReject = async (providerId: string, reason: string) => {
     await supabaseService.verifyProvider(providerId, false, reason);
-    fetchProviders();
+    fetchRealProviders();
   };
 
   // Public professional-profile route — a plain path check since this app has no routing library,
@@ -2042,7 +1953,7 @@ export default function App() {
               userEmail={currentUser.email}
               onComplete={(updated) => {
                 setCurrentUser(updated);
-                fetchProviders();
+                fetchRealProviders();
                 fetchRealProviders();
                 setActiveView("browse");
               }}
@@ -2239,7 +2150,7 @@ export default function App() {
                       {/* Promotions — below the rail on phones/tablets; in the right rail on xl */}
                       {!compactView && !showSavedOnly && searchQuery === "" && selectedCategory === "ALL" && (
                         <div className="xl:hidden">
-                          <PromotedAdsCarousel lang={lang} selectedCategory={selectedCategory} providers={providers} realProviders={realProviders} onViewProviderProfile={(prov) => setSelectedProviderForProfile(prov)} compact />
+                          <PromotedAdsCarousel lang={lang} selectedCategory={selectedCategory} realProviders={realProviders} onViewProviderProfile={(prov) => setSelectedProviderForProfile(prov)} compact />
                         </div>
                       )}
 
@@ -2512,7 +2423,7 @@ export default function App() {
                       </div>
 
                       {!compactView && (
-                        <PromotedAdsCarousel lang={lang} selectedCategory={selectedCategory} providers={providers} realProviders={realProviders} onViewProviderProfile={(prov) => setSelectedProviderForProfile(prov)} compact />
+                        <PromotedAdsCarousel lang={lang} selectedCategory={selectedCategory} realProviders={realProviders} onViewProviderProfile={(prov) => setSelectedProviderForProfile(prov)} compact />
                       )}
 
                       <button onClick={() => handleBottomNavigateAny("ai")} className="w-full text-left rounded-3xl bg-[#B2482A] text-white p-5 relative overflow-hidden cursor-pointer group">
@@ -2585,6 +2496,7 @@ export default function App() {
                       setActiveChatProvider={setActiveChatProvider}
                       currentUser={currentUser}
                       setCurrentUser={setCurrentUser}
+                      onOfferService={() => setShowAddServiceModal(true)}
                     />
                   </React.Suspense>
                 ) : (
@@ -2683,10 +2595,41 @@ export default function App() {
           lang={lang}
           onClose={() => setActiveBookingProvider(null)}
           onBookingSuccess={() => {
-            fetchProviders();
+            fetchRealProviders();
             setActiveView("dashboard");
           }}
         />
+      )}
+
+      {/* "Offer a service" for a signed-in client: the real provider registration (it used to set
+          a flag nothing rendered). On success the account becomes a provider account. */}
+      {showAddServiceModal && currentUser && currentUser.role !== "provider" && (
+        <div className="fixed inset-0 z-[60] bg-black/50 backdrop-blur-sm overflow-y-auto" role="dialog" aria-modal="true" aria-label={lang === "fr" ? "Proposer un service" : "Offer a service"}>
+          <div className="min-h-full flex items-start sm:items-center justify-center p-0 sm:p-6">
+            <div className="w-full sm:max-w-2xl bg-white sm:rounded-3xl shadow-2xl p-4 sm:p-6">
+              <React.Suspense fallback={<SectionFallback />}>
+                <ProviderWizard
+                  lang={lang}
+                  userId={currentUser.id}
+                  userPhone={currentUser.phone || ""}
+                  fullName={currentUser.fullName || ""}
+                  onCancel={() => setShowAddServiceModal(false)}
+                  onSuccess={async () => {
+                    try {
+                      const updated = await supabaseService.updateUserProfile({ role: "provider", onboarding_completed: true });
+                      setCurrentUser(updated);
+                    } catch (err) {
+                      console.error("Could not switch the account to provider:", err);
+                    }
+                    setShowAddServiceModal(false);
+                    fetchRealProviders();
+                    setActiveView("dashboard");
+                  }}
+                />
+              </React.Suspense>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* My Profile Settings Overlay */}

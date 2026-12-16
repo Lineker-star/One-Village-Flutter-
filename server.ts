@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { randomBytes } from "node:crypto";
 import express from "express";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
@@ -539,27 +540,6 @@ app.get("/api/health", (req, res) => {
   });
 });
 
-// Providers list & registration
-app.get("/api/providers", (req, res) => {
-  const userId = req.headers["x-user-id"] || req.query.userId;
-  
-  if (userId) {
-    // Authenticated role: returns full details including phone & whatsapp
-    res.json(providers);
-  } else {
-    // Guest role: emulates public_provider_cards view.
-    // Filter out phone/whatsapp and only return verified providers, but keep public fields
-    const publicProviders = providers.map(p => {
-      const { phone, whatsappNumber, ...safeProvider } = p;
-      return {
-        ...safeProvider,
-        phone: "[Se connecter pour déverrouiller]",
-        whatsappNumber: "[Se connecter pour déverrouiller]",
-      };
-    });
-    res.json(publicProviders);
-  }
-});
 
 // Lightweight AI search box query / category matching
 app.post("/api/ai-search", async (req, res) => {
@@ -683,87 +663,8 @@ Ne mets pas de texte avant ou après le bloc de code JSON.`;
   });
 });
 
-app.post("/api/providers", (req, res) => {
-  const { name, phone, category, neighborhoodId, rateFCFA, rateUnit, description, languages } = req.body;
-  if (!name || !phone || !category || !neighborhoodId || !rateFCFA) {
-    return res.status(400).json({ error: "Missing required provider fields." });
-  }
-  const newProvider = {
-    id: `p_${Date.now()}`,
-    name,
-    phone,
-    category,
-    neighborhoodId,
-    rateFCFA: Number(rateFCFA),
-    rateUnit: rateUnit || "heure",
-    description: description || "",
-    languages: languages || ["FR"],
-    rating: 5.0,
-    reviewCount: 0,
-    verified: false,
-    available: true,
-  };
-  providers.unshift(newProvider);
-  res.status(201).json(newProvider);
-});
 
-// NOTE: the plain GET/POST /api/bookings routes that used to live here were removed — booking
-// creation and the client-facing bookings list are now wired directly to Supabase (see
-// src/components/BookingModal.tsx and src/components/Dashboard.tsx). The `bookings` in-memory
-// array below is intentionally kept: it still backs the provider-mode demo simulator, the chat
-// auto-booking-on-agreement feature, the admin dispute panel (/api/admin/bookings and
-// force-action below), and provider popularity/trending stats — none of those were part of this
-// pass. GET /api/admin/bookings (further below) is a separate route and is unaffected.
-
-// Real-time double-sided completion endpoint — still used by the admin dispute "force complete"
-// action and the provider-mode demo simulator in Dashboard.tsx (both against the mock array above).
-
-app.post("/api/bookings/:id/confirm-completion", (req, res) => {
-  const { id } = req.params;
-  const { role } = req.body; // "client" | "provider"
-
-  const booking = bookings.find(b => b.id === id);
-  if (!booking) {
-    return res.status(404).json({ error: "Booking not found" });
-  }
-
-  if (role === "client") {
-    booking.clientCompleted = true;
-  } else if (role === "provider") {
-    booking.providerCompleted = true;
-  }
-
-  if (booking.clientCompleted && booking.providerCompleted) {
-    booking.status = "COMPLETED";
-    // Increase provider booking count
-    const provider = providers.find(p => p.id === booking.providerId);
-    if (provider) {
-      provider.bookingsCount = (provider.bookingsCount || 0) + 1;
-    }
-    // Trigger referral reward
-    if (typeof triggerReferralReward === "function") {
-      triggerReferralReward(booking.customerPhone);
-    }
-  }
-
-  res.json({ success: true, booking });
-});
-
-// Update booking status directly (e.g. accepted, cancelled) — still used by the admin dispute
-// "force cancel" action and the provider-mode demo simulator, both against the mock array above.
-// The real client/provider dashboards now call supabaseService.updateBookingStatus() instead.
-app.patch("/api/bookings/:id/status", (req, res) => {
-  const { id } = req.params;
-  const { status } = req.body;
-
-  const booking = bookings.find(b => b.id === id);
-  if (!booking) {
-    return res.status(404).json({ error: "Booking not found" });
-  }
-
-  booking.status = status;
-  res.json({ success: true, booking });
-});
+// Providers, bookings and referrals live in Supabase; the old in-memory demo routes are gone.
 
 // In-Memory Database for reviews with response & safety mechanisms
 interface Review {
@@ -1655,63 +1556,97 @@ app.post("/api/admin/push/broadcast", async (req, res) => {
 
 // --- Phase 11 & 12: Referrals & Admin API Endpoints ---
 
-// 1. In-memory data structures for Referrals, Category Suggestions, Suspensions, Flags
-const userReferrals: any[] = [
-  {
-    id: "ref1",
-    referrerId: "p1",
-    referrerName: "Jean-Pierre Ndouan",
-    referredId: "ref_user_1",
-    referredName: "Fidèle Ngo",
-    status: "completed",
-    rewardAmount: 1000,
-    createdAt: "2026-07-08T10:00:00Z"
+// Referrals, stored in public.referrals (one row per referred member) with each member's code in
+// profiles.referral_code. Server-side with the service role: a member can read only their own
+// referrals, and names of the people they referred come from profiles, which RLS would hide.
+// A referral counts as successful once the referred member has a completed booking (as client or
+// provider); it is then marked "credited" with its trust points (reward_amount_or_credit).
+const REFERRAL_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const newReferralCode = () => "OV-" + Array.from(randomBytes(6), (b) => REFERRAL_ALPHABET[b % REFERRAL_ALPHABET.length]).join("");
+
+async function ensureReferralCode(db: SupabaseClient, uid: string): Promise<string | null> {
+  const { data } = await db.from("profiles").select("referral_code").eq("id", uid).maybeSingle();
+  if (data?.referral_code) return data.referral_code;
+  for (let i = 0; i < 5; i++) {
+    const code = newReferralCode();
+    const { error } = await db.from("profiles").update({ referral_code: code }).eq("id", uid).is("referral_code", null);
+    if (!error) {
+      const { data: again } = await db.from("profiles").select("referral_code").eq("id", uid).maybeSingle();
+      return again?.referral_code || code;
+    }
+    if (error.code !== "23505") throw error; // anything but a code collision
   }
-];
-
-// Endpoint to fetch all referrals
-app.get("/api/referrals", (req, res) => {
-  res.json(userReferrals);
-});
-
-// Endpoint to submit a referral on onboarding
-app.post("/api/referrals", (req, res) => {
-  const { code, referredId, referredName } = req.body;
-  if (!code || !referredId || !referredName) {
-    return res.status(400).json({ error: "Missing referral code or referred user info." });
-  }
-
-  // Find referrer in our providers or mock profiles
-  const referrerProvider = providers.find(p => p.id === code || (p.name && p.name.toLowerCase().includes(code.toLowerCase())));
-  const referrerId = referrerProvider ? referrerProvider.id : "p1"; // Fallback to p1 (Jean-Pierre) for testing
-  const referrerName = referrerProvider ? referrerProvider.name : "Jean-Pierre Ndouan";
-
-  const newRef = {
-    id: `ref_${Date.now()}`,
-    referrerId,
-    referrerName,
-    referredId,
-    referredName,
-    status: "pending",
-    rewardAmount: 1000, // 1000 FCFA Mobile money fee credit
-    createdAt: new Date().toISOString()
-  };
-
-  userReferrals.unshift(newRef);
-  res.status(201).json(newRef);
-});
-
-// Trigger Referral Reward manually or on completion
-function triggerReferralReward(userIdOrPhone: string) {
-  const ref = userReferrals.find(r => 
-    (r.referredId === userIdOrPhone || r.referredId?.replace(/\s+/g, "") === userIdOrPhone?.replace(/\s+/g, "") || r.referredName === userIdOrPhone) && 
-    r.status === "pending"
-  );
-  if (ref) {
-    ref.status = "completed";
-    console.log(`[Referral Reward Triggered] Credited both ${ref.referrerName} and ${ref.referredName} with ${ref.rewardAmount} FCFA!`);
-  }
+  return null;
 }
+
+app.get("/api/referrals/me", async (req, res) => {
+  const uid = await userIdFromRequest(req);
+  if (!uid) return res.status(401).json({ error: "Sign in required." });
+  const db = getSupabaseAdmin();
+  if (!db) return res.status(503).json({ error: "Service unavailable." });
+  try {
+    const code = await ensureReferralCode(db, uid);
+    const { data: rows, error } = await db.from("referrals")
+      .select("id, referred_id, reward_status, reward_amount_or_credit, created_at")
+      .eq("referrer_id", uid).order("created_at", { ascending: false });
+    if (error) throw error;
+    const ids = (rows || []).map((r) => r.referred_id);
+    const [{ data: people }, { data: done }] = ids.length
+      ? await Promise.all([
+          db.from("profiles").select("id, full_name").in("id", ids),
+          db.from("bookings").select("client_id, provider_id").eq("status", "completed").or(`client_id.in.(${ids.join(",")}),provider_id.in.(${ids.join(",")})`),
+        ])
+      : [{ data: [] as any[] }, { data: [] as any[] }];
+    const name = new Map((people || []).map((p: any) => [p.id, p.full_name]));
+    const active = new Set((done || []).flatMap((b: any) => [b.client_id, b.provider_id]));
+    const toCredit = (rows || []).filter((r) => r.reward_status !== "credited" && active.has(r.referred_id)).map((r) => r.id);
+    if (toCredit.length) await db.from("referrals").update({ reward_status: "credited" }).in("id", toCredit);
+    const list = (rows || []).map((r) => {
+      const credited = r.reward_status === "credited" || active.has(r.referred_id);
+      // First name only: enough to recognise a neighbour without exposing full identities.
+      const full = String(name.get(r.referred_id) || "").trim();
+      return {
+        id: r.id,
+        referredName: full ? full.split(/\s+/)[0] : "Membre",
+        status: credited ? "completed" : "pending",
+        points: credited ? Number(r.reward_amount_or_credit) || 0 : 0,
+        createdAt: r.created_at,
+      };
+    });
+    res.json({ code, referrals: list, points: list.reduce((n, r) => n + r.points, 0) });
+  } catch (err: any) {
+    console.error("referrals/me:", err);
+    res.status(500).json({ error: "Could not load your referrals." });
+  }
+});
+
+// Records "this member was referred by <code>". Once per member, only for accounts under 30 days old.
+app.post("/api/referrals", async (req, res) => {
+  const uid = await userIdFromRequest(req);
+  if (!uid) return res.status(401).json({ error: "Sign in required." });
+  const db = getSupabaseAdmin();
+  if (!db) return res.status(503).json({ error: "Service unavailable." });
+  const code = String(req.body?.code || "").trim().toUpperCase();
+  if (!/^[A-Z0-9-]{3,20}$/.test(code)) return res.status(400).json({ error: "Code de parrainage invalide." });
+  try {
+    const [{ data: referrer }, { data: me }] = await Promise.all([
+      db.from("profiles").select("id").eq("referral_code", code).maybeSingle(),
+      db.from("profiles").select("id, created_at, referred_by").eq("id", uid).maybeSingle(),
+    ]);
+    if (!referrer) return res.status(404).json({ error: "Code de parrainage invalide. Vérifiez le code et réessayez." });
+    if (referrer.id === uid) return res.status(400).json({ error: "Vous ne pouvez pas utiliser votre propre code de parrainage." });
+    if (!me) return res.status(404).json({ error: "Profil introuvable." });
+    if (me.referred_by && me.referred_by !== referrer.id) return res.status(409).json({ error: "Un parrain est déjà enregistré pour ce compte." });
+    if (Date.now() - new Date(me.created_at).getTime() > 30 * 864e5) return res.status(400).json({ error: "Le parrainage n'est possible qu'à l'inscription." });
+    const { error } = await db.from("referrals").insert({ referrer_id: referrer.id, referred_id: uid });
+    if (error && error.code !== "23505") throw error; // 23505: already recorded
+    if (!me.referred_by) await db.from("profiles").update({ referred_by: referrer.id }).eq("id", uid);
+    res.json({ success: true });
+  } catch (err: any) {
+    console.error("referrals:", err);
+    res.status(500).json({ error: "Could not record the referral." });
+  }
+});
 
 // --- Provider advertising -------------------------------------------------------------------
 // Stored in public.promoted_ads; moderation lives in server/adminRoutes.ts. No payment provider is

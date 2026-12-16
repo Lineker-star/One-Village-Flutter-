@@ -1,10 +1,10 @@
 import React, { useState, useEffect, useRef } from "react";
-import jsPDF from "jspdf";
 import { ServiceCategory } from "../types.ts";
 import { CATEGORY_DETAILS, SUB_CATEGORIES } from "../data/bertouaData.ts";
-import { supabaseService, mockSupabase } from "../lib/supabase.ts";
+import { supabaseService } from "../lib/supabase.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
-import BertouaMap from "./BertouaMap.tsx";
+// Leaflet and jsPDF are only needed on the location step and for the receipt download.
+const BertouaMap = React.lazy(() => import("./BertouaMap.tsx"));
 import { CitySelectField } from "./CityPicker.tsx";
 import { getWritableCity } from "../lib/city.ts";
 import { getCity, getNeighborhoodsForCity, ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
@@ -40,7 +40,6 @@ interface ProviderWizardProps {
   fullName?: string;
   onSuccess: (providerData: any) => void;
   onCancel: () => void;
-  isAdminCreating?: boolean; // admin-assisted setup flag
 }
 
 export default function ProviderWizard({
@@ -50,7 +49,6 @@ export default function ProviderWizard({
   fullName = "",
   onSuccess,
   onCancel,
-  isAdminCreating = false,
 }: ProviderWizardProps) {
   const [step, setStep] = useState(1);
 
@@ -197,9 +195,7 @@ export default function ProviderWizard({
     setUrl: (url: string) => void
   ) => {
     try {
-      const url = isAdminCreating
-        ? await mockSupabase.compressAndUpload(file, bucket)
-        : await supabaseService.uploadProviderMedia(bucket, userId, file, filename);
+      const url = await supabaseService.uploadProviderMedia(bucket, userId, file, filename);
       setUrl(url);
       return url;
     } catch (err) {
@@ -318,36 +314,6 @@ export default function ProviderWizard({
       const customDescription = otherCategorySpec.trim() || undefined;
       const effectiveNeighborhoodId = useFreeTextNeighborhood ? toTitleCase(neighborhoodFreeText) : neighborhoodId;
 
-      if (isAdminCreating) {
-        // Admin-assisted "offline merchant" setup uses a synthetic userId with no real Supabase
-        // auth user behind it, so it stays entirely on the local mock system. Wiring this properly
-        // would require the admin to provision a real Supabase auth user first (via the service
-        // role key) — a bigger feature, out of scope for this step.
-        const result = await mockSupabase.submitProviderRegistration({
-          id: userId,
-          name: fullName || businessName,
-          businessName: businessName || fullName,
-          phone: contactPhone,
-          whatsappNumber: whatsappNumber,
-          category: mainCategory,
-          categories: [mainCategory],
-          neighborhoodId: effectiveNeighborhoodId,
-          city: city,
-          rateFCFA: displayPricing ? Number(rateFCFA) : 0,
-          rateUnit: rateUnit,
-          description: descriptionFR,
-          languages: languages,
-          avatarUrl: avatarUrl || `https://api.dicebear.com/7.x/bottts/svg?seed=${encodeURIComponent(businessName)}`,
-          bannerUrl: bannerUrl || "",
-          idNumber: idNumber,
-          idCardFrontUrl: idFrontUrl,
-          idCardBackUrl: idBackUrl,
-          created_by_admin: true,
-        });
-        onSuccess(result);
-        return;
-      }
-
       await supabaseService.registerServiceProvider({
         userId,
         businessName: businessName || fullName,
@@ -444,6 +410,7 @@ export default function ProviderWizard({
   // submission independent of the platform. Built as a bordered, sectioned document (logo header,
   // labeled boxes per topic, footer with date) rather than a flat text dump.
   const handleDownloadPdf = async () => {
+    const { default: jsPDF } = await import("jspdf");
     const doc = new jsPDF();
     const pageWidth = doc.internal.pageSize.getWidth();
     const pageHeight = doc.internal.pageSize.getHeight();
@@ -588,7 +555,7 @@ export default function ProviderWizard({
       <div className="flex items-center justify-between border-b border-amber-50 pb-4">
         <div>
           <span className="text-[10px] font-black text-amber-800 uppercase tracking-widest block mb-0.5">
-            {isAdminCreating ? "Admin Assisted Setup (Phase 12)" : "Onboarding Prestataire / Provider Registration"}
+            Onboarding Prestataire / Provider Registration
           </span>
           <h2 className="text-lg font-black text-amber-950 uppercase tracking-tight">
             {lang === "fr" ? "Créer votre Profil de Service" : "Register Your Service Profile"}
@@ -916,7 +883,9 @@ export default function ProviderWizard({
                 ? "Cliquez sur la carte ou déplacez le repère ambré pour ajuster votre position exacte."
                 : "Click on the map or drag the amber pin to fine-tune your exact position."}
             </p>
-            <BertouaMap lat={gpsCoords.lat} lng={gpsCoords.lng} onChange={handleMapClick} lang={lang} />
+            <React.Suspense fallback={<div className="h-64 rounded-2xl bg-amber-50 animate-pulse" />}>
+              <BertouaMap lat={gpsCoords.lat} lng={gpsCoords.lng} onChange={handleMapClick} lang={lang} />
+            </React.Suspense>
             <div className="flex justify-between items-center text-[10px] text-amber-800 font-medium font-mono">
               <span>Latitude: {gpsCoords.lat.toFixed(5)}</span>
               <span>Longitude: {gpsCoords.lng.toFixed(5)}</span>

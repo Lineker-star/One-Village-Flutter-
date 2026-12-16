@@ -647,6 +647,28 @@ export const supabaseService = {
     if (error) console.error("Failed to clear push subscription:", error);
   },
 
+  // Your referral code (created on first use) and the people who joined with it. See server.ts.
+  async getMyReferrals(): Promise<{ code: string | null; points: number; referrals: Array<{ id: string; referredName: string; status: "pending" | "completed"; points: number; createdAt: string }> }> {
+    const token = await supabaseService.getAccessToken();
+    if (!token) return { code: null, points: 0, referrals: [] };
+    const res = await fetch("/api/referrals/me", { headers: { Authorization: `Bearer ${token}` } });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(body.error || "Chargement des parrainages impossible.");
+    return body;
+  },
+
+  // Records who referred the signed-in member (once, at sign-up).
+  async recordReferral(code: string): Promise<void> {
+    const token = await supabaseService.getAccessToken();
+    if (!token) return;
+    const res = await fetch("/api/referrals", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ code }),
+    });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || "Parrainage non enregistré.");
+  },
+
   // Returns the current session's raw JWT, sent as a Bearer token to server.ts's /api/admin/* routes
   // so requireAdmin can verify it server-side instead of trusting a client-supplied role header.
   async getAccessToken(): Promise<string | null> {

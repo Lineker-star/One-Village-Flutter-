@@ -1,7 +1,9 @@
 import React, { useState } from "react";
 import { UserProfile } from "../types.ts";
 import { supabaseService } from "../lib/supabase.ts";
-import ProviderWizard from "./ProviderWizard.tsx";
+import { lazy, Suspense } from "react";
+// The wizard (with its map and PDF libraries) downloads only when someone becomes a provider.
+const ProviderWizard = lazy(() => import("./ProviderWizard.tsx"));
 import {
   User,
   Briefcase,
@@ -76,15 +78,7 @@ export default function OnboardingFlow({
       // Post referral to backend
       if (referralCode.trim()) {
         try {
-          await fetch("/api/referrals", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              code: referralCode.trim(),
-              referredId: updated.id,
-              referredName: updated.fullName,
-            }),
-          });
+          await supabaseService.recordReferral(referralCode.trim());
         } catch (apiErr) {
           console.error("Failed to register referral on backend:", apiErr);
         }
@@ -290,6 +284,7 @@ export default function OnboardingFlow({
 
         {/* STEP 2B: Provider Registration Wizard */}
         {step === "provider_wizard" && (
+          <Suspense fallback={<div className="py-16 flex justify-center"><span className="w-5 h-5 border-2 border-amber-300 border-t-amber-700 rounded-full animate-spin" /></div>}>
           <ProviderWizard
             lang={lang}
             userId={userId}
@@ -298,6 +293,7 @@ export default function OnboardingFlow({
             onSuccess={handleProviderWizardSuccess}
             onCancel={() => setStep("role_select")}
           />
+          </Suspense>
         )}
       </div>
     </div>

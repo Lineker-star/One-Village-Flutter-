@@ -16,25 +16,23 @@ interface DashboardProps {
   setActiveChatProvider: (p: ServiceProvider | null) => void;
   currentUser?: any;
   setCurrentUser?: (u: any) => void;
+  onOfferService?: () => void;
 }
 
-export default function Dashboard({ lang, activeChatProvider, setActiveChatProvider, currentUser, setCurrentUser }: DashboardProps) {
+export default function Dashboard({ lang, activeChatProvider, setActiveChatProvider, currentUser, setCurrentUser, onOfferService }: DashboardProps) {
   useActiveCity(); // re-render when the city changes
   const [activeTab, setActiveTab] = useState<"bookings" | "provider" | "referral" | "advertising">("bookings");
-  const [bookings, setBookings] = useState<Booking[]>([]);
-  const [isProviderMode, setIsProviderMode] = useState(false);
   const [copied, setCopied] = useState(false);
 
   // Real Supabase verification status for the signed-in provider's own listing (pending/approved/
-  // rejected + reason). Only fetched when actually viewing your own real provider portal, not the
-  // "p1" demo simulation.
+  // rejected + reason). Only fetched when viewing your own provider portal.
   const [myProviderStatus, setMyProviderStatus] = useState<ServiceProvider | null>(null);
 
   useEffect(() => {
-    if (activeTab === "provider" && !isProviderMode && currentUser?.role === "provider") {
+    if (activeTab === "provider" && currentUser?.role === "provider") {
       supabaseService.getProviderFullRecord(currentUser.id).then(setMyProviderStatus).catch(() => setMyProviderStatus(null));
     }
-  }, [activeTab, isProviderMode, currentUser]);
+  }, [activeTab, currentUser]);
 
   // Real Supabase-backed bookings (see supabase/migrations/20260715010000_bookings_realtime_and_status_rules.sql).
   // Distinct from the legacy mock `bookings` state below, which still backs the provider-mode demo
@@ -76,9 +74,9 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
   }, [activeTab, currentUser?.id]);
 
   useEffect(() => {
-    if (activeTab === "provider" && !isProviderMode) fetchRealProviderBookings();
+    if (activeTab === "provider") fetchRealProviderBookings();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeTab, isProviderMode, currentUser?.id]);
+  }, [activeTab, currentUser?.id]);
 
   const handleRealProviderStatusChange = async (bookingId: string, status: RealBookingStatus) => {
     setBookingActionError("");
@@ -148,6 +146,8 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
 
   // Dynamic Referral states
   const [referralsList, setReferralsList] = useState<any[]>([]);
+  const [referralCode, setReferralCode] = useState<string | null>(null);
+  const [referralPoints, setReferralPoints] = useState(0);
   const [loadingReferrals, setLoadingReferrals] = useState(false);
 
   // Phase 13 Provider Advertising state
@@ -184,7 +184,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
     if (activeTab === "advertising") {
       fetchProviderAds();
     }
-  }, [activeTab, isProviderMode, currentUser]);
+  }, [activeTab, currentUser]);
 
   const handleCreateAd = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -250,13 +250,13 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
     if (!currentUser) return;
     setLoadingReferrals(true);
     try {
-      const res = await fetch("/api/referrals");
-      if (res.ok) {
-        const data = await res.json();
-        // Filter referrals initiated by this user
-        const filtered = data.filter((r: any) => r.referrerId === currentUser.id || r.referrerName === currentUser.fullName || r.referrerId === "p1");
-        setReferralsList(filtered);
-      }
+      const data = await supabaseService.getMyReferrals();
+      setReferralsList(data.referrals);
+      setReferralCode(data.code);
+      setReferralPoints(data.points);
+      // Badges on this tab count real completed bookings.
+      fetchRealClientBookings();
+      fetchRealProviderBookings();
     } catch (err) {
       console.error("Error fetching referrals:", err);
     } finally {
@@ -271,8 +271,9 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
   }, [activeTab, currentUser]);
 
   const handleCopyCode = () => {
-    const code = currentUser?.referralCode || "ONE-VILLAGE-237";
-    navigator.clipboard.writeText(code);
+    const code = referralCode || currentUser?.referralCode;
+    if (!code) return;
+    navigator.clipboard.writeText(code).catch(() => {});
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -282,8 +283,6 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
       bookingsTab: "Mes Commandes (Client)",
       providerTab: "Espace Prestataire",
       referralTab: "Parrainage",
-      providerSim: "Simuler en tant que Prestataire : Jean-Pierre Ndouan",
-      providerSimDesc: "Activez ce mode pour voir le tableau de bord de Jean-Pierre Ndouan (Agriculture, Ndouan) et gérer ses demandes de travaux.",
       noBookings: "Aucune réservation trouvée. Explorez les catégories pour réserver votre premier service !",
       clientPhone: "Téléphone",
       status: "Statut",
@@ -314,8 +313,6 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
       bookingsTab: "My Orders (Customer)",
       providerTab: "Provider Portal",
       referralTab: "Referral Program",
-      providerSim: "Simulate as Provider: Jean-Pierre Ndouan",
-      providerSimDesc: "Turn this on to view the dashboard of Jean-Pierre Ndouan (Agriculture, Ndouan) and manage work requests.",
       noBookings: "No bookings found. Browse categories to book your first service!",
       clientPhone: "Phone",
       status: "Status",
@@ -344,53 +341,6 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
     }
   }[lang];
 
-  const fetchBookings = async () => {
-    try {
-      const res = await fetch("/api/bookings");
-      if (res.ok) {
-        const data = await res.json();
-        setBookings(data);
-      }
-    } catch (err) {
-      console.error(err);
-    }
-  };
-
-  useEffect(() => {
-    fetchBookings();
-    const interval = setInterval(fetchBookings, 5000);
-    return () => clearInterval(interval);
-  }, []);
-
-  const handleProviderAction = async (bookingId: string, action: "ACCEPTED" | "COMPLETED") => {
-    try {
-      const res = await fetch(`/api/bookings/${bookingId}/status`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ status: action }),
-      });
-      if (res.ok) {
-        fetchBookings();
-      }
-    } catch (err) {
-      console.error("Error updating status:", err);
-    }
-  };
-
-  const handleConfirmCompletion = async (bookingId: string, role: "client" | "provider") => {
-    try {
-      const res = await fetch(`/api/bookings/${bookingId}/confirm-completion`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ role }),
-      });
-      if (res.ok) {
-        fetchBookings();
-      }
-    } catch (err) {
-      console.error("Error confirming completion:", err);
-    }
-  };
 
   const handleRateSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -625,29 +575,23 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
       {/* Provider Portal View */}
       {activeTab === "provider" && (
         <div className="space-y-6">
-          {/* Simulator Toggle */}
-          <div className="bg-amber-50 border border-amber-200 rounded-2xl p-5 space-y-3">
-            <div className="flex items-start justify-between gap-4">
-              <div>
-                <h4 className="font-bold text-amber-950 text-sm">{t.providerSim}</h4>
-                <p className="text-xs text-amber-800 mt-1">{t.providerSimDesc}</p>
-              </div>
-              <button
-                onClick={() => setIsProviderMode(!isProviderMode)}
-                className={`w-12 h-6 rounded-full p-1 transition-colors cursor-pointer shrink-0 ${
-                  isProviderMode ? "bg-amber-800" : "bg-amber-200"
-                }`}
-              >
-                <div
-                  className={`w-4 h-4 rounded-full bg-white transition-transform ${
-                    isProviderMode ? "translate-x-6" : "translate-x-0"
-                  }`}
-                />
-              </button>
+          {currentUser?.role !== "provider" && (
+            <div className="bg-white border border-amber-100 rounded-3xl p-6 sm:p-8 text-center space-y-3 shadow-sm">
+              <div className="w-12 h-12 rounded-2xl bg-amber-100 text-amber-900 flex items-center justify-center mx-auto"><Megaphone className="w-6 h-6" /></div>
+              <h4 className="font-bold text-amber-950">{lang === "fr" ? "Vous ne proposez pas encore de service" : "You don't offer a service yet"}</h4>
+              <p className="text-sm text-amber-800 max-w-md mx-auto">
+                {lang === "fr"
+                  ? `Créez votre fiche pour être trouvé par les habitants de ${cityText(lang)}, recevoir des demandes et gérer vos réservations ici.`
+                  : `Create your listing to be found by people in ${cityText(lang)}, receive requests and manage your bookings here.`}
+              </p>
+              {onOfferService && (
+                <button onClick={onOfferService} className="inline-flex items-center gap-2 bg-amber-800 hover:bg-amber-900 text-white font-bold text-sm px-5 py-3 rounded-xl cursor-pointer">
+                  {lang === "fr" ? "Proposer un service" : "Offer a service"}
+                </button>
+              )}
             </div>
-          </div>
-
-          {!isProviderMode && currentUser?.role === "provider" && myProviderStatus && myProviderStatus.status !== "approved" && (
+          )}
+          {currentUser?.role === "provider" && myProviderStatus && myProviderStatus.status !== "approved" && (
             <div
               className={`rounded-2xl p-4 border space-y-1 ${
                 myProviderStatus.status === "rejected" ? "bg-red-50 border-red-200" : "bg-amber-50 border-amber-200"
@@ -669,7 +613,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
             </div>
           )}
 
-          {!isProviderMode && currentUser?.role === "provider" && (
+          {currentUser?.role === "provider" && (
             <div className="space-y-3">
               <h4 className="font-bold text-amber-950 text-sm">
                 {lang === "fr" ? "Vos demandes de réservation" : "Your booking requests"}
@@ -791,78 +735,6 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
             </div>
           )}
 
-          {isProviderMode && (
-            <div className="space-y-6 animate-fade-in">
-              {/* Provider Stats */}
-              <div className="grid grid-cols-3 gap-3.5">
-                <div className="bg-white border border-amber-100 p-4 rounded-xl shadow-sm text-center">
-                  <div className="text-[10px] uppercase font-bold text-amber-800">{t.earnings}</div>
-                  <div className="text-lg font-black text-amber-950 mt-1 font-mono">15 000 F</div>
-                </div>
-                <div className="bg-white border border-amber-100 p-4 rounded-xl shadow-sm text-center">
-                  <div className="text-[10px] uppercase font-bold text-amber-800">{t.jobs}</div>
-                  <div className="text-lg font-black text-amber-950 mt-1 font-mono">3</div>
-                </div>
-                <div className="bg-white border border-amber-100 p-4 rounded-xl shadow-sm text-center">
-                  <div className="text-[10px] uppercase font-bold text-amber-800">{t.rating}</div>
-                  <div className="text-lg font-black text-amber-950 mt-1 font-mono">4.8 ★</div>
-                </div>
-              </div>
-
-              {/* Incoming Work Requests */}
-              <div className="space-y-3">
-                <h4 className="font-bold text-amber-950 text-sm">Demandes de travaux reçues</h4>
-                {bookings.filter((b) => b.providerId === "p1").length === 0 ? (
-                  <p className="text-xs text-amber-800/80">Aucune demande reçue pour l'instant.</p>
-                ) : (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {bookings
-                      .filter((b) => b.providerId === "p1")
-                      .map((b) => (
-                        <div key={b.id} className="bg-white border border-amber-100 p-4 rounded-xl shadow-sm space-y-3">
-                          <div className="flex justify-between items-start">
-                            <div>
-                              <h5 className="font-bold text-amber-950 text-xs">{b.customerName}</h5>
-                              <span className="text-[9px] text-amber-800 font-mono">{b.customerPhone}</span>
-                            </div>
-                            {getStatusBadge(b.status)}
-                          </div>
-                          <p className="text-xs text-amber-900">"{b.description}"</p>
-
-                          <div className="flex gap-2 pt-2 border-t border-amber-50 w-full">
-                            {b.status === "PENDING" && (
-                              <button
-                                onClick={() => handleProviderAction(b.id, "ACCEPTED")}
-                                className="flex-1 bg-amber-800 hover:bg-amber-900 text-white text-[10px] font-bold py-2 rounded-lg cursor-pointer"
-                              >
-                                {t.accept}
-                              </button>
-                            )}
-                            {(b.status === "PAID" || b.status === "ACCEPTED") && (
-                              <div className="flex-1">
-                                {!b.providerCompleted ? (
-                                  <button
-                                    onClick={() => handleConfirmCompletion(b.id, "provider")}
-                                    className="w-full bg-emerald-700 hover:bg-emerald-800 text-white text-[10px] font-bold py-2 rounded-lg cursor-pointer flex items-center justify-center gap-1"
-                                  >
-                                    <Check className="w-3 h-3" />
-                                    {t.complete}
-                                  </button>
-                                ) : (
-                                  <span className="block text-center text-[10px] text-emerald-800 bg-emerald-50 border border-emerald-100 py-1.5 rounded font-medium">
-                                    {lang === "fr" ? "✓ Travail validé. En attente du client..." : "✓ Completion confirmed. Waiting for client..."}
-                                  </span>
-                                )}
-                              </div>
-                            )}
-                          </div>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -877,18 +749,16 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                   {lang === "fr" ? `Parrainez vos voisins à ${cityText(lang)}` : `Refer your neighbors in ${cityText(lang)}`}
                 </h4>
                 <p className="text-xs text-amber-800 font-serif leading-relaxed">
-                  {lang === "fr" 
-                    ? "Partagez votre code de recommandation unique. Lorsque vos filleuls valident leur première prestation, vous gagnez chacun 1 000 FCFA de crédit Mobile Money !" 
-                    : "Share your unique referral code. When your invited neighbors complete their first booking, you both earn 1,000 FCFA in Mobile Money credits!"}
+                  {lang === "fr"
+                    ? "Partagez votre code. Quand un voisin inscrit avec votre code termine sa première prestation, vous gagnez des points de confiance et des badges communautaires."
+                    : "Share your code. When a neighbour who joined with it completes their first booking, you earn trust points and community badges."}
                 </p>
               </div>
 
               {/* Wallet indicator */}
               <div className="bg-amber-100/50 border border-amber-200 rounded-2xl px-4 py-2.5 shrink-0 text-center w-full sm:w-auto">
-                <span className="text-[9px] uppercase font-bold text-amber-800 tracking-wider block">{lang === "fr" ? "Crédit Récompenses" : "Rewards Wallet"}</span>
-                <span className="text-sm font-black text-amber-950 font-mono">
-                  {(currentUser?.rewardsCredit || 0) + (referralsList.filter(r => r.status === "completed").length * 1000)} FCFA
-                </span>
+                <span className="text-[9px] uppercase font-bold text-amber-800 tracking-wider block">{lang === "fr" ? "Points de confiance" : "Trust points"}</span>
+                <span className="text-sm font-black text-amber-950 font-mono">{referralPoints} pts</span>
               </div>
             </div>
 
@@ -898,7 +768,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                 <div className="text-center sm:text-left">
                   <div className="text-[10px] uppercase font-bold text-amber-800">{t.shareCode}</div>
                   <div className="text-lg font-black text-amber-950 tracking-wider font-mono mt-1">
-                    {currentUser?.referralCode || "ONE-VILLAGE-237"}
+                    {referralCode || currentUser?.referralCode || (loadingReferrals ? "…" : "—")}
                   </div>
                 </div>
 
@@ -914,8 +784,8 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                   <a
                     href={`https://wa.me/?text=${encodeURIComponent(
                       lang === "fr" 
-                        ? `Salut ! Rejoins-moi sur One Village à ${cityText(lang)} pour trouver des prestataires de confiance ou proposer tes services. Utilise mon code de parrainage lors de ton inscription : ${currentUser?.referralCode || "ONE-VILLAGE-237"} pour recevoir 1 000 FCFA de crédit !` 
-                        : `Hi! Join me on One Village in ${cityText(lang)} to find trusted local services or offer your skills. Enter my referral code when onboarding: ${currentUser?.referralCode || "ONE-VILLAGE-237"} to receive 1,000 FCFA credit!`
+                        ? `Salut ! Rejoins-moi sur One Village à ${cityText(lang)} pour trouver des prestataires de confiance ou proposer tes services. Mon code de parrainage à l'inscription : ${referralCode || ""} — ${window.location.origin}`
+                        : `Hi! Join me on One Village in ${cityText(lang)} to find trusted local services or offer your skills. My referral code for sign-up: ${referralCode || ""} — ${window.location.origin}`
                     )}`}
                     target="_blank"
                     rel="noopener noreferrer"
@@ -967,7 +837,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                     <div className="space-y-0.5">
                       <span className="font-bold text-amber-950">{ref.referredName}</span>
                       <span className="text-[9px] text-amber-800 block font-mono">
-                        {ref.createdAt ? new Date(ref.createdAt).toLocaleDateString() : ""}
+                        {ref.createdAt ? new Date(ref.createdAt).toLocaleDateString(lang === "fr" ? "fr-FR" : "en-GB") : ""}
                       </span>
                     </div>
 
@@ -979,11 +849,11 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
                       }`}>
                         {ref.status === "completed" 
                           ? (lang === "fr" ? "Prestation validée" : "Completed") 
-                          : (lang === "fr" ? "En attente de paiement" : "Pending booking")}
+                          : (lang === "fr" ? "En attente d'une prestation" : "Waiting for a booking")}
                       </span>
 
                       <span className="font-mono font-black text-amber-950">
-                        {ref.status === "completed" ? "+1 000 F" : "0 F"}
+                        {ref.status === "completed" ? `+${ref.points} pts` : "—"}
                       </span>
                     </div>
                   </div>
@@ -994,7 +864,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
 
           {/* Trusted Reviewer / Badge status card */}
           {(() => {
-            const clientCompleted = bookings.filter(b => b.customerPhone === currentUser?.phone && b.status === "COMPLETED").length;
+            const clientCompleted = realClientBookings.filter((b) => b.status === "completed").length;
             const hasReviews = Object.keys(ratedBookings).length >= 1 || referralsList.length > 0; // Fallback or active review check
             const earnsTrustedBadge = clientCompleted >= 1;
 
@@ -1075,7 +945,7 @@ export default function Dashboard({ lang, activeChatProvider, setActiveChatProvi
               {/* Badge 3 */}
               {(() => {
                 const completedCount = referralsList.filter(r => r.status === "completed").length;
-                const providerCompletedCount = bookings.filter(b => b.status === "COMPLETED").length;
+                const providerCompletedCount = realProviderBookings.filter((b) => b.status === "completed").length;
                 const earned = completedCount >= 10 || providerCompletedCount >= 5;
                 return (
                   <div className={`bg-white border border-amber-100 p-4 rounded-xl flex items-start gap-3 transition-opacity ${earned ? "" : "opacity-50"}`}>

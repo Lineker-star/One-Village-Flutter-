@@ -63,7 +63,6 @@ interface PromotedAd {
 interface PromotedAdsCarouselProps {
   lang: "fr" | "en";
   selectedCategory: string; // "ALL" or specific category key
-  providers: ServiceProvider[];
   // Real, Supabase-backed approved providers (public_provider_cards) — used only as a fallback
   // rotation when there is no genuinely paid/approved promotion active, so this section never
   // freezes on one fixed provider/image (see fallbackAds below).
@@ -76,7 +75,6 @@ interface PromotedAdsCarouselProps {
 export default function PromotedAdsCarousel({
   lang,
   selectedCategory,
-  providers,
   realProviders,
   onViewProviderProfile,
   compact = false,
@@ -225,20 +223,10 @@ export default function PromotedAdsCarousel({
       }
     }
 
-    // 2. Open provider profile — fallback ads are built directly from realProviders, paid ads look
-    // up the mock/legacy provider feed they were seeded against.
-    const provider = isFallbackAd
-      ? realProviders.find((p) => p.id === ad.providerId)
-      : providers.find((p) => p.id === ad.providerId);
-    if (provider) {
-      onViewProviderProfile(provider);
-    } else {
-      alert(
-        lang === "fr"
-          ? `Publicité de ${ad.providerName}. Contactez-les directement au ${ad.providerPhone}.`
-          : `Advertisement from ${ad.providerName}. Contact them directly at ${ad.providerPhone}.`
-      );
-    }
+    // 2. Open the advertiser's profile (paid and fallback ads both point at real providers).
+    const provider = realProviders.find((p) => p.id === ad.providerId);
+    // Not in the loaded feed (e.g. still loading): nothing to open yet.
+    if (provider) onViewProviderProfile(provider);
   };
 
   const activeAd = ads[currentIndex];

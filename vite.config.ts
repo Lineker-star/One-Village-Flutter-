@@ -145,13 +145,22 @@ export default defineConfig(() => {
       // move out of the critical path entirely because those components are lazy-loaded.
       rollupOptions: {
         output: {
-          manualChunks: {
-            'react-vendor': ['react', 'react-dom', 'motion'],
-            'supabase-vendor': ['@supabase/supabase-js'],
-            'charts-vendor': ['recharts'],
-            'maps-vendor': ['leaflet', 'react-leaflet'],
-            'pdf-vendor': ['jspdf', 'html2canvas'],
-            'icons-vendor': ['lucide-react'],
+          // A function, not a { chunk: [packages] } map: the map form also drags shared helpers
+          // (Vite's preload helper, the CommonJS interop helper) into whichever vendor chunk
+          // claims them first, which made every page preload the PDF and map libraries.
+          manualChunks(id: string) {
+            // Tiny shared runtime helpers get their own chunk so no vendor chunk "owns" them.
+            if (id.includes("vite/preload-helper") || id.includes("commonjsHelpers") || id.includes("vite/modulepreload-polyfill")) return "runtime";
+            const m = id.match(/[\\/]node_modules[\\/]((?:@[^\\/]+[\\/])?[^\\/]+)/);
+            if (!m) return undefined;
+            const pkg = m[1].replace(/\\/g, "/");
+            if (["react", "react-dom", "scheduler", "motion", "framer-motion", "motion-dom", "motion-utils"].includes(pkg)) return "react-vendor";
+            if (pkg.startsWith("@supabase/")) return "supabase-vendor";
+            if (pkg === "recharts" || pkg.startsWith("d3-") || pkg === "victory-vendor") return "charts-vendor";
+            if (pkg === "leaflet" || pkg === "react-leaflet" || pkg === "@react-leaflet/core") return "maps-vendor";
+            if (pkg === "jspdf" || pkg === "html2canvas" || pkg === "fflate" || pkg === "canvg") return "pdf-vendor";
+            if (pkg === "lucide-react") return "icons-vendor";
+            return undefined;
           },
         },
       },

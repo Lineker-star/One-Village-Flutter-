@@ -455,12 +455,18 @@ Thank you for confirming your availability and rate!`;
             <span className="text-[10px] text-amber-800/80 uppercase font-black tracking-wider block">
               {t.pricingDetails}
             </span>
-            <span className="font-mono font-black text-amber-950 text-xl block mt-0.5">
-              {provider.rateFCFA.toLocaleString("fr-FR")} FCFA
-            </span>
-            <span className="text-[11px] text-amber-800 font-medium">
-              / {provider.rateUnit}
-            </span>
+            {(provider.rateFCFA || 0) > 0 ? (
+              <>
+                <span className="font-mono font-black text-amber-950 text-xl block mt-0.5">
+                  {provider.rateFCFA.toLocaleString("fr-FR")} FCFA
+                </span>
+                <span className="text-[11px] text-amber-800 font-medium">
+                  / {provider.rateUnit}
+                </span>
+              </>
+            ) : (
+              <span className="font-bold text-amber-950 text-base block mt-0.5">{lang === "fr" ? "Prix à discuter" : "Price on request"}</span>
+            )}
           </div>
         </div>
       </div>
@@ -766,10 +772,16 @@ Thank you for confirming your availability and rate!`;
             {/* Quick Pricing */}
             <div className="p-4 bg-white border border-amber-100 rounded-2xl text-center shadow-inner">
               <span className="text-xs text-amber-800 font-bold block">{t.pricingDetails}</span>
-              <span className="font-mono text-2xl font-black text-amber-950 block mt-1">
-                {provider.rateFCFA.toLocaleString("fr-FR")} FCFA
-              </span>
-              <span className="text-xs text-amber-800 block">/ {provider.rateUnit}</span>
+              {(provider.rateFCFA || 0) > 0 ? (
+                <>
+                  <span className="font-mono text-2xl font-black text-amber-950 block mt-1">
+                    {provider.rateFCFA.toLocaleString("fr-FR")} FCFA
+                  </span>
+                  <span className="text-xs text-amber-800 block">/ {provider.rateUnit}</span>
+                </>
+              ) : (
+                <span className="font-bold text-lg text-amber-950 block mt-1">{lang === "fr" ? "Prix à discuter" : "Price on request"}</span>
+              )}
             </div>
 
             {/* Call Buttons / Contacts (Phase 5) */}

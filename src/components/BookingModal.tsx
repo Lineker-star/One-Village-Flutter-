@@ -150,6 +150,11 @@ export default function BookingModal({ provider, currentUser, lang, onClose, onB
     }
   };
 
+  // Quote-based providers have no fixed rate: never show them as "0 FCFA".
+  const hasPrice = (provider.rateFCFA || 0) > 0;
+  const priceShort = hasPrice ? `${provider.rateFCFA.toLocaleString("fr-FR")} FCFA` : lang === "fr" ? "À convenir" : "To be agreed";
+  const priceLabel = hasPrice ? `${priceShort} / ${provider.rateUnit}` : lang === "fr" ? "Prix à discuter" : "Price on request";
+
   return (
     <div id="booking-modal-overlay" className="fixed inset-0 bg-amber-950/40 backdrop-blur-sm z-50 overflow-y-auto p-4">
       <div id="booking-modal-container" className="bg-white rounded-2xl w-full max-w-lg shadow-xl border border-amber-100 overflow-hidden relative mx-auto my-6 sm:my-10">
@@ -167,7 +172,7 @@ export default function BookingModal({ provider, currentUser, lang, onClose, onB
             <div>
               <h3 className="text-lg font-bold text-amber-950">{t.title}</h3>
               <p className="text-xs text-amber-800">
-                {t.subtitle} <strong className="text-amber-900 font-semibold">{provider.name}</strong> • {provider.rateFCFA} FCFA / {provider.rateUnit}
+                {t.subtitle} <strong className="text-amber-900 font-semibold">{provider.name}</strong> • {priceLabel}
               </p>
             </div>
 
@@ -222,7 +227,7 @@ export default function BookingModal({ provider, currentUser, lang, onClose, onB
 
               <div className="bg-amber-50 border border-amber-200/55 rounded-xl p-3.5 flex justify-between items-center mt-2">
                 <span className="text-xs font-semibold text-amber-900">{t.estimatedCost}</span>
-                <span className="font-bold text-lg text-amber-950">{provider.rateFCFA} FCFA</span>
+                <span className="font-bold text-lg text-amber-950">{priceShort}</span>
               </div>
             </div>
 
@@ -404,7 +409,7 @@ export default function BookingModal({ provider, currentUser, lang, onClose, onB
               </div>
               <div className="flex justify-between">
                 <span className="text-amber-800">Montant estimé :</span>
-                <span className="font-bold text-amber-950">{provider.rateFCFA} FCFA</span>
+                <span className="font-bold text-amber-950">{priceShort}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-amber-800">Date prévue :</span>
