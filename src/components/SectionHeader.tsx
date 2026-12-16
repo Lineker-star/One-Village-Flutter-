@@ -24,15 +24,15 @@ export default function SectionHeader({
     <section className="relative overflow-hidden rounded-[26px] bg-amber-950 text-white">
       <div className="absolute inset-0 weave opacity-40 pointer-events-none" />
       <div className="absolute -right-20 -top-24 w-72 h-72 rounded-full bg-[#E8A317]/20 blur-3xl pointer-events-none" />
-      <div className="relative p-5 sm:p-6 lg:p-7 flex flex-col sm:flex-row sm:items-end gap-4 sm:gap-6">
-        <div className="flex items-start gap-3.5 min-w-0 flex-1">
-          <span className="w-11 h-11 rounded-2xl bg-[#E8A317] text-amber-950 flex items-center justify-center shrink-0">
+      <div className="relative p-4 sm:p-6 lg:p-7 flex flex-col sm:flex-row sm:items-end gap-3 sm:gap-6">
+        <div className="flex items-center sm:items-start gap-3 sm:gap-3.5 min-w-0 flex-1">
+          <span className="w-10 h-10 sm:w-11 sm:h-11 rounded-2xl bg-[#E8A317] text-amber-950 flex items-center justify-center shrink-0">
             <Icon className="w-5 h-5" />
           </span>
           <div className="min-w-0">
-            {eyebrow && <p className="text-[11px] uppercase tracking-[0.16em] text-[#F2B840]/90 font-semibold">{eyebrow}</p>}
-            <h2 className="font-display text-[26px] sm:text-[30px] leading-[1.05] mt-0.5">{title}</h2>
-            {description && <p className="text-[13px] text-amber-100/70 mt-1.5 max-w-xl leading-relaxed">{description}</p>}
+            {eyebrow && <p className="hidden sm:block text-[11px] uppercase tracking-[0.16em] text-[#F2B840]/90 font-semibold">{eyebrow}</p>}
+            <h2 className="font-display text-[22px] sm:text-[30px] leading-[1.05] sm:mt-0.5">{title}</h2>
+            {description && <p className="hidden sm:block text-[13px] text-amber-100/70 mt-1.5 max-w-xl leading-relaxed">{description}</p>}
           </div>
         </div>
         {action && <div className="shrink-0">{action}</div>}

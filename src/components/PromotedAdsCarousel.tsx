@@ -261,7 +261,7 @@ export default function PromotedAdsCarousel({
       </div>
 
       {/* Ad Image / Visual Banner */}
-      <div className={`relative w-full ${compact ? "h-52" : "h-56 sm:h-64"} overflow-hidden bg-amber-900/30`}>
+      <div className={`relative w-full ${compact ? "h-36 sm:h-44 xl:h-52" : "h-56 sm:h-64"} overflow-hidden bg-amber-900/30`}>
         <img
           src={activeAd.mediaUrl}
           alt={`Promoted ad by ${activeAd.providerName}`}
@@ -272,7 +272,7 @@ export default function PromotedAdsCarousel({
       </div>
 
       {/* Ad Content Box */}
-      <div className="absolute bottom-0 inset-x-0 p-5 sm:p-6 space-y-2 text-left">
+      <div className={`absolute bottom-0 inset-x-0 ${compact ? "p-4 sm:p-5" : "p-5 sm:p-6"} space-y-2 text-left`}>
         <div className="flex justify-between items-end">
           <div className="space-y-0.5">
             <span className="text-[10px] text-amber-300 font-bold uppercase tracking-wider block font-mono">

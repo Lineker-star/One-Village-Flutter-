@@ -49,7 +49,9 @@ export default function ServiceCard({ provider, lang, onBook, onChat, onGetServi
   const tone = AVATAR_TONES[(provider.name.charCodeAt(0) + (provider.name.charCodeAt(1) || 0)) % AVATAR_TONES.length];
   const isTrending = (provider.bookingsCount || 0) > 30;
   const hasPrice = (provider.rateFCFA || 0) > 0;
-  const openProfile = isLoggedIn ? onViewProfile : onGetService;
+  // Guests may browse profiles freely ("explore first"); booking and chat stay behind sign-in.
+  const openProfile = onViewProfile;
+  void onGetService;
 
   const share = async (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -70,10 +72,58 @@ export default function ServiceCard({ provider, lang, onBook, onChat, onGetServi
     }
   };
 
+  const avatar = (size: string) =>
+    provider.avatarUrl ? (
+      <img src={provider.avatarUrl} alt="" loading="lazy" className={`${size} rounded-2xl object-cover bg-amber-50 shrink-0`} />
+    ) : (
+      <span className={`${size} rounded-2xl flex items-center justify-center font-display text-lg shrink-0 ${tone}`}>{initials(provider.name)}</span>
+    );
+
   return (
+    <div id={`provider-card-${provider.id}`} className="h-full">
+    {/* Phones: one dense, tappable row per provider (like a native list) — five fit on one screen. */}
     <article
-      id={`provider-card-${provider.id}`}
-      className="group bg-white rounded-3xl ring-1 ring-amber-900/8 shadow-[var(--shadow-soft)] card-lift flex flex-col overflow-hidden h-full"
+      onClick={openProfile}
+      className="sm:hidden flex items-center gap-3 bg-white rounded-[22px] ring-1 ring-amber-900/[0.07] p-3 pr-2 active:scale-[0.99] active:bg-amber-50/60 transition cursor-pointer"
+    >
+      {avatar("w-[60px] h-[60px]")}
+      <div className="min-w-0 flex-1">
+        <h3 className="font-semibold text-amber-950 text-[15px] leading-tight flex items-center gap-1">
+          <span className="truncate">{provider.businessName || provider.name}</span>
+          {provider.verified && <BadgeCheck className="w-4 h-4 text-amber-600 shrink-0" />}
+        </h3>
+        <p className="text-[12px] text-amber-800/70 truncate mt-0.5">
+          {cat ? (fr ? cat.nameFR : cat.nameEN) : ""}{cat && place ? " · " : ""}{place}
+        </p>
+        <div className="mt-1.5 flex items-center gap-2 text-[12px]">
+          <span className="inline-flex items-center gap-0.5 font-semibold text-amber-950">
+            <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
+            {provider.rating.toFixed(1)}
+            <span className="font-normal text-amber-800/50">({provider.reviewCount})</span>
+          </span>
+          {hasPrice && (
+            <span className="text-amber-950 font-semibold truncate">
+              {provider.rateFCFA.toLocaleString("fr-FR")} F<span className="font-normal text-amber-800/55">/{provider.rateUnit}</span>
+            </span>
+          )}
+          {isTrending && <TrendingUp className="w-3.5 h-3.5 text-[#B2482A] shrink-0" />}
+        </div>
+      </div>
+      <button
+        onClick={(e) => {
+          e.stopPropagation();
+          toggleFavorite(provider.id);
+        }}
+        aria-pressed={saved}
+        aria-label={saved ? (fr ? "Retirer des favoris" : "Remove from saved") : fr ? "Ajouter aux favoris" : "Save"}
+        className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition active:scale-90 ${saved ? "text-orange-600" : "text-amber-800/40"}`}
+      >
+        <Heart className={`w-5 h-5 ${saved ? "fill-current" : ""}`} />
+      </button>
+    </article>
+
+    <article
+      className="hidden sm:flex group bg-white rounded-3xl ring-1 ring-amber-900/8 shadow-[var(--shadow-soft)] card-lift flex-col overflow-hidden h-full"
     >
       {/* Cover */}
       <div className="relative h-28 shrink-0 cursor-pointer overflow-hidden" onClick={openProfile}>
@@ -212,5 +262,6 @@ export default function ServiceCard({ provider, lang, onBook, onChat, onGetServi
         </div>
       </div>
     </article>
+    </div>
   );
 }
