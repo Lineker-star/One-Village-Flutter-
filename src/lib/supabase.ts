@@ -742,10 +742,11 @@ export const supabaseService = {
           rejection_reason: approve ? null : rejectionReason || null,
         })
         .eq("user_id", id)
-        .select()
+        // Explicit columns: "*" would include the id_card_* columns, which are not readable.
+        .select("user_id, business_name, verification_status, is_verified, rejection_reason")
         .single();
       if (error) throw error;
-      return data as ServiceProvider;
+      return data as unknown as ServiceProvider;
     }
     return mockSupabase.adminApproveProvider(id, approve, rejectionReason);
   },
@@ -856,7 +857,7 @@ export const supabaseService = {
     const { data, error } = await supabaseClient
       .from("service_providers")
       .select(`
-        user_id, business_name, neighborhood_id, id_card_number, id_card_front_url, id_card_back_url,
+        user_id, business_name, neighborhood_id,
         base_price, has_fixed_pricing,
         profiles ( full_name, phone ),
         provider_services ( service_categories ( slug ) )
@@ -869,9 +870,11 @@ export const supabaseService = {
       return [];
     }
 
+    const docs = await supabaseService.getProviderIdDocuments((data || []).map((row: any) => row.user_id));
     return Promise.all(
       (data || []).map(async (row: any) => {
         const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+        Object.assign(row, docs.get(row.user_id) || {});
         const [frontUrl, backUrl] = await Promise.all([
           row.id_card_front_url ? supabaseService.getIdVerificationSignedUrl(row.id_card_front_url) : null,
           row.id_card_back_url ? supabaseService.getIdVerificationSignedUrl(row.id_card_back_url) : null,
@@ -891,6 +894,25 @@ export const supabaseService = {
         };
       })
     );
+  },
+
+  // ID-card number and document paths are not readable through the table (column privileges,
+  // migration 20261221000000): they come from get_provider_id_documents(), which returns a row only
+  // for the caller's own provider entry or to an admin whose session passed 2FA.
+  async getProviderIdDocuments(userIds: string[]): Promise<Map<string, {
+    id_card_number: string | null;
+    id_card_front_url: string | null;
+    id_card_back_url: string | null;
+  }>> {
+    const out = new Map();
+    if (!supabaseClient || userIds.length === 0) return out;
+    const { data, error } = await supabaseClient.rpc("get_provider_id_documents", { p_user_ids: userIds });
+    if (error) {
+      console.error("Failed to load provider ID documents:", error);
+      return out;
+    }
+    for (const row of (data || []) as any[]) out.set(row.user_id, row);
+    return out;
   },
 
   // Resolves a private id-verification storage path into a short-lived signed URL for display.
@@ -1000,7 +1022,7 @@ export const supabaseService = {
       .select(`
         user_id, business_name, description_fr, description_en, city, neighborhood_id,
         is_verified, verification_status, rejection_reason, has_fixed_pricing, base_price, currency,
-        rate_unit, languages, id_card_number, id_card_front_url, id_card_back_url,
+        rate_unit, languages,
         average_rating, review_count, created_at,
         profiles ( full_name, phone, whatsapp_number, bio ),
         provider_services ( subcategory, custom_description, service_categories ( slug, name_fr, name_en ) )
@@ -1014,9 +1036,10 @@ export const supabaseService = {
     }
 
     const profile: any = Array.isArray(data.profiles) ? data.profiles[0] : data.profiles;
+    const idDocs = (await supabaseService.getProviderIdDocuments([data.user_id])).get(data.user_id);
     const [idCardFrontUrl, idCardBackUrl] = await Promise.all([
-      data.id_card_front_url ? supabaseService.getIdVerificationSignedUrl(data.id_card_front_url) : null,
-      data.id_card_back_url ? supabaseService.getIdVerificationSignedUrl(data.id_card_back_url) : null,
+      idDocs?.id_card_front_url ? supabaseService.getIdVerificationSignedUrl(idDocs?.id_card_front_url) : null,
+      idDocs?.id_card_back_url ? supabaseService.getIdVerificationSignedUrl(idDocs?.id_card_back_url) : null,
     ]);
     const services: any[] = Array.isArray(data.provider_services) ? data.provider_services : (data.provider_services ? [data.provider_services] : []);
 
@@ -1036,7 +1059,7 @@ export const supabaseService = {
       basePrice: data.base_price != null ? Number(data.base_price) : undefined,
       currency: data.currency || undefined,
       rateUnit: data.rate_unit || undefined,
-      idNumber: data.id_card_number || undefined,
+      idNumber: idDocs?.id_card_number || undefined,
       idCardFrontUrl,
       idCardBackUrl,
       verificationStatus: data.verification_status,
@@ -1315,15 +1338,16 @@ export const supabaseService = {
     const { data, error } = await supabaseClient
       .from("service_providers")
       .select(
-        "business_name, description_fr, description_en, rate_unit, base_price, has_fixed_pricing, languages, banner_url, id_card_front_url, id_card_back_url, cv_url"
+        "business_name, description_fr, description_en, rate_unit, base_price, has_fixed_pricing, languages, banner_url, cv_url"
       )
       .eq("user_id", userId)
       .maybeSingle();
     if (error || !data) return null;
+    const idDocs = (await supabaseService.getProviderIdDocuments([userId])).get(userId);
 
     const [idCardFrontSignedUrl, idCardBackSignedUrl, cvSignedUrl] = await Promise.all([
-      data.id_card_front_url ? supabaseService.getPrivateFileSignedUrl("id-verification", data.id_card_front_url) : null,
-      data.id_card_back_url ? supabaseService.getPrivateFileSignedUrl("id-verification", data.id_card_back_url) : null,
+      idDocs?.id_card_front_url ? supabaseService.getPrivateFileSignedUrl("id-verification", idDocs?.id_card_front_url) : null,
+      idDocs?.id_card_back_url ? supabaseService.getPrivateFileSignedUrl("id-verification", idDocs?.id_card_back_url) : null,
       data.cv_url ? supabaseService.getPrivateFileSignedUrl("provider-documents", data.cv_url) : null,
     ]);
 
@@ -1336,8 +1360,8 @@ export const supabaseService = {
       hasFixedPricing: !!data.has_fixed_pricing,
       languages: data.languages || [],
       bannerUrl: data.banner_url || null,
-      idCardFrontPath: data.id_card_front_url || null,
-      idCardBackPath: data.id_card_back_url || null,
+      idCardFrontPath: idDocs?.id_card_front_url || null,
+      idCardBackPath: idDocs?.id_card_back_url || null,
       cvPath: data.cv_url || null,
       idCardFrontSignedUrl,
       idCardBackSignedUrl,
@@ -2484,7 +2508,10 @@ export const supabaseService = {
     // latitude/longitude are written as plain numeric columns — the DB trigger
     // sync_service_provider_location() derives the PostGIS `location` point from them, so the
     // client never has to construct WKT/GeoJSON itself.
-    const { error: spError } = await supabaseClient.from("service_providers").upsert({
+    // Update-then-insert rather than upsert: an upsert (ON CONFLICT DO UPDATE) reads the excluded
+    // id_card_* values, which needs SELECT on those columns — deliberately not granted (migration
+    // 20261221000000). Plain UPDATE / INSERT only need UPDATE / INSERT on them.
+    const spRow = {
       user_id: payload.userId,
       business_name: payload.businessName,
       description_fr: payload.descriptionFR,
@@ -2506,8 +2533,16 @@ export const supabaseService = {
       currency: payload.currency || "XAF",
       rate_unit: payload.rateUnit,
       languages: payload.languages,
-    });
-    if (spError) throw spError;
+    };
+    const updated = await supabaseClient
+      .from("service_providers")
+      .update(spRow, { count: "exact" })
+      .eq("user_id", payload.userId);
+    if (updated.error) throw updated.error;
+    if (!updated.count) {
+      const { error: spError } = await supabaseClient.from("service_providers").insert(spRow);
+      if (spError) throw spError;
+    }
 
     if (payload.mainCategorySlug) {
       const { data: categoryRow, error: catError } = await supabaseClient
