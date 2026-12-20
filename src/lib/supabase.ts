@@ -69,11 +69,13 @@ function mapDbProfileToUserProfile(row: any, email?: string | null): UserProfile
 // above was actually applied to the database.
 async function fetchProfile(authUser: { id: string; email?: string | null }): Promise<UserProfile> {
   if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
-  const { data, error } = await supabaseClient
-    .from("profiles")
-    .select("*")
-    .eq("id", authUser.id)
-    .single();
+  // The own full row comes from get_my_profile(): referral_code, preferred_language etc. are not
+  // readable through the table (migration 20261221010000). Falls back to the table read while that
+  // migration is not applied yet (PGRST202 = function not found).
+  let { data, error } = await supabaseClient.rpc("get_my_profile").maybeSingle();
+  if (error?.code === "PGRST202") {
+    ({ data, error } = await supabaseClient.from("profiles").select("*").eq("id", authUser.id).maybeSingle());
+  }
   if (error || !data) {
     throw new Error(
       "Profil introuvable. Le déclencheur handle_new_user n'a peut-être pas été exécuté sur cette base — contactez le support."
@@ -1230,18 +1232,27 @@ export const supabaseService = {
     // UUID — referred_by is a FK to another profile's id, so it must be resolved first. Throws
     // instead of silently dropping it so a mistyped code surfaces as an error, not a no-op.
     if (profile.referredBy) {
-      const { data: referrer, error: referrerError } = await supabaseClient
-        .from("profiles")
-        .select("id")
-        .eq("referral_code", profile.referredBy)
-        .maybeSingle();
-      if (referrerError || !referrer) {
+      // resolve_referral_code(): referral_code is not readable through the table (migration
+      // 20261221010000); falls back to the table read while that migration is not applied yet.
+      let referrerId: string | null = null;
+      const rpc = await supabaseClient.rpc("resolve_referral_code", { p_code: profile.referredBy });
+      if (rpc.error?.code === "PGRST202") {
+        const { data: referrer } = await supabaseClient
+          .from("profiles")
+          .select("id")
+          .eq("referral_code", profile.referredBy)
+          .maybeSingle();
+        referrerId = referrer?.id ?? null;
+      } else if (!rpc.error) {
+        referrerId = (rpc.data as string | null) ?? null;
+      }
+      if (!referrerId) {
         throw new Error("Code de parrainage invalide. Vérifiez le code et réessayez.");
       }
-      if (referrer.id === user.id) {
+      if (referrerId === user.id) {
         throw new Error("Vous ne pouvez pas utiliser votre propre code de parrainage.");
       }
-      dbPatch.referred_by = referrer.id;
+      dbPatch.referred_by = referrerId;
     }
 
     if (Object.keys(dbPatch).length > 0) {
@@ -2350,14 +2361,19 @@ export const supabaseService = {
     createdAt: string;
   }>> {
     if (!supabaseClient) return [];
-    const { data, error } = await supabaseClient
-      .from("community_ads")
-      .select(`
-        id, poster_id, title, description, neighborhood_id, city, budget_proposed, urgency, status, created_at,
-        profiles ( full_name, phone, whatsapp_number ),
-        service_categories ( slug, name_fr, name_en )
-      `)
-      .order("created_at", { ascending: false });
+    // Poster phone / WhatsApp are readable by signed-in members only (migration 20261221010000);
+    // a guest's query asking for them is refused (42501), so guests get the list without contacts.
+    const load = (posterCols: string) =>
+      supabaseClient!
+        .from("community_ads")
+        .select(`
+          id, poster_id, title, description, neighborhood_id, city, budget_proposed, urgency, status, created_at,
+          profiles ( ${posterCols} ),
+          service_categories ( slug, name_fr, name_en )
+        `)
+        .order("created_at", { ascending: false });
+    let { data, error } = await load("full_name, phone, whatsapp_number");
+    if (error?.code === "42501") ({ data, error } = await load("full_name"));
     if (error) {
       console.error("Failed to load community ads:", error);
       return [];
