@@ -1313,6 +1313,18 @@ export const supabaseService = {
     if (error) throw error;
   },
 
+  // Signed URL for a private chat photo (chat-images bucket). Storage refuses anyone who is not a
+  // participant of the chat in the path's first segment (migration 20261221020000).
+  async signChatImagePath(path: string, ttlSeconds: number): Promise<string | null> {
+    if (!supabaseClient || !path) return null;
+    const { data, error } = await supabaseClient.storage.from("chat-images").createSignedUrl(path, ttlSeconds);
+    if (error) {
+      console.error("Failed to sign chat image:", error);
+      return null;
+    }
+    return data.signedUrl;
+  },
+
   // Resolves a private storage path (ID card or CV) into a short-lived signed URL for display.
   async getPrivateFileSignedUrl(bucket: "id-verification" | "provider-documents", path: string): Promise<string | null> {
     if (!supabaseClient || !path) return null;
@@ -3052,9 +3064,10 @@ export const supabaseService = {
     return mapChatMessageRow(msgRow, senderId);
   },
 
-  // Uploads an image to the chat-images Supabase Storage bucket and returns its public URL.
-  // The bucket is created by the migration (20260730000000_chat_images_bucket.sql); RLS on it
-  // allows any authenticated participant of the chat to upload.
+  // Uploads an image to the private chat-images bucket and returns its object path
+  // ("<chatId>/<file>"), which is what chat_messages.media_url stores. Viewers get a signed URL
+  // (src/lib/chatMedia.ts); Storage RLS limits both upload and read to the chat's participants
+  // (20261221020000_private_chat_images.sql).
   async uploadChatImage(chatId: string, senderId: string, file: File | Blob): Promise<string> {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
     const ext = file.type === "image/jpeg" ? "jpg" : ((file as File).name?.split(".").pop()?.toLowerCase() || "jpg");
@@ -3063,8 +3076,7 @@ export const supabaseService = {
       .from("chat-images")
       .upload(path, file, { contentType: file.type, upsert: false });
     if (error) throw error;
-    const { data } = supabaseClient.storage.from("chat-images").getPublicUrl(path);
-    return data.publicUrl;
+    return path;
   },
 
   // Subscribes to new messages in a chat thread via Supabase Realtime (requires chat_messages to

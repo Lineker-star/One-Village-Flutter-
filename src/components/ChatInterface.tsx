@@ -16,6 +16,7 @@ import type { ChatMessage, UserProfile } from "../types.ts";
 import { supabaseService, type ChatPeer } from "../lib/supabase.ts";
 import { compressImage } from "../lib/image.ts";
 import { markChatRead, setActiveChat } from "../lib/chatInbox.ts";
+import { useChatImageUrl } from "../lib/chatMedia.ts";
 
 const PAGE = 40;
 
@@ -485,7 +486,7 @@ export default function ChatInterface({ peer: peerProp, chatId: chatIdProp, curr
                   >
                     {m.imageUrl ? (
                       <button type="button" onClick={() => setLightbox(m.imageUrl!)} className="block cursor-zoom-in" aria-label={t.photo}>
-                        <img src={m.imageUrl} alt={t.photo} loading="lazy" className="max-w-[240px] max-h-[300px] rounded-xl object-cover bg-amber-100" />
+                        <ChatImage src={m.imageUrl} alt={t.photo} className="max-w-[240px] max-h-[300px] rounded-xl object-cover bg-amber-100" />
                       </button>
                     ) : (
                       <p className="text-[14px] leading-snug whitespace-pre-wrap break-words">{m.text}</p>
@@ -567,10 +568,27 @@ export default function ChatInterface({ peer: peerProp, chatId: chatIdProp, curr
           <button onClick={() => setLightbox(null)} aria-label={t.close} className="absolute top-4 right-4 p-2 rounded-full bg-white/10 text-white cursor-pointer" style={{ marginTop: "env(safe-area-inset-top, 0px)" }}>
             <X className="w-6 h-6" />
           </button>
-          <img src={lightbox} alt={t.photo} className="max-w-full max-h-full object-contain rounded-lg" onClick={(e) => e.stopPropagation()} />
+          <ChatImage src={lightbox} alt={t.photo} className="max-w-full max-h-full object-contain rounded-lg" onClick={(e) => e.stopPropagation()} />
         </div>,
         document.body
       )}
     </div>
   );
+}
+
+// Chat photos are private: the stored path (or a pre-hardening public URL) is turned into a signed
+// URL for this viewer before display. Local blob: previews show immediately.
+function ChatImage({ src, alt, className, onClick }: { src: string; alt: string; className: string; onClick?: (e: React.MouseEvent) => void }) {
+  const url = useChatImageUrl(src);
+  if (url === undefined) {
+    return <div className="w-[200px] h-[150px] rounded-xl bg-amber-100 animate-pulse" role="img" aria-label={alt} />;
+  }
+  if (url === null) {
+    return (
+      <div className="w-[200px] h-[110px] rounded-xl bg-amber-100 flex items-center justify-center text-amber-800/60" role="img" aria-label={alt}>
+        <ImageIcon className="w-6 h-6" />
+      </div>
+    );
+  }
+  return <img src={url} alt={alt} loading="lazy" className={className} onClick={onClick} />;
 }
