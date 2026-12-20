@@ -214,8 +214,57 @@ proves the column is readable and counts the rows without returning any value).
 8. **Dependency advisories** (Express chain, `ws`, `dompurify`).
 9. **CI hardening:** add explicit `permissions: contents: read` to `main.yml`; pin third-party actions by SHA in the signing job.
 
-## Manual actions (so far)
+## 9. Fix status (branch `security/hardening-2026-12-20`, 2026-12-21)
 
-- [ ] **Decide where Phase 2 database fixes are tested.** Either install Docker Desktop so `supabase start` works here, or create a staging Supabase project and share its URL / publishable key (never the production service-role key).
-- [ ] **Allow a read-only dump of the live RLS policies, column grants and storage policies.** In the SQL editor, run `select * from pg_policies;` and send me the output, or connect the Supabase MCP / CLI with a read-only role. Without it I can only audit the migrations, not the live state.
-- [ ] Keep this file off the public repository until the findings are fixed.
+All database fixes were tested on a local PostgreSQL 17 copy built from the 29 repo migrations, with
+Supabase's roles, `auth.*` and `storage.*` stubbed. Docker isn't installed, so `supabase start` was not
+available. Each case was run as anon, a member, the owner, an admin without 2FA (aal1) and an admin
+with 2FA (aal2). Nothing was run against production.
+
+| # | Finding | Fix | Commit |
+|---|---------|-----|--------|
+| 1 | ID numbers / paths readable by anyone | Per-column SELECT grants without `id_card_*`; `get_provider_id_documents()` for the owner and aal2 admins (`20261221000000`) | c3d4139 |
+| 2 | Phones / referral data readable by anyone | Per-column grants: anon gets public fields, members also get phone / WhatsApp, the owner reads the full row through `get_my_profile()`, and codes resolve through `resolve_referral_code()` (`20261221010000`) | 5b58538 |
+| 3 | `chat-images` public / listable / uploads anywhere | Bucket private (10 MB, `image/*`). A restrictive policy allows participants of the path's chat only, and the client signs URLs, including for old messages (`20261221020000`) | 927b69b |
+| 4 | Open server endpoints, X-Powered-By | Unsubscribe needs the subscription's auth key or the bound user; cron needs `CRON_SECRET`; subscriber count is admin-only; counters take UUIDs only and are rate-limited | 6bf6f4b |
+| 5 | Headers / CORS | CSP, HSTS + includeSubDomains, nosniff, XFO, Referrer-Policy, Permissions-Policy, COOP, site-origin ACAO | c37d80f |
+| 6 | Rate limiter is per instance | **Not changed** (needs a shared store such as Upstash or Supabase; see decisions) | — |
+| 7 | `service_categories` / `ads` / `transactions` | Checked. Categories: admins only. Transactions: read-only for the parties. `ads`: a provider can mark their own row `active`, but no code reads the table (promoted ads use `promoted_ads`, server-only). Left as is. RLS is enabled on every public table. | — |
+| 8 | Dependencies | `npm audit fix` + express update: 23 → 5 advisories, 0 in production dependencies. Left: glob / minimatch (workbox-build) and tar (@capacitor/cli), build-time only, which need major upgrades | c7e36b5 |
+| 9 | CI | `main.yml` contents: read; all actions pinned by SHA; `@capacitor/assets@3.0.5` pinned | 3cda942 |
+
+### Behaviour changes
+
+- Signed-out visitors no longer see phone / WhatsApp on community ads (they must sign in). Signed-in
+  members still see them everywhere they did before.
+- New chat photos are stored as private paths and shown through 1-hour signed URLs. Someone outside
+  the chat, including an admin, can no longer open a chat photo link.
+- `GET /api/cron/refresh-popularity` returns 404 until `CRON_SECRET` is set. Nothing schedules it today.
+- `GET /api/push/subscription-count` needs an admin session (nothing in the app calls it).
+
+## Manual actions
+
+Do these in this order. The client changes for findings 2 and 3 fall back gracefully if they reach
+production first; finding 1's admin ID view does not, so apply the migrations before merging.
+
+- [ ] **Apply the three migrations on production** (Supabase dashboard → SQL Editor, one at a time, in order):
+      `supabase/migrations/20261221000000_hide_provider_id_documents.sql`,
+      `20261221010000_private_profile_columns.sql`, `20261221020000_private_chat_images.sql`.
+      Also apply `20261218000000_admin_audit_log.sql` if not done yet.
+      Check afterwards: a signed-out request to
+      `/rest/v1/service_providers?select=id_card_number&limit=0` and `/rest/v1/profiles?select=phone&limit=0`
+      must both return **401/403 (permission denied)**.
+- [ ] **Then merge** `security/hardening-2026-12-20` into `main` (Vercel deploys it).
+- [ ] **Confirm the data decisions** (defaulted to private where unsure):
+      (a) signed-in members can read every member's phone / WhatsApp (needed by chat, ads, jobs and bookings contact buttons). Should that be limited to people you have a booking or chat with?
+      (b) `profiles.role` stays publicly readable (RLS policies need it), which reveals which accounts are admins;
+      (c) approved providers' `latitude` / `longitude` / `address_text` stay public for the map.
+- [ ] **HSTS preload:** only if every subdomain of onevillage.site serves HTTPS, add `; preload` to the
+      Strict-Transport-Security value in `vercel.json` and submit the domain at hstspreload.org. It is hard to undo.
+- [ ] **CRON_SECRET (optional):** to schedule the popularity job, add a random `CRON_SECRET` in Vercel →
+      Project → Settings → Environment Variables (Production) and a `crons` entry in `vercel.json`.
+- [ ] **Shared rate limiting (optional):** to make the limits hold across serverless instances, add
+      Upstash Redis (Vercel Marketplace) and give me the env var names; I'll wire it in.
+- [ ] Earlier pending items still apply: `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`, run
+      `scripts/setup-admin.mjs` with a new password, optional SMTP.
+- [ ] Keep this file off the public repository until the migrations are live.
