@@ -9,12 +9,20 @@ const lang = z.string().max(8).optional(); // handlers treat anything but "en" a
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
 export const schemas = {
-  aiSearch: z.object({ query: z.string().trim().min(1).max(500) }),
+  aiSearch: z.object({ query: z.string().trim().min(1).max(500), lang }),
 
   aiGuide: z.object({
     prompt: z.string().trim().min(1).max(6000),
     task: z.string().max(20).optional(), // translate | polish | pricing | chat
     targetLang: z.string().max(40).optional(),
+    lang,
+  }),
+
+  aiFeedback: z.object({
+    rating: z.union([z.literal(1), z.literal(-1)]),
+    feature: z.enum(["chat", "vision", "guide"]).optional(),
+    lang,
+    comment: z.string().trim().max(500).optional(),
   }),
 
   chat: z.object({
