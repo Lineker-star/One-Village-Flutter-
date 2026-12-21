@@ -568,6 +568,48 @@ SET ROLE anon;
 SELECT rls_test.denied('audit: anon cannot read the log', 'SELECT 1 FROM public.audit_log');
 RESET ROLE;
 
+-- AI assistant configuration: server-only tables --------------------------------------------------
+SELECT rls_test.login(NULL);
+SET ROLE anon;
+SELECT rls_test.denied('ai: anon cannot read provider keys', 'SELECT 1 FROM public.ai_provider_keys');
+SELECT rls_test.denied('ai: anon cannot read settings', 'SELECT 1 FROM public.ai_settings');
+SELECT rls_test.denied('ai: anon cannot rate answers directly',
+  $q$INSERT INTO public.ai_feedback (rating) VALUES (1)$q$);
+SELECT rls_test.denied('ai: anon cannot record usage', $q$SELECT public.ai_record_call('env:gemini', 'chat', true)$q$);
+RESET ROLE;
+SELECT rls_test.login(:C);
+SET ROLE authenticated;
+SELECT rls_test.denied('ai: member cannot read provider keys', 'SELECT key_ciphertext FROM public.ai_provider_keys');
+SELECT rls_test.denied('ai: member cannot add a provider key',
+  $q$INSERT INTO public.ai_provider_keys (provider, label, model, key_ciphertext, key_hint) VALUES ('openai', 'x', 'm', repeat('a', 40), 'aaaa')$q$);
+SELECT rls_test.denied('ai: member cannot change the assistant settings', $q$UPDATE public.ai_settings SET extra_instructions = 'x'$q$);
+SELECT rls_test.denied('ai: member cannot read usage', 'SELECT 1 FROM public.ai_usage_daily');
+SELECT rls_test.denied('ai: member cannot read feedback', 'SELECT 1 FROM public.ai_feedback');
+SELECT rls_test.denied('ai: member cannot record usage', $q$SELECT public.ai_record_call('env:gemini', 'chat', true)$q$);
+RESET ROLE;
+SELECT rls_test.login(:ADM, 'aal2');
+SET ROLE authenticated;
+SELECT rls_test.denied('ai: even an admin with 2FA cannot read keys from the browser', 'SELECT key_ciphertext FROM public.ai_provider_keys');
+SELECT rls_test.denied('ai: even an admin with 2FA cannot edit settings from the browser', $q$UPDATE public.ai_settings SET enabled = false$q$);
+RESET ROLE;
+SELECT rls_test.login(NULL);
+SET ROLE service_role;
+SELECT rls_test.value('ai: the default settings row exists', 'SELECT count(*)::text FROM public.ai_settings', '1');
+SELECT rls_test.denied('ai: only one settings row', $q$INSERT INTO public.ai_settings (id) VALUES (2)$q$);
+SELECT rls_test.denied('ai: a key base URL must be https',
+  $q$INSERT INTO public.ai_provider_keys (provider, label, base_url, model, key_ciphertext, key_hint) VALUES ('openai_compatible', 'x', 'http://evil.test', 'm', repeat('a', 40), 'aaaa')$q$);
+SELECT rls_test.denied('ai: an OpenAI-compatible key needs a base URL',
+  $q$INSERT INTO public.ai_provider_keys (provider, label, model, key_ciphertext, key_hint) VALUES ('openai_compatible', 'x', 'm', repeat('a', 40), 'aaaa')$q$);
+SELECT rls_test.allowed('ai: the server can add a key',
+  $q$INSERT INTO public.ai_provider_keys (provider, label, model, key_ciphertext, key_hint) VALUES ('gemini', 'Main', 'gemini-2.5-flash', repeat('a', 40), 'aaaa')$q$);
+SELECT rls_test.value('ai: the server records usage per day and key',
+  $q$SELECT rls_test.then_value($c$SELECT public.ai_record_call('env:gemini', 'chat', true, 120); SELECT public.ai_record_call('env:gemini', 'chat', false, 80, '429')$c$,
+     $c$SELECT requests || '/' || failures || '/' || total_latency_ms FROM public.ai_usage_daily WHERE key_ref = 'env:gemini'$c$)$q$,
+  '2/1/200');
+SELECT rls_test.allowed('ai: the server can store a rating', $q$INSERT INTO public.ai_feedback (rating, feature, lang) VALUES (-1, 'chat', 'en')$q$);
+SELECT rls_test.denied('ai: a rating is +1 or -1', $q$INSERT INTO public.ai_feedback (rating) VALUES (5)$q$);
+RESET ROLE;
+
 -- Summary ----------------------------------------------------------------------------------------
 SELECT rls_test.login(NULL);
 DO $$
