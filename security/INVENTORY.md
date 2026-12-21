@@ -244,20 +244,76 @@ with 2FA (aal2). Nothing was run against production.
 - `GET /api/cron/refresh-popularity` returns 404 until `CRON_SECRET` is set. Nothing schedules it today.
 - `GET /api/push/subscription-count` needs an admin session (nothing in the app calls it).
 
+## 10. Phases 2–4 (branch `security/hardening-2026-12-21`, 2026-12-21)
+
+### Phase 2: Secrets and sensitive data
+
+- **gitleaks, full history:** two `generic-api-key` hits, in `.env.example` (commit 75705e4, line 4) and
+  `.env.local` (commit e307c73, line 5). Both are the Supabase URL and the **publishable** key, which are
+  public by design. No server secret was ever committed, so no history rewrite is needed.
+- **gitleaks, working tree:** a PKCS#12 keystore in `android-signing/`, a key in `android-signing/README.txt`
+  and five values in `.env.local`. All are git-ignored and untracked: local only. trufflehog is not installed.
+- **Client bundle:** no server secret in `src/` or `dist/`. The only `VITE_*` values are the Supabase URL,
+  the publishable key, the VAPID **public** key and the iOS store URL.
+- **URLs:** no personal data in query strings. The OAuth `redirectTo` is the site origin.
+- **Browser storage:** chat history, the outbox, read markers, the referral code and the onboarding flags
+  are now wiped at sign-out, along with the old private SW caches.
+- **Server:** the AI chat no longer keeps transcripts in memory. Error responses no longer include
+  upstream `details`. `console.log/info/debug` are stripped from the production client build.
+
+### Phase 3: Dependencies and supply chain
+
+- `npm audit`: **0 vulnerabilities**. glob and tar are pinned to fixed versions through `overrides`
+  (build-time tools only; the build and `cap sync android` were checked).
+- Unused `autoprefixer` was removed (the CSS output is byte-identical). `zod` was added for validation.
+  No abandoned or typosquatted packages were found.
+- The lockfile is committed and Vercel installs with `npm ci`. Dependabot runs weekly for npm (minor and
+  patch updates grouped) and GitHub Actions.
+
+### Phase 4: OWASP Top 10:2025
+
+| Area | Result | Commit |
+|---|---|---|
+| A01 Access control | Members can no longer set their own verification status, rating, booking status, sender id, `referred_by` or `referral_code`, or edit job applications beyond `status`. Database triggers and RLS enforce this. | 11635bd |
+| A02 Misconfiguration | The service worker caches public data only (categories, provider cards, public images, public API). Everything else under Supabase and `/api/` is network-only, and the old private caches are purged. | 9a80390 |
+| A03 Supply chain | See Phase 3. | 490cd76, a2e867a, ee4372d |
+| A04 Crypto | Session ids and file names use `crypto.getRandomValues` instead of `Math.random`. | 3b58534, 42beb6d |
+| A05 Injection / XSS | No `dangerouslySetInnerHTML`. AI markdown renders only `http(s)` links. User-entered website, portfolio and social links are accepted only as `http(s)` on save and on display. `.or()` filters use only the session uid or ids read from the database. No SQL is built from strings. | 2f9636c |
+| A06 Insecure design | Per-user database rate limits: chat 30/min and 800/day, ads 5/day, jobs 10/day, applications 30/day, companies 3/day, bookings 20/day, category suggestions 10/day. A referral is recorded only through `/api/referrals` (self-referral, existing referrer and the 30-day window are checked on the server). | 11635bd |
+| A08 Integrity | Zod schemas on every API body; UUID `:id` checks; magic-byte checks on ai-vision and on uploads, with the stored type taken from the bytes; images re-encoded client-side; bucket size and MIME limits; CHECK constraints (lengths, prices, phone format, `http(s)` website, enums). | 080614e, 42beb6d, 11635bd |
+| A09 Logging | Admin verification decisions, role changes and admin deletions (ratings, ads, jobs, companies, messages) are written to `admin_audit_log` by database triggers. | 11635bd |
+| A10 Errors | `requireAdmin` fails closed on every error path (401/403/503/500). | — |
+| Redirects | OAuth goes back to the site origin. Push broadcast links must be in-app paths (`/…`, not `//host`). | 080614e |
+
+Tested locally: all 34 migrations on PostgreSQL 17, with the integrity suite covering cases 1a–9; the
+Zod schemas (21 cases); a live request probe against the built server bundle; then lint and build.
+
+### Behaviour changes (Phases 2–4)
+
+- Signing out wipes the local chat history, the offline outbox and the read markers on that device.
+- The AI assistant forgets a conversation once the page closes (the server keeps nothing).
+- A new provider profile always starts as **pending** with no rating, whatever the client sends.
+- Posting too fast returns "Trop de publications en peu de temps. Réessayez plus tard."
+- Uploads above 10 MB, or files that are not real images or PDFs, are refused before upload.
+- A website or link that isn't `http(s)` is refused with a message, and bare domains get `https://`.
+- Malformed API requests get a 400 "Requête invalide (field)."
+- The new CHECK constraints are `NOT VALID`: existing rows are not re-checked, but any new or edited row must pass.
+
 ## Manual actions
 
 Do these in this order. The client changes for findings 2 and 3 fall back gracefully if they reach
 production first; finding 1's admin ID view does not, so apply the migrations before merging.
 
-- [ ] **Apply the three migrations on production** (Supabase dashboard → SQL Editor, one at a time, in order):
-      `supabase/migrations/20261221000000_hide_provider_id_documents.sql`,
-      `20261221010000_private_profile_columns.sql`, `20261221020000_private_chat_images.sql`,
-      `20261221030000_hide_admin_accounts.sql` (one combined, all-or-nothing file was prepared for pasting).
-      Also apply `20261218000000_admin_audit_log.sql` if not done yet.
-      Check afterwards: a signed-out request to
-      `/rest/v1/service_providers?select=id_card_number&limit=0` and `/rest/v1/profiles?select=phone&limit=0`
-      must both return **401/403 (permission denied)**.
-- [ ] **Then merge** `security/hardening-2026-12-20` into `main` (Vercel deploys it).
+- [x] **Apply the Phase 1 migrations on production** (`20261221000000`–`20261221030000`): done and
+      verified 2026-12-21 (anon gets 401 on `id_card_number`, `phone` and `role`).
+- [x] **Merge** `security/hardening-2026-12-20` into `main`: done (PR #1), redeployed and checked live.
+- [ ] **Apply `20261221040000_integrity_and_abuse_limits.sql` on production** (SQL Editor) **before**
+      merging `security/hardening-2026-12-21`. The client's referral change needs the
+      `guard_profile_update` trigger and `/api/referrals` to be live together.
+- [ ] **Then merge** `security/hardening-2026-12-21` into `main` (one push, given the Vercel build limit).
+- [ ] **Supabase Auth alerting:** Dashboard → Logs → Auth: save a query for failed sign-ins and failed MFA
+      challenges, and turn on email alerts (Project Settings → Notifications) if your plan has them.
+- [ ] **Optional:** add a gitleaks step to CI (`gitleaks/gitleaks-action`, pinned by SHA).
 - [x] **Data decisions (confirmed 2026-12-21):** signed-in members see every member's phone / WhatsApp;
       admin identities are never shown to non-admins (`20261221030000`). Still open: approved providers'
       latitude / longitude / address_text stay public for the map.
