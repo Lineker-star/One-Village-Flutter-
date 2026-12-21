@@ -144,6 +144,10 @@ const ACTION_LABELS: Array<[RegExp, string]> = [
   [/^SECURITY id_verification_decision/, "Décision de vérification d'identité"],
   [/^SECURITY booking_status_change/, "Statut de réservation modifié"],
   [/^SECURITY account_deletion/, "Compte supprimé"],
+  [/^AI key added$/, "Clé IA ajoutée"],
+  [/^AI key updated$/, "Clé IA modifiée"],
+  [/^AI key deleted$/, "Clé IA supprimée"],
+  [/^AI settings updated$/, "Réglages de l'assistant IA modifiés"],
 ];
 const actionLabel = (a: string) => ACTION_LABELS.find(([re]) => re.test(a))?.[1] || a;
 

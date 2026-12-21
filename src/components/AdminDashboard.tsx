@@ -36,8 +36,10 @@ import {
   ClipboardList,
   TrendingUp,
   ArrowRight,
+  Bot,
 } from "lucide-react";
 import { AdminAuditTab, AdminBroadcastTab, AdminContentTab } from "./AdminContentTabs.tsx";
+import AdminAiTab from "./AdminAiTab.tsx";
 import AdminAddProvider from "./AdminAddProvider.tsx";
 import AdminClaimLink from "./AdminClaimLink.tsx";
 import { downloadCsv, ui } from "./adminUi.tsx";
@@ -52,7 +54,7 @@ interface AdminDashboardProps {
   currentUser: any;
 }
 
-type AdminTab = "overview" | "directory" | "accounts" | "categories" | "category_suggestions" | "bookings" | "moderation" | "id_approvals" | "promoted_ads" | "job_postings" | "professional_profiles" | "content" | "broadcast" | "audit";
+type AdminTab = "overview" | "directory" | "accounts" | "categories" | "category_suggestions" | "bookings" | "moderation" | "id_approvals" | "promoted_ads" | "job_postings" | "professional_profiles" | "content" | "broadcast" | "audit" | "ai";
 
 // Item 3: donut/bar chart colors — status semantics (amber=pending, forest green=approved,
 // terracotta-red=rejected) plus a general rotating palette for multi-series bar charts.
@@ -675,6 +677,7 @@ export default function AdminDashboard({
     { group: "Plateforme", items: [
       { id: "categories", label: "Métiers & fusion", icon: FolderTree },
       { id: "broadcast", label: "Notifications", icon: Bell },
+      { id: "ai", label: "Assistant IA", icon: Bot },
     ] },
   ];
   const current = NAV.flatMap((g) => g.items).find((i) => i.id === activeTab)!;
@@ -793,6 +796,7 @@ export default function AdminDashboard({
       {activeTab === "content" && <AdminContentTab search={searchQuery} />}
       {activeTab === "broadcast" && <AdminBroadcastTab />}
       {activeTab === "audit" && <AdminAuditTab search={searchQuery} />}
+      {activeTab === "ai" && <AdminAiTab />}
 
       {/* 0. VUE D'ENSEMBLE / OVERVIEW (Item 3) */}
       {activeTab === "overview" && (
