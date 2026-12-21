@@ -2,7 +2,10 @@ import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { getWritableCity } from "./city.ts";
 import { safeExternalUrl, safeLinkList } from "./safeUrl.ts";
 import { checkUpload } from "./uploadCheck.ts";
-import { randomId } from "./localData.ts";
+import { authErrorMessage } from "./authErrors.ts";
+
+// Errors raised by supabase-js Auth (AuthApiError, AuthWeakPasswordError, ...), as opposed to ours.
+const isAuthError = (err: any): boolean => typeof err?.name === "string" && err.name.startsWith("Auth");
 import { UserProfile, ServiceProvider, ServiceCategory, RealBooking, RealBookingStatus, RealPaymentMethod, ChatMessage, Review } from "../types.ts";
 
 // An empty website is fine; anything else must be a real http(s) address (never javascript:).
@@ -549,7 +552,7 @@ export const supabaseService = {
       return { success: true, user, message: "Compte créé avec succès !" };
     } catch (err: any) {
       console.error("Supabase sign-up error:", err);
-      return { success: false, message: err.message || "Erreur d'inscription." };
+      return { success: false, message: isAuthError(err) ? authErrorMessage(err, "signup") : err.message || "Erreur d'inscription." };
     }
   },
 
@@ -607,7 +610,7 @@ export const supabaseService = {
       return { success: true, user, message: "Connecté avec succès !" };
     } catch (err: any) {
       console.error("Supabase sign-in error:", err);
-      return { success: false, message: err.message || "Email ou mot de passe incorrect." };
+      return { success: false, message: isAuthError(err) ? authErrorMessage(err, "signin") : err.message || "E-mail ou mot de passe incorrect." };
     }
   },
 
@@ -3065,7 +3068,8 @@ export const supabaseService = {
   async uploadChatImage(chatId: string, senderId: string, file: File | Blob): Promise<string> {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
     const { type, ext } = await checkUpload(file, "image");
-    const path = `${chatId}/${Date.now()}-${randomId("")}.${ext}`;
+    // <chat_id>/<uuid>.<ext>: the folder is what the participant-only storage policy checks.
+    const path = `${chatId}/${crypto.randomUUID()}.${ext}`;
     const { error } = await supabaseClient.storage
       .from("chat-images")
       .upload(path, file, { contentType: type, upsert: false });

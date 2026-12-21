@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { ArrowLeft, CheckCircle2, Eye, EyeOff, KeyRound, Loader2, Mail, RefreshCw } from "lucide-react";
 import brandLogo from "../assets/images/one_village_logo_1784027088635.jpg";
 import { supabaseService } from "../lib/supabase.ts";
+import { passwordHint, passwordProblem } from "../lib/passwordPolicy.ts";
 
 /**
  * /claim#<userId>.<token> — an offline provider (account created by an admin) takes it over:
@@ -156,6 +157,8 @@ export default function ClaimAccount() {
 
   const activate = (e: React.FormEvent) => {
     e.preventDefault();
+    const weak = passwordProblem(password, lang);
+    if (weak) return setError(weak);
     if (password !== confirm) return setError(t.mismatch);
     run(async () => {
       try {
@@ -250,7 +253,7 @@ export default function ClaimAccount() {
                 <div>
                   <label htmlFor="claim-password" className="block text-xs font-semibold text-amber-900 mb-1.5">{t.password}</label>
                   <div className="relative">
-                    <input id="claim-password" type={show ? "text" : "password"} required minLength={8} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${inputClass} pr-11`} />
+                    <input id="claim-password" type={show ? "text" : "password"} required minLength={8} maxLength={72} title={passwordHint(lang)} autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} className={`${inputClass} pr-11`} />
                     <button type="button" onClick={() => setShow((v) => !v)} aria-label={show ? "Masquer / Hide" : "Afficher / Show"} className="absolute right-3 top-1/2 -translate-y-1/2 text-amber-800/60 cursor-pointer">
                       {show ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                     </button>

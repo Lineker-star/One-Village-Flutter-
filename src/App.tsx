@@ -19,6 +19,7 @@ import PwaUpdateBanner from "./components/PwaUpdateBanner.tsx";
 import { isMedianApp, isInstalledApp } from "./lib/platform.ts";
 import { requestPushPermission, loginPushUser, logoutPushUser, registerPushTapHandler } from "./lib/push.ts";
 import { navigateToIntent } from "./lib/deepLinks.ts";
+import { passwordHint, passwordProblem } from "./lib/passwordPolicy.ts";
 import { noteIncoming, refreshChatUnread, resetChatUnread, useChatUnreadTotal } from "./lib/chatInbox.ts";
 import type { MessageTarget } from "./components/MessagesView.tsx";
 import PromotedAdsCarousel from "./components/PromotedAdsCarousel.tsx";
@@ -843,6 +844,11 @@ export default function App() {
     }
     if (!authCity.trim()) {
       setErrorMsg(lang === "fr" ? "Choisissez votre ville de résidence." : "Please choose the city you live in.");
+      return;
+    }
+    const weakPassword = passwordProblem(authPassword, lang === "en" ? "en" : "fr");
+    if (weakPassword) {
+      setErrorMsg(weakPassword);
       return;
     }
 
@@ -1677,10 +1683,12 @@ export default function App() {
                   <input
                     type="password"
                     required
-                    minLength={6}
+                    minLength={8}
+                    maxLength={72}
+                    autoComplete="new-password"
                     value={authPassword}
                     onChange={(e) => setAuthPassword(e.target.value)}
-                    placeholder={lang === "fr" ? "6 caractères minimum" : "Minimum 6 characters"}
+                    placeholder={passwordHint(lang === "en" ? "en" : "fr")}
                     className="w-full bg-[#F5F1E6] border border-amber-200 rounded-xl px-4 py-3 text-base sm:text-sm text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
                   />
                 </div>
