@@ -172,7 +172,7 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
 
   // Suspending blocks sign-in and hides the provider listing; lifting it restores the old status.
   r.post("/accounts/:id/suspend", route(async (req, res) => {
-    const { id } = req.params;
+    const id = String(req.params.id);
     const suspend = !!req.body?.suspend;
     if (id === adminId(res)) return res.status(400).json({ error: "Vous ne pouvez pas suspendre votre propre compte." });
     const { error } = await service().auth.admin.updateUserById(id, { ban_duration: suspend ? BAN_FOREVER : "none" });
@@ -202,24 +202,24 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
   // Issuing a new link replaces any earlier one. The token is returned once and only its hash kept.
   r.post("/accounts/:id/claim-link", route(async (req, res) => {
     const db = service();
-    const { data, error } = await db.auth.admin.getUserById(req.params.id);
+    const { data, error } = await db.auth.admin.getUserById(String(req.params.id));
     if (error || !data?.user) return res.status(404).json({ error: "Compte introuvable." });
     const meta: any = data.user.app_metadata || {};
     if (!meta.created_by_admin) return res.status(400).json({ error: "Seuls les comptes créés depuis la console peuvent être réclamés." });
     if (meta.claimed_at) return res.status(409).json({ error: "Ce compte a déjà été réclamé par son propriétaire." });
-    const profile: any = must(await db.from("profiles").select("role").eq("id", req.params.id).maybeSingle());
+    const profile: any = must(await db.from("profiles").select("role").eq("id", String(req.params.id)).maybeSingle());
     if (profile?.role === "admin") return res.status(400).json({ error: "Impossible pour un compte administrateur." });
     await dropVerifier(db, meta.claim);
     const { token, claim } = issueClaimToken();
-    const { error: upd } = await db.auth.admin.updateUserById(req.params.id, { app_metadata: { claim } });
+    const { error: upd } = await db.auth.admin.updateUserById(String(req.params.id), { app_metadata: { claim } });
     if (upd) throw upd;
-    res.json({ userId: req.params.id, token, expiresAt: claim.expires_at });
+    res.json({ userId: String(req.params.id), token, expiresAt: claim.expires_at });
   }));
 
   r.delete("/accounts/:id/claim-link", route(async (req, res) => {
-    const { data } = await service().auth.admin.getUserById(req.params.id);
+    const { data } = await service().auth.admin.getUserById(String(req.params.id));
     await dropVerifier(service(), (data?.user?.app_metadata as any)?.claim);
-    const { error } = await service().auth.admin.updateUserById(req.params.id, { app_metadata: { claim: null } });
+    const { error } = await service().auth.admin.updateUserById(String(req.params.id), { app_metadata: { claim: null } });
     if (error) throw error;
     res.json({ success: true });
   }));
@@ -227,22 +227,22 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
   r.post("/accounts/:id/role", route(async (req, res) => {
     const role = req.body?.role;
     if (!["client", "provider", "admin"].includes(role)) return res.status(400).json({ error: "Rôle invalide." });
-    if (req.params.id === adminId(res)) return res.status(400).json({ error: "Vous ne pouvez pas changer votre propre rôle." });
-    const rows = must(await service().from("profiles").update({ role, role_confirmed: true }).eq("id", req.params.id).select("id"));
+    if (String(req.params.id) === adminId(res)) return res.status(400).json({ error: "Vous ne pouvez pas changer votre propre rôle." });
+    const rows = must(await service().from("profiles").update({ role, role_confirmed: true }).eq("id", String(req.params.id)).select("id"));
     if (!rows?.length) return res.status(404).json({ error: "Compte introuvable." });
     res.json({ success: true, role });
   }));
 
   // Deletes the login; profile, listing, bookings and messages go with it (ON DELETE CASCADE).
   r.delete("/accounts/:id", route(async (req, res) => {
-    if (req.params.id === adminId(res)) return res.status(400).json({ error: "Vous ne pouvez pas supprimer votre propre compte." });
-    const { error } = await service().auth.admin.deleteUser(req.params.id);
+    if (String(req.params.id) === adminId(res)) return res.status(400).json({ error: "Vous ne pouvez pas supprimer votre propre compte." });
+    const { error } = await service().auth.admin.deleteUser(String(req.params.id));
     if (error) throw error;
     res.json({ success: true });
   }));
 
   r.post("/providers/:id/edit", route(async (req, res) => {
-    const { id } = req.params;
+    const id = String(req.params.id);
     const b = req.body || {};
     const patch: Record<string, any> = {};
     if (b.businessName) patch.business_name = String(b.businessName);
@@ -338,7 +338,7 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
   r.post("/bookings/:id/force-action", route(async (req, res) => {
     const status = { complete: "completed", cancel: "cancelled" }[String(req.body?.action)];
     if (!status) return res.status(400).json({ error: "Action invalide." });
-    const rows = must(await asAdmin(req).from("bookings").update({ status }).eq("id", req.params.id).select("id, status"));
+    const rows = must(await asAdmin(req).from("bookings").update({ status }).eq("id", String(req.params.id)).select("id, status"));
     if (!rows?.length) return res.status(404).json({ error: "Réservation introuvable." });
     res.json({ success: true, status });
   }));
@@ -360,7 +360,7 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
 
   r.delete("/reviews/:id", route(async (req, res) => {
     const db = service();
-    const gone = must(await db.from("ratings").delete().eq("id", req.params.id).select("provider_id"));
+    const gone = must(await db.from("ratings").delete().eq("id", String(req.params.id)).select("provider_id"));
     if (!gone?.length) return res.status(404).json({ error: "Avis introuvable." });
     // The stats trigger only fires on INSERT, so refresh the provider's average here.
     const providerId = gone[0].provider_id;
@@ -389,15 +389,15 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
   r.post("/community-ads/:id/status", route(async (req, res) => {
     const status = req.body?.status;
     if (!["open", "closed"].includes(status)) return res.status(400).json({ error: "Statut invalide." });
-    must(await service().from("community_ads").update({ status }).eq("id", req.params.id));
+    must(await service().from("community_ads").update({ status }).eq("id", String(req.params.id)));
     res.json({ success: true });
   }));
   r.delete("/community-ads/:id", route(async (req, res) => {
-    must(await service().from("community_ads").delete().eq("id", req.params.id));
+    must(await service().from("community_ads").delete().eq("id", String(req.params.id)));
     res.json({ success: true });
   }));
   r.delete("/companies/:id", route(async (req, res) => {
-    must(await service().from("companies").delete().eq("id", req.params.id));
+    must(await service().from("companies").delete().eq("id", String(req.params.id)));
     res.json({ success: true });
   }));
 
@@ -414,7 +414,7 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
     const rows = must(await service().from("promoted_ads").update({
       status: action === "approve" ? "approved" : "rejected",
       rejection_reason: action === "reject" ? String(reason || "Non conforme aux critères.").slice(0, 300) : null,
-    }).eq("id", req.params.id).select("id"));
+    }).eq("id", String(req.params.id)).select("id"));
     if (!rows?.length) return res.status(404).json({ error: "Publicité introuvable." });
     res.json({ success: true });
   }));
@@ -546,7 +546,7 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
   }));
 
   r.post("/providers/:id/media", route(async (req, res) => {
-    const { id } = req.params;
+    const id = String(req.params.id);
     const b = req.body || {};
     const own = (v: any) => typeof v === "string" && v.startsWith(`${id}/`);
     const ownPublic = (v: any) => typeof v === "string" && v.includes(`/provider-media/${id}/`);
