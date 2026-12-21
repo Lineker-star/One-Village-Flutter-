@@ -1,0 +1,25 @@
+# Weekly dependency updates. Minor/patch npm bumps are grouped into one PR to keep the Vercel build
+# count low (the Hobby plan rate-limits builds); majors arrive one PR per package so each can be
+# tested on its own.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 5
+    groups:
+      npm-minor-and-patch:
+        update-types: [minor, patch]
+    labels: [dependencies]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      actions:
+        patterns: ["*"]
+    labels: [dependencies, ci]
