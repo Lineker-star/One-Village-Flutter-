@@ -67,6 +67,8 @@ Work through this in order when a breach is suspected. Write down every action w
 | Supabase secret key (service role) | Supabase → Project Settings → API Keys → create a new secret key, then delete the old one | Vercel env `SUPABASE_SERVICE_ROLE_KEY` (Production), redeploy |
 | Supabase JWT signing key | Supabase → Project Settings → JWT Keys → rotate, then revoke the previous key (this signs everyone out) | — |
 | Gemini API key | Google AI Studio / Google Cloud → APIs & Services → Credentials | Vercel env `GEMINI_API_KEY` |
+| AI provider keys added in the admin console (Assistant IA tab) | each provider's console: revoke and create a new key | admin console → Assistant IA → edit the key and paste the new one. Keys are stored encrypted (AES-256-GCM) with `AI_KEYS_SECRET`, or a key derived from the service-role key when that is not set: rotating that secret makes every stored AI key unreadable, so re-enter them afterwards |
+| `AI_KEYS_SECRET` | generate a new random value (32+ characters) | Vercel env, redeploy, then re-enter every AI key in the admin console |
 | VAPID private key | `npx web-push generate-vapid-keys` | Vercel `VAPID_PRIVATE_KEY` and `VITE_VAPID_PUBLIC_KEY`; existing push subscriptions stop working and users must re-enable notifications |
 | OneSignal REST key | OneSignal → Settings → Keys & IDs | Vercel `ONESIGNAL_REST_API_KEY` |
 | `CRON_SECRET` | generate a new random value | Vercel env |

@@ -779,14 +779,10 @@ export default function App() {
     setAiSearchResult(null);
     setAiSearchError("");
     try {
-      const headers: any = { "Content-Type": "application/json" };
-      if (currentUser) {
-        headers["x-user-id"] = currentUser.id;
-      }
-      const res = await fetch(`/api/ai-search${currentUser ? `?userId=${currentUser.id}` : ""}`, {
+      const res = await fetch("/api/ai-search", {
         method: "POST",
-        headers,
-        body: JSON.stringify({ query: aiSearchQuery }),
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query: aiSearchQuery, lang }),
       });
       if (res.ok) {
         const data = await res.json();

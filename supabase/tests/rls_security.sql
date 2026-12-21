@@ -98,6 +98,24 @@ BEGIN
     coalesce('error: ' || err, format('value=%s, expected %s', v, p_expected)));
 END $$;
 
+-- Runs a change, then returns one value read afterwards (the caller rolls both back).
+CREATE FUNCTION rls_test.then_value(p_change text, p_query text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE v text;
+BEGIN
+  EXECUTE p_change;
+  EXECUTE p_query INTO v;
+  RETURN v;
+END $$;
+
+-- Runs several statements in order (the caller rolls them back).
+CREATE FUNCTION rls_test.exec_all(p_sql text[]) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE q text;
+BEGIN
+  FOREACH q IN ARRAY p_sql LOOP EXECUTE q; END LOOP;
+END $$;
+
 -- Sets the JWT claims of the next requests (called as the superuser, before SET ROLE).
 CREATE FUNCTION rls_test.login(p_user uuid, p_aal text DEFAULT 'aal1') RETURNS void
 LANGUAGE sql AS $$
@@ -136,10 +154,13 @@ UPDATE public.profiles SET phone = '+237 600 00 00 01', whatsapp_number = '+2376
 
 INSERT INTO public.service_categories (name_fr, name_en, slug) VALUES ('Plomberie', 'Plumbing', 'TEST_PLUMBING');
 INSERT INTO public.service_providers (user_id, business_name, description_fr, description_en, address_text,
-  verification_status, is_verified, id_card_number, latitude, longitude)
+  verification_status, is_verified, id_card_number, latitude, longitude,
+  id_card_front_url, id_card_back_url, selfie_url, kyc_latitude, kyc_longitude, kyc_accuracy_m)
 VALUES
-  (:A, 'Alice Plomberie', 'fr', 'en', 'Bertoua', 'approved', true, 'ID-A-123', 4.58, 13.68),
-  (:P, 'Pat Services', 'fr', 'en', 'Bertoua', 'pending', false, 'ID-P-456', NULL, NULL);
+  (:A, 'Alice Plomberie', 'fr', 'en', 'Bertoua', 'approved', true, 'ID-A-123', 4.58, 13.68,
+   'aaaaaaaa-0000-4000-8000-00000000000a/id-front.jpg', NULL, NULL, NULL, NULL, NULL),
+  (:P, 'Pat Services', 'fr', 'en', 'Bertoua', 'pending', false, 'ID-P-456', NULL, NULL,
+   'aaaaaaaa-0000-4000-8000-00000000000d/id-front.jpg', 'aaaaaaaa-0000-4000-8000-00000000000d/id-back.jpg', 'aaaaaaaa-0000-4000-8000-00000000000d/selfie.jpg', 4.57, 13.68, 12);
 INSERT INTO public.provider_services (provider_id, category_id)
 SELECT u, (SELECT id FROM public.service_categories WHERE slug = 'TEST_PLUMBING') FROM unnest(ARRAY[:A, :P]::uuid[]) u;
 
@@ -175,6 +196,13 @@ INSERT INTO storage.objects (bucket_id, name) VALUES
   ('provider-media', 'aaaaaaaa-0000-4000-8000-00000000000a/avatar.jpg'),
   ('provider-media', 'aaaaaaaa-0000-4000-8000-00000000000c/avatar.jpg'),
   ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000a/id-front.jpg'),
+  ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000a/selfie.jpg'),
+  ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000d/id-front.jpg'),
+  ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000d/id-back.jpg'),
+  ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000d/selfie.jpg'),
+  ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000c/id-front.jpg'),
+  ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000c/id-back.jpg'),
+  ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000c/selfie.jpg'),
   ('provider-documents', 'aaaaaaaa-0000-4000-8000-00000000000c/cv.pdf'),
   ('provider-documents', 'aaaaaaaa-0000-4000-8000-00000000000d/cv-private.pdf'),
   ('chat-images', 'cccccccc-0000-4000-8000-000000000001/photo.jpg');
@@ -191,10 +219,10 @@ SELECT rls_test.rows('every public view runs with the caller''s rights (security
 SELECT rls_test.rows('anon can execute no function in the exposed schema',
   $q$SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname NOT LIKE 'st\_%' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
        AND has_function_privilege('anon', p.oid, 'EXECUTE')$q$, 0);
-SELECT rls_test.rows('only the two app RPCs are executable by members in the exposed schema',
+SELECT rls_test.rows('only the three app RPCs are executable by members in the exposed schema',
   $q$SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname NOT LIKE 'st\_%' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
        AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
-       AND p.proname NOT IN ('get_my_profile', 'get_provider_id_documents')$q$, 0);
+       AND p.proname NOT IN ('get_my_profile', 'get_provider_id_documents', 'get_provider_kyc')$q$, 0);
 SELECT rls_test.rows('every function pins search_path',
   $q$SELECT 1 FROM pg_proc p WHERE p.pronamespace IN ('public'::regnamespace, 'private'::regnamespace)
        AND p.proname NOT LIKE 'st\_%' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') AND p.prokind = 'f'
@@ -288,11 +316,33 @@ SELECT rls_test.denied('member: cannot set their own referrer',
   $q$UPDATE public.profiles SET referred_by = 'aaaaaaaa-0000-4000-8000-00000000000b' WHERE id = 'aaaaaaaa-0000-4000-8000-00000000000c'$q$);
 SELECT rls_test.allowed('member: can edit their own profile',
   $q$UPDATE public.profiles SET full_name = 'Carol B.' WHERE id = 'aaaaaaaa-0000-4000-8000-00000000000c'$q$);
-SELECT rls_test.value('member: a self-registered provider always starts pending',
-  $q$WITH i AS (INSERT INTO public.service_providers (user_id, business_name, description_fr, description_en, address_text, verification_status, is_verified)
-               VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'Carol', 'fr', 'en', 'Bertoua', 'approved', true)
-               RETURNING verification_status::text || '/' || is_verified::text)
-     SELECT * FROM i$q$, 'pending/false');
+SELECT rls_test.value('member: a self-registered provider always starts pending, GPS time set by the database',
+  $q$SELECT rls_test.then_value(
+      $c$INSERT INTO public.service_providers (user_id, business_name, description_fr, description_en, address_text, verification_status, is_verified,
+           id_card_number, id_card_front_url, id_card_back_url, selfie_url, kyc_latitude, kyc_longitude, kyc_accuracy_m, kyc_captured_at)
+         VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'Carol', 'fr', 'en', 'Bertoua', 'approved', true,
+           'ID-C-789', 'aaaaaaaa-0000-4000-8000-00000000000c/id-front.jpg', 'aaaaaaaa-0000-4000-8000-00000000000c/id-back.jpg', 'aaaaaaaa-0000-4000-8000-00000000000c/selfie.jpg', 4.57, 13.68, 15, '2000-01-01')$c$,
+      $c$SELECT sp.verification_status::text || '/' || sp.is_verified::text || '/' || (k.kyc_captured_at > now() - interval '1 minute')::text
+         FROM public.service_providers sp, public.get_provider_kyc(ARRAY[sp.user_id]) k
+         WHERE sp.user_id = 'aaaaaaaa-0000-4000-8000-00000000000c'$c$)$q$, 'pending/false/true');
+SELECT rls_test.denied('member: cannot register as a provider without ID card, selfie and GPS',
+  $q$INSERT INTO public.service_providers (user_id, business_name, description_fr, description_en, address_text, id_card_number, id_card_front_url)
+     VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'Carol', 'fr', 'en', 'Bertoua', 'ID-C-789', 'aaaaaaaa-0000-4000-8000-00000000000c/id-front.jpg')$q$);
+SELECT rls_test.denied('member: cannot register without a GPS location',
+  $q$INSERT INTO public.service_providers (user_id, business_name, description_fr, description_en, address_text,
+       id_card_number, id_card_front_url, id_card_back_url, selfie_url)
+     VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'Carol', 'fr', 'en', 'Bertoua', 'ID-C-789', 'aaaaaaaa-0000-4000-8000-00000000000c/id-front.jpg', 'aaaaaaaa-0000-4000-8000-00000000000c/id-back.jpg', 'aaaaaaaa-0000-4000-8000-00000000000c/selfie.jpg')$q$);
+SELECT rls_test.denied('member: cannot register with someone else''s ID documents',
+  $q$INSERT INTO public.service_providers (user_id, business_name, description_fr, description_en, address_text,
+       id_card_number, id_card_front_url, id_card_back_url, selfie_url, kyc_latitude, kyc_longitude)
+     VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'Carol', 'fr', 'en', 'Bertoua', 'ID-C-789', 'aaaaaaaa-0000-4000-8000-00000000000d/id-front.jpg', 'aaaaaaaa-0000-4000-8000-00000000000d/id-back.jpg', 'aaaaaaaa-0000-4000-8000-00000000000d/selfie.jpg', 4.57, 13.68)$q$);
+SELECT rls_test.denied('member: cannot register with files that were never uploaded',
+  $q$INSERT INTO public.service_providers (user_id, business_name, description_fr, description_en, address_text,
+       id_card_number, id_card_front_url, id_card_back_url, selfie_url, kyc_latitude, kyc_longitude)
+     VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'Carol', 'fr', 'en', 'Bertoua', 'ID-C-789', 'aaaaaaaa-0000-4000-8000-00000000000c/id-front.jpg', 'aaaaaaaa-0000-4000-8000-00000000000c/id-back.jpg', 'aaaaaaaa-0000-4000-8000-00000000000c/no-such-selfie.jpg', 4.57, 13.68)$q$);
+SELECT rls_test.denied('member: cannot read selfies or verification GPS', 'SELECT selfie_url, kyc_latitude FROM public.service_providers');
+SELECT rls_test.rows('member: get_provider_kyc returns nothing about others',
+  $q$SELECT * FROM public.get_provider_kyc(ARRAY['aaaaaaaa-0000-4000-8000-00000000000d', 'aaaaaaaa-0000-4000-8000-00000000000a']::uuid[])$q$, 0);
 SELECT rls_test.blocked('member: cannot edit someone else''s company', $q$UPDATE public.companies SET name = 'x' WHERE owner_id <> 'aaaaaaaa-0000-4000-8000-00000000000c'$q$);
 SELECT rls_test.blocked('member: cannot delete someone else''s job posting', 'DELETE FROM public.job_postings');
 SELECT rls_test.denied('member: cannot post a job under someone else''s company',
@@ -308,7 +358,7 @@ SELECT rls_test.rows('member: no access to others'' push subscriptions', 'SELECT
 SELECT rls_test.denied('member: no access to push endpoints/keys', 'SELECT 1 FROM public.push_subscriptions');
 SELECT rls_test.denied('member: no access to the audit log', 'SELECT 1 FROM public.admin_audit_log');
 SELECT rls_test.denied('member: cannot write spatial_ref_sys', $q$UPDATE public.spatial_ref_sys SET srtext = 'x'$q$);
-SELECT rls_test.rows('member storage: cannot read others'' ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 0);
+SELECT rls_test.rows('member storage: cannot read others'' ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification' AND name NOT LIKE 'aaaaaaaa-0000-4000-8000-00000000000c/%'$q$, 0);
 SELECT rls_test.rows('member storage: cannot read others'' chat photos', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'chat-images'$q$, 0);
 SELECT rls_test.rows('member storage: reads CVs of published profiles', $q$SELECT 1 FROM storage.objects WHERE name LIKE '%/cv.pdf'$q$, 1);
 SELECT rls_test.rows('member: reads professional profiles', 'SELECT 1 FROM public.professional_profiles', 1);
@@ -370,13 +420,25 @@ SELECT rls_test.allowed('provider: can edit their own listing',
   $q$UPDATE public.service_providers SET description_fr = 'Nouvelle description' WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
 SELECT rls_test.denied('provider: cannot set their own rating',
   $q$UPDATE public.service_providers SET average_rating = 5, review_count = 99 WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
+SELECT rls_test.allowed('verified provider: can add a missing selfie',
+  $q$UPDATE public.service_providers SET selfie_url = 'aaaaaaaa-0000-4000-8000-00000000000a/selfie.jpg' WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
+SELECT rls_test.denied('verified provider: cannot change their verified ID number',
+  $q$UPDATE public.service_providers SET id_card_number = 'OTHER-1' WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
+SELECT rls_test.denied('verified provider: cannot remove their ID photo',
+  $q$UPDATE public.service_providers SET id_card_front_url = NULL WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
+SELECT rls_test.value('verified provider: sees what is still missing',
+  $q$SELECT array_to_string(missing, ',') FROM public.get_provider_kyc(ARRAY['aaaaaaaa-0000-4000-8000-00000000000a']::uuid[])$q$, 'id_back,selfie,gps');
+SELECT rls_test.blocked('verified provider: cannot overwrite their verified ID photo in storage',
+  $q$UPDATE storage.objects SET name = name WHERE bucket_id = 'id-verification' AND name = 'aaaaaaaa-0000-4000-8000-00000000000a/id-front.jpg'$q$);
+SELECT rls_test.blocked('verified provider: cannot delete their verified ID photo from storage',
+  $q$DELETE FROM storage.objects WHERE bucket_id = 'id-verification' AND name = 'aaaaaaaa-0000-4000-8000-00000000000a/id-front.jpg'$q$);
 SELECT rls_test.allowed('provider: can accept a requested booking',
   $q$UPDATE public.bookings SET status = 'accepted' WHERE id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$);
 SELECT rls_test.allowed('provider: can answer a review',
   $q$UPDATE public.ratings SET response = 'Merci !' WHERE booking_id = 'bbbbbbbb-0000-4000-8000-000000000003'$q$);
 SELECT rls_test.denied('provider: cannot change the stars of a review',
   $q$UPDATE public.ratings SET stars = 5 WHERE booking_id = 'bbbbbbbb-0000-4000-8000-000000000003'$q$);
-SELECT rls_test.rows('provider: reads their own ID document', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 1);
+SELECT rls_test.rows('provider: reads their own ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 2);
 SELECT rls_test.rows('provider: get_provider_id_documents returns their own row',
   $q$SELECT * FROM public.get_provider_id_documents(ARRAY['aaaaaaaa-0000-4000-8000-00000000000a']::uuid[])$q$, 1);
 SELECT rls_test.rows('provider: sees their push subscription', 'SELECT 1 FROM public.push_subscribers', 1);
@@ -388,12 +450,22 @@ SET ROLE authenticated;
 SELECT rls_test.rows('pending provider: sees their own listing', $q$SELECT 1 FROM public.service_providers WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$, 1);
 SELECT rls_test.denied('pending provider: cannot approve themselves',
   $q$UPDATE public.service_providers SET verification_status = 'approved', is_verified = true WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$);
+SELECT rls_test.value('pending provider: verification is complete',
+  $q$SELECT cardinality(missing)::text FROM public.get_provider_kyc(ARRAY['aaaaaaaa-0000-4000-8000-00000000000d']::uuid[])$q$, '0');
+SELECT rls_test.denied('pending provider: cannot remove their selfie',
+  $q$UPDATE public.service_providers SET selfie_url = NULL WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$);
+SELECT rls_test.allowed('pending provider: can retake their selfie before review',
+  $q$UPDATE public.service_providers SET selfie_url = 'aaaaaaaa-0000-4000-8000-00000000000d/selfie.jpg', kyc_latitude = 4.571, kyc_longitude = 13.681 WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$);
+SELECT rls_test.allowed('pending provider: can still replace an ID photo before review',
+  $q$UPDATE storage.objects SET name = name WHERE bucket_id = 'id-verification' AND name = 'aaaaaaaa-0000-4000-8000-00000000000d/id-front.jpg'$q$);
 SELECT rls_test.rows('pending provider: reads their own private CV', $q$SELECT 1 FROM storage.objects WHERE name LIKE '%cv-private.pdf'$q$, 1);
 RESET ROLE;
 
 -- Admin ------------------------------------------------------------------------------------------
 SELECT rls_test.login(:ADM, 'aal1');
 SET ROLE authenticated;
+SELECT rls_test.rows('admin without 2FA: no verification records',
+  $q$SELECT * FROM public.get_provider_kyc(ARRAY['aaaaaaaa-0000-4000-8000-00000000000d']::uuid[])$q$, 0);
 SELECT rls_test.rows('admin without 2FA: no ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 0);
 SELECT rls_test.rows('admin without 2FA: no bookings', 'SELECT 1 FROM public.bookings', 0);
 SELECT rls_test.blocked('admin without 2FA: cannot approve a provider',
@@ -403,7 +475,13 @@ SELECT rls_test.login(:ADM, 'aal2');
 SET ROLE authenticated;
 SELECT rls_test.rows('admin with 2FA: sees pending providers', 'SELECT 1 FROM public.service_providers', 2);
 SELECT rls_test.rows('admin with 2FA: sees all bookings', 'SELECT 1 FROM public.bookings', 3);
-SELECT rls_test.rows('admin with 2FA: reads ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 1);
+SELECT rls_test.rows('admin with 2FA: reads ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 8);
+SELECT rls_test.rows('admin with 2FA: reads verification records through the RPC',
+  $q$SELECT * FROM public.get_provider_kyc(ARRAY['aaaaaaaa-0000-4000-8000-00000000000d', 'aaaaaaaa-0000-4000-8000-00000000000a']::uuid[])$q$, 2);
+SELECT rls_test.denied('admin with 2FA: cannot approve an incomplete verification',
+  $q$SELECT rls_test.exec_all(ARRAY[
+      $c$UPDATE public.service_providers SET selfie_url = NULL WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$c$,
+      $c$UPDATE public.service_providers SET verification_status = 'approved', is_verified = true WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$c$])$q$);
 SELECT rls_test.rows('admin with 2FA: reads ID numbers through the RPC',
   $q$SELECT * FROM public.get_provider_id_documents(ARRAY['aaaaaaaa-0000-4000-8000-00000000000d']::uuid[])$q$, 1);
 SELECT rls_test.allowed('admin with 2FA: can approve a provider',
@@ -488,6 +566,48 @@ RESET ROLE;
 SELECT rls_test.login(NULL);
 SET ROLE anon;
 SELECT rls_test.denied('audit: anon cannot read the log', 'SELECT 1 FROM public.audit_log');
+RESET ROLE;
+
+-- AI assistant configuration: server-only tables --------------------------------------------------
+SELECT rls_test.login(NULL);
+SET ROLE anon;
+SELECT rls_test.denied('ai: anon cannot read provider keys', 'SELECT 1 FROM public.ai_provider_keys');
+SELECT rls_test.denied('ai: anon cannot read settings', 'SELECT 1 FROM public.ai_settings');
+SELECT rls_test.denied('ai: anon cannot rate answers directly',
+  $q$INSERT INTO public.ai_feedback (rating) VALUES (1)$q$);
+SELECT rls_test.denied('ai: anon cannot record usage', $q$SELECT public.ai_record_call('env:gemini', 'chat', true)$q$);
+RESET ROLE;
+SELECT rls_test.login(:C);
+SET ROLE authenticated;
+SELECT rls_test.denied('ai: member cannot read provider keys', 'SELECT key_ciphertext FROM public.ai_provider_keys');
+SELECT rls_test.denied('ai: member cannot add a provider key',
+  $q$INSERT INTO public.ai_provider_keys (provider, label, model, key_ciphertext, key_hint) VALUES ('openai', 'x', 'm', repeat('a', 40), 'aaaa')$q$);
+SELECT rls_test.denied('ai: member cannot change the assistant settings', $q$UPDATE public.ai_settings SET extra_instructions = 'x'$q$);
+SELECT rls_test.denied('ai: member cannot read usage', 'SELECT 1 FROM public.ai_usage_daily');
+SELECT rls_test.denied('ai: member cannot read feedback', 'SELECT 1 FROM public.ai_feedback');
+SELECT rls_test.denied('ai: member cannot record usage', $q$SELECT public.ai_record_call('env:gemini', 'chat', true)$q$);
+RESET ROLE;
+SELECT rls_test.login(:ADM, 'aal2');
+SET ROLE authenticated;
+SELECT rls_test.denied('ai: even an admin with 2FA cannot read keys from the browser', 'SELECT key_ciphertext FROM public.ai_provider_keys');
+SELECT rls_test.denied('ai: even an admin with 2FA cannot edit settings from the browser', $q$UPDATE public.ai_settings SET enabled = false$q$);
+RESET ROLE;
+SELECT rls_test.login(NULL);
+SET ROLE service_role;
+SELECT rls_test.value('ai: the default settings row exists', 'SELECT count(*)::text FROM public.ai_settings', '1');
+SELECT rls_test.denied('ai: only one settings row', $q$INSERT INTO public.ai_settings (id) VALUES (2)$q$);
+SELECT rls_test.denied('ai: a key base URL must be https',
+  $q$INSERT INTO public.ai_provider_keys (provider, label, base_url, model, key_ciphertext, key_hint) VALUES ('openai_compatible', 'x', 'http://evil.test', 'm', repeat('a', 40), 'aaaa')$q$);
+SELECT rls_test.denied('ai: an OpenAI-compatible key needs a base URL',
+  $q$INSERT INTO public.ai_provider_keys (provider, label, model, key_ciphertext, key_hint) VALUES ('openai_compatible', 'x', 'm', repeat('a', 40), 'aaaa')$q$);
+SELECT rls_test.allowed('ai: the server can add a key',
+  $q$INSERT INTO public.ai_provider_keys (provider, label, model, key_ciphertext, key_hint) VALUES ('gemini', 'Main', 'gemini-2.5-flash', repeat('a', 40), 'aaaa')$q$);
+SELECT rls_test.value('ai: the server records usage per day and key',
+  $q$SELECT rls_test.then_value($c$SELECT public.ai_record_call('env:gemini', 'chat', true, 120); SELECT public.ai_record_call('env:gemini', 'chat', false, 80, '429')$c$,
+     $c$SELECT requests || '/' || failures || '/' || total_latency_ms FROM public.ai_usage_daily WHERE key_ref = 'env:gemini'$c$)$q$,
+  '2/1/200');
+SELECT rls_test.allowed('ai: the server can store a rating', $q$INSERT INTO public.ai_feedback (rating, feature, lang) VALUES (-1, 'chat', 'en')$q$);
+SELECT rls_test.denied('ai: a rating is +1 or -1', $q$INSERT INTO public.ai_feedback (rating) VALUES (5)$q$);
 RESET ROLE;
 
 -- Summary ----------------------------------------------------------------------------------------

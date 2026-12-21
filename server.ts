@@ -6,12 +6,15 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import express from "express";
 import path from "path";
-import { GoogleGenAI } from "@google/genai";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
 import { ServiceProvider, ServiceCategory } from "./src/types.ts";
 import { createAdminRouter, jwtClaims, mapPromotedAd, withProviderNames } from "./server/adminRoutes.ts";
 import { createClaimRouter } from "./server/claimRoutes.ts";
+import { createAiEngine, NoAiAvailable, parseJsonObject } from "./server/ai/engine.ts";
+import { createKnowledge, PromptContext } from "./server/ai/knowledge.ts";
+import { createAiAdminRouter } from "./server/ai/adminRoutes.ts";
+import type { Turn as ChatTurn } from "./server/ai/providers.ts";
 import { schemas, validateBody, imageMagicMatches } from "./server/validation.ts";
 import { scrubText } from "./src/lib/scrub.ts";
 import { CATEGORY_DETAILS, SUB_CATEGORIES, BERTOUA_NEIGHBORHOODS } from "./src/data/bertouaData.ts";
@@ -173,193 +176,27 @@ async function requireAdmin(req: express.Request, res: express.Response, next: e
   }
 }
 
+// --- AI assistant ------------------------------------------------------------------------------
+// Keys, settings and the knowledge base are managed from the admin console (Assistant IA tab); see
+// server/ai/. GEMINI_API_KEY / COARENA_API_KEY still work, tried after the console's keys.
+const aiEngine = createAiEngine(getSupabaseAdmin);
+const aiKnowledge = createKnowledge({
+  getDb: getSupabaseAdmin,
+  categoryBlock: (live) => buildCategoryContextBlock(live),
+  neighborhoods: (city) => (getNeighborhoodsForCity(city) || []).map((n: any) => n.name || n.label || n.id).filter(Boolean),
+  regionLabel,
+  regionLanguages,
+});
+// Must come before the general /api/admin router: that one writes request bodies to the audit log,
+// and an API key must never be stored in clear.
+app.use("/api/admin/ai", requireAdmin, createAiAdminRouter(getSupabaseAdmin, aiEngine, aiKnowledge));
 app.use("/api/admin", requireAdmin, createAdminRouter(getSupabaseAdmin, supabaseUrl));
 // Public: offline providers claiming the account an admin created for them.
 app.use("/api/claim", createClaimRouter(getSupabaseAdmin, supabaseUrl));
 
-// Lazy-loaded Gemini client
-let aiInstance: any = null;
-function getGeminiClient() {
-  if (!aiInstance) {
-    const apiKey = process.env.GEMINI_API_KEY;
-    if (!apiKey) {
-      console.warn("GEMINI_API_KEY is not defined. AI Guide will operate in mock mode.");
-      return null;
-    }
-    aiInstance = new GoogleGenAI({
-      apiKey: apiKey,
-      httpOptions: {
-        headers: {
-          "User-Agent": "aistudio-build",
-        },
-      },
-    });
-  }
-  return aiInstance;
-}
-
-// --- Coarena AI client (OpenAI-compatible) ---------------------------------------------
-// Coarena exposes an OpenAI-style Chat Completions API at ${COARENA_URL}/chat/completions
-// with Bearer auth. We use it as a SECOND reasoner alongside Gemini: the conversational
-// /api/chat endpoint tries Gemini first and transparently falls back to Coarena if Gemini is
-// unavailable/quota-limited, so the assistant stays online even when one provider is down.
-// Model can be overridden via COARENA_MODEL; defaults to a fast, strong general model.
-function getCoarenaConfig(): { url: string; key: string; model: string } | null {
-  const key = process.env.COARENA_API_KEY;
-  if (!key) return null;
-  const url = (process.env.COARENA_URL || "https://coarena.ai/api/v1").replace(/\/+$/, "");
-  const model = process.env.COARENA_MODEL || "gpt-6-luna";
-  return { url, key, model };
-}
-
-// Calls Coarena's OpenAI-compatible chat completions endpoint with the full message history
-// (system + prior turns) and returns the assistant's text. Throws on non-2xx so callers can
-// fall back / surface an error. Uses the global fetch available on Node 18+ / Vercel.
-async function generateWithCoarena(
-  messages: Array<{ role: string; content: string }>,
-  systemInstruction: string,
-  label: string
-): Promise<string> {
-  const cfg = getCoarenaConfig();
-  if (!cfg) throw new Error("COARENA_API_KEY is not configured");
-
-  const payload = {
-    model: cfg.model,
-    messages: [
-      { role: "system", content: systemInstruction },
-      ...messages.map((m) => ({ role: m.role, content: m.content })),
-    ],
-    temperature: 0.7,
-  };
-
-  const resp = await fetch(`${cfg.url}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${cfg.key}`,
-      "Content-Type": "application/json",
-    },
-    body: JSON.stringify(payload),
-  });
-
-  if (!resp.ok) {
-    const detail = await resp.text().catch(() => "");
-    throw new Error(`[${label}] Coarena ${resp.status}: ${detail.slice(0, 300)}`);
-  }
-  const data: any = await resp.json();
-  const text = data?.choices?.[0]?.message?.content;
-  if (!text) throw new Error(`[${label}] Coarena returned no content`);
-  return text as string;
-}
-
-// --- AI guide performance/reliability helpers (Part A) ---
-
-const GEMINI_TIMEOUT_MS = 18000;
-
-// Races a promise against a hard timeout. Doesn't actually cancel the underlying Gemini request
-// (the SDK gives us no cancellation hook), but it does guarantee the user gets a timely response
-// either way — an orphaned request that finishes late is simply ignored.
-function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const timer = setTimeout(() => {
-      const err: any = new Error(`${label} timed out after ${ms}ms`);
-      err.code = "TIMEOUT";
-      reject(err);
-    }, ms);
-    promise.then(
-      (value) => { clearTimeout(timer); resolve(value); },
-      (err) => { clearTimeout(timer); reject(err); }
-    );
-  });
-}
-
-// Gemini quota/rate-limit errors surface as HTTP 429 (sometimes wrapped, sometimes with a
-// RESOURCE_EXHAUSTED message) — detected distinctly so callers can show "too many requests" rather
-// than a generic failure, and so retry logic below skips them (retrying a quota error just burns
-// more of the same exhausted quota).
-function isQuotaError(err: any): boolean {
-  const status = err?.status ?? err?.code;
-  const message = String(err?.message || err || "");
-  return status === 429 || /\b429\b|quota|resource_exhausted/i.test(message);
-}
-
-// Wraps a Gemini generateContent call with a hard timeout and one retry after a short delay for
-// transient failures (network blips, 5xx). Quota errors and timeouts are NOT retried — a quota
-// error will just fail again immediately, and retrying a timeout would double the user's wait for
-// a request that's already slow.
-async function generateContentWithResilience(ai: any, params: any, label: string): Promise<any> {
-  try {
-    return await withTimeout(ai.models.generateContent(params), GEMINI_TIMEOUT_MS, label);
-  } catch (err: any) {
-    if (isQuotaError(err) || err?.code === "TIMEOUT") throw err;
-    console.warn(`[${label}] Gemini call failed transiently, retrying once — status: ${err?.status ?? "n/a"}, message: ${err?.message || err}`);
-    await new Promise((resolve) => setTimeout(resolve, 800));
-    return await withTimeout(ai.models.generateContent(params), GEMINI_TIMEOUT_MS, `${label} (retry)`);
-  }
-}
-
-// Part A, Item 1: only fetch/include the job-postings context block when the user's message
-// actually looks work/employment-related — kept as a simple keyword check, not a second AI call.
-function isJobRelatedQuery(text: string): boolean {
-  return /emploi|travail|job|embauch|recrut|postul|cherche du travail|cv\b|carri[eè]re|hiring|work\b|career/i.test(text);
-}
-
-// Fetches the LIVE category list straight from service_categories on every call — built-in
-// categories AND any admin-approved "Autre" suggestion (e.g. "Informatique (TIC)") — so a
-// newly-approved category is reflected in the AI's grounding immediately, with no server restart.
-// Returns [] if Supabase isn't configured or the query fails; callers fall back to the static
-// built-in ServiceCategory enum in that case (same behavior as before this existed).
-async function fetchLiveCategories(): Promise<Array<{ slug: string; nameFr: string; nameEn: string }>> {
-  const admin = getSupabaseAdmin();
-  if (!admin) return [];
-  try {
-    const { data, error } = await admin
-      .from("service_categories")
-      .select("slug, name_fr, name_en")
-      .order("name_fr", { ascending: true });
-    if (error || !data) return [];
-    return data
-      .filter((row: any) => !!row.slug)
-      .map((row: any) => ({ slug: row.slug, nameFr: row.name_fr, nameEn: row.name_en }));
-  } catch (err) {
-    console.error("Failed to fetch live service_categories for AI grounding, falling back to static list:", err);
-    return [];
-  }
-}
-
-// Fetches a live sample of real approved providers (public_provider_cards) for AI grounding, so the
-// prompt's example set includes providers that actually registered — including under a brand new
-// category — rather than only the static mock providers below. Returns [] if Supabase isn't
-// configured or the query fails; callers fall back to the mock `providers` array sample.
-async function fetchLiveProviderSample(
-  limit: number
-): Promise<Array<{ name: string; businessName?: string; category: string; neighborhoodId: string; description: string }>> {
-  const admin = getSupabaseAdmin();
-  if (!admin) return [];
-  try {
-    const city = cityStore.getStore() || "Bertoua";
-    let q = admin
-      .from("public_provider_cards")
-      .select("provider_name, business_name, description_fr, category_slugs, neighborhood_id")
-      .limit(limit);
-    if (city !== "ALL") q = q.ilike("city", city);
-    const { data, error } = await q;
-    if (error || !data) return [];
-    return data.map((row: any) => ({
-      name: row.provider_name,
-      businessName: row.business_name || undefined,
-      category: (row.category_slugs && row.category_slugs[0]) || "",
-      neighborhoodId: row.neighborhood_id,
-      description: row.description_fr || "",
-    }));
-  } catch (err) {
-    console.error("Failed to fetch live provider sample for AI grounding, falling back to mock providers:", err);
-    return [];
-  }
-}
-
 // Builds a French-language summary of the category/sub-category list so AI prompts are grounded in
 // what actually exists in the app instead of relying on Gemini's own (potentially incomplete or
-// hallucinated) idea of what's available. Prefers the live list (see fetchLiveCategories above);
+// hallucinated) idea of what's available. Prefers the live list (aiKnowledge.liveCategories);
 // falls back to the static built-in ServiceCategory enum only when Supabase isn't reachable.
 function buildCategoryContextBlock(liveCategories: Array<{ slug: string; nameFr: string; nameEn: string }>): string {
   const slugs = liveCategories.length > 0 ? liveCategories.map((c) => c.slug) : Object.values(ServiceCategory);
@@ -372,56 +209,6 @@ function buildCategoryContextBlock(liveCategories: Array<{ slug: string; nameFr:
       const subs = SUB_CATEGORIES.filter((s) => s.cat === slug).map((s) => s.labelFR.replace(/[^\p{L}\s&/()'-]/gu, "").trim());
       return `- ${slug} (${nameFr}): ${descriptionFr}${subs.length ? ` — métiers spécifiques : ${subs.join(", ")}` : ""}`;
     })
-    .join("\n");
-}
-
-// Builds a short summary of a handful of real providers for grounding. Keeps the prompt honest
-// about what's actually in the directory rather than letting the model invent plausible-sounding
-// but fictional services. Accepts either the live fetchLiveProviderSample() result or the static
-// mock `providers` array (both share these 5 fields).
-function buildProviderSampleBlock(
-  providerList: Array<{ name: string; businessName?: string; category: string; neighborhoodId: string; description: string }>
-): string {
-  return providerList
-    .slice(0, 8)
-    .map((p) => `- ${p.name}${p.businessName ? ` (${p.businessName})` : ""} — ${p.category}, ${p.neighborhoodId} : "${p.description.slice(0, 100)}"`)
-    .join("\n");
-}
-
-// Part 1, Item 3: lightweight AI guide awareness of open job postings. Deliberately simple — a
-// handful of real open postings, queried fresh on every request (same live-grounding pattern as
-// categories/providers above), with no dedicated "find me a job" task branch. Just enough so the
-// assistant can mention a real opening instead of only pointing at service categories.
-async function fetchOpenJobSample(limit: number): Promise<Array<{ title: string; employmentType: string; neighborhoodId: string | null; categorySlug: string | null }>> {
-  const admin = getSupabaseAdmin();
-  if (!admin) return [];
-  try {
-    const { data, error } = await admin
-      .from("job_postings")
-      .select("title, employment_type, neighborhood_id, service_categories ( slug )")
-      .eq("status", "open")
-      .order("created_at", { ascending: false })
-      .limit(limit);
-    if (error || !data) return [];
-    return data.map((row: any) => {
-      const category = Array.isArray(row.service_categories) ? row.service_categories[0] : row.service_categories;
-      return {
-        title: row.title,
-        employmentType: row.employment_type,
-        neighborhoodId: row.neighborhood_id,
-        categorySlug: category?.slug || null,
-      };
-    });
-  } catch (err) {
-    console.error("Failed to fetch live job sample for AI grounding:", err);
-    return [];
-  }
-}
-
-function buildJobContextBlock(jobs: Array<{ title: string; employmentType: string; neighborhoodId: string | null; categorySlug: string | null }>): string {
-  if (jobs.length === 0) return "";
-  return jobs
-    .map((j) => `- ${j.title} (${j.employmentType}${j.categorySlug ? `, ${j.categorySlug}` : ""}${j.neighborhoodId ? `, ${j.neighborhoodId}` : ""})`)
     .join("\n");
 }
 
@@ -582,10 +369,10 @@ app.post("/api/client-error", perIp("client-error", 20), validateBody(schemas.cl
   res.status(204).end();
 });
 
-app.get("/api/health", (req, res) => {
+app.get("/api/health", async (req, res) => {
   // Reports ONLY generic booleans (never provider/model names or secret values), so the
   // underlying AI infrastructure stays fully anonymous to the client.
-  const aiConfigured = !!(process.env.GEMINI_API_KEY || process.env.COARENA_API_KEY);
+  const aiConfigured = await aiEngine.status().then((st) => st.chat).catch(() => false);
   res.json({
     status: "ok",
     ai: aiConfigured,
@@ -594,127 +381,79 @@ app.get("/api/health", (req, res) => {
 });
 
 
-// Lightweight AI search box query / category matching
+// Home search box: matches a need written in plain words to a category, then lists real approved
+// providers of that category in the active city. Keyword rules answer instantly when no AI key
+// works; the AI refines the answer when one does.
 app.post("/api/ai-search", validateBody(schemas.aiSearch), async (req, res) => {
   if (aiLimited(req, "search", 40)) return res.status(429).json({ error: "Trop de recherches. Patientez une minute." });
   const { query } = req.body;
-  if (!query) {
-    return res.status(400).json({ error: "Search query is required." });
-  }
+  const en = req.body.lang === "en";
 
   const queryLower = query.toLowerCase();
   let categoryMatch = "";
-  let fallbackExplanation = "Je n'ai pas pu identifier la catégorie exacte, voici tous nos prestataires disponibles.";
+  let fallbackExplanation = en
+    ? "I couldn't pin down the exact category — here are the providers available."
+    : "Je n'ai pas pu identifier la catégorie exacte, voici les prestataires disponibles.";
+  const rule = (slug: string, fr: string, enText: string) => { categoryMatch = slug; fallbackExplanation = en ? enText : fr; };
 
-  // Rule-based classifier — covers all 8 real top-level categories (previously only 5 were
-  // handled, so queries like "mon frigo ne refroidit plus" or anything health/education/home-help
-  // related had no fallback match at all when Gemini wasn't available or disagreed).
-  if (queryLower.match(/(manioc|champ|terre|agri|labour|plante|cacao|banane|ferme|sol|cultiv|bétail|élevage|volaille)/)) {
-    categoryMatch = "AGRICULTURE";
-    fallbackExplanation = "C'est parfait ! Notre guide suggère la catégorie Agriculture pour préparer vos sols ou cultiver vos parcelles.";
-  } else if (queryLower.match(/(moto|taxi|course|livr|transport|bagage|moto-taxi|camion|déplace|colis|marchandise)/)) {
-    categoryMatch = "TRANSPORT";
-    fallbackExplanation = `En route ! Notre guide suggère la catégorie Transport & Moto-Taxi pour vos courses rapides à ${cityNow()}.`;
-  } else if (queryLower.match(/(ménage|nettoy|lessive|blanchisserie|pressing|cuisine|ordure|poubelle|déchet)/)) {
-    categoryMatch = "HOME_HELP";
-    fallbackExplanation = "Notre guide suggère la catégorie Aide à domicile & Ménage pour ce type de besoin.";
-  } else if (queryLower.match(/(bébé|enfant|garde|nounou|maman|crèche|maternelle|garderie)/)) {
-    categoryMatch = "CHILDCARE";
-    fallbackExplanation = "Sûr ! Notre guide vous propose la catégorie Garde d'enfants pour trouver des mamans de confiance.";
-  } else if (queryLower.match(/(maçon|brique|construct|ciment|maison|rénov|mur|bâtiment|fondation|électric|plomb|menuis|charpente)/)) {
-    categoryMatch = "CONSTRUCTION";
-    fallbackExplanation = "Solide ! Notre guide vous oriente vers la catégorie Bâtiment & Maçonnerie pour vos travaux d'habitation.";
-  } else if (queryLower.match(/(couture|couturi|robe|pagne|habill|mesure|tissu|uniforme|fête|chaussure|cordonn)/)) {
-    categoryMatch = "TAILORING";
-    fallbackExplanation = "Élégant ! Notre guide vous conseille la catégorie Couture & Mode pour vos besoins vestimentaires.";
-  } else if (queryLower.match(/(répétit|cours|école|examen|informatique|ordinateur|réseau|juridique|avocat|droit|contenu|photo|vidéo|communication|gadget)/)) {
-    categoryMatch = "EDUCATION";
-    fallbackExplanation = "Notre guide suggère la catégorie Soutien Scolaire (elle couvre aussi l'informatique, le contenu numérique et les conseils juridiques) pour ce besoin.";
-  } else if (queryLower.match(/(santé|soin|malade|infirmi|tisane|massage|frigo|réfrigérateur|climatisation|congélateur|téléphone|télé|télévision|dépannage|électronique)/)) {
-    categoryMatch = "HEALTH";
-    fallbackExplanation = "Notre guide suggère la catégorie Santé & Soins (elle couvre aussi la réparation de frigos, téléphones et téléviseurs) pour ce besoin.";
+  if (queryLower.match(/(manioc|champ|terre|agri|labour|plante|cacao|banane|ferme|sol|cultiv|bétail|élevage|volaille|farm|crop|field)/)) {
+    rule("AGRICULTURE", "La catégorie Agriculture convient pour préparer vos sols ou cultiver vos parcelles.", "Agriculture is the right category for preparing land or working your fields.");
+  } else if (queryLower.match(/(moto|taxi|course|livr|transport|bagage|camion|déplace|colis|marchandise|deliver|ride|truck)/)) {
+    rule("TRANSPORT", `La catégorie Transport & Moto-Taxi convient pour vos courses à ${cityNow()}.`, `Transport & Moto-Taxi fits trips and deliveries in ${cityNow()}.`);
+  } else if (queryLower.match(/(ménage|nettoy|lessive|blanchisserie|pressing|cuisine|ordure|poubelle|déchet|clean|laundry|cook)/)) {
+    rule("HOME_HELP", "La catégorie Aide à domicile & Ménage convient pour ce besoin.", "Home help & cleaning fits this need.");
+  } else if (queryLower.match(/(bébé|enfant|garde|nounou|maman|crèche|maternelle|garderie|baby|child|nanny)/)) {
+    rule("CHILDCARE", "La catégorie Garde d'enfants vous aide à trouver une personne de confiance.", "Childcare helps you find someone you can trust.");
+  } else if (queryLower.match(/(maçon|brique|construct|ciment|maison|rénov|mur|bâtiment|fondation|électric|plomb|menuis|charpente|build|plumb|electric|carpent)/)) {
+    rule("CONSTRUCTION", "La catégorie Bâtiment & Maçonnerie convient pour vos travaux.", "Construction & masonry fits building and repair work.");
+  } else if (queryLower.match(/(couture|couturi|robe|pagne|habill|mesure|tissu|uniforme|chaussure|cordonn|tailor|dress|sew|shoe)/)) {
+    rule("TAILORING", "La catégorie Couture & Mode convient pour vos besoins vestimentaires.", "Tailoring & fashion fits clothing needs.");
+  } else if (queryLower.match(/(répétit|cours|école|examen|informatique|ordinateur|réseau|juridique|avocat|droit|contenu|photo|vidéo|communication|tutor|lesson|computer|lawyer)/)) {
+    rule("EDUCATION", "La catégorie Soutien scolaire (qui couvre aussi l'informatique, le numérique et le juridique) convient.", "Education (which also covers IT, digital content and legal advice) fits this need.");
+  } else if (queryLower.match(/(santé|soin|malade|infirmi|tisane|massage|frigo|réfrigérateur|climatisation|congélateur|téléphone|télé|télévision|dépannage|électronique|health|nurse|fridge|phone)/)) {
+    rule("HEALTH", "La catégorie Santé & Soins (qui couvre aussi la réparation d'appareils) convient.", "Health & care (which also covers appliance and phone repair) fits this need.");
   }
 
-  const ai = getGeminiClient();
   let categoryResult = categoryMatch;
   let explanationResult = fallbackExplanation;
+  const cats = await aiKnowledge.liveCategories();
+  const validSlugs: string[] = cats.length > 0 ? cats.map((c) => c.slug) : Object.values(ServiceCategory);
+  try {
+    const system = `You match a user's need to ONE category of One Village, a local services platform in ${cityNow()}, Cameroon. The real categories and their trades:
+${buildCategoryContextBlock(cats)}
 
-  if (ai) {
-    try {
-      // Fetched fresh on every request (Item 6: AI guide live grounding) — a category approved
-      // moments ago, or a provider who just registered, is immediately visible here with no server
-      // restart. Falls back to the static built-in list/mock providers if Supabase isn't reachable.
-      // Part A, Item 1: capped at 5 providers (was 8) to keep the prompt lean.
-      const liveCategories = await fetchLiveCategories();
-      const liveProviderSample = await fetchLiveProviderSample(5);
-      const validCategorySlugs = liveCategories.length > 0 ? liveCategories.map((c) => c.slug) : Object.values(ServiceCategory);
-      const categoryContext = buildCategoryContextBlock(liveCategories);
-      const providerSample = buildProviderSampleBlock(liveProviderSample.length > 0 ? liveProviderSample : cityNow() === "Bertoua" ? providers : []);
-      const systemInstruction = `Tu es "Assistant One Village" à ${cityNow()}. Ton rôle est de faire correspondre la requête de l'utilisateur avec l'une des catégories RÉELLES de la plateforme, listées ci-dessous avec leurs métiers spécifiques :
-${categoryContext}
-
-Voici un échantillon de prestataires réellement inscrits sur la plateforme, pour t'aider à donner des réponses concrètes plutôt que génériques :
-${providerSample}
-
-Retourne STRICTEMENT un objet JSON avec les clés suivantes :
-- category: le mot-clé exact en majuscules parmi ${validCategorySlugs.join(", ")} qui correspond le mieux (ou "" si aucun ne correspond vraiment)
-- explanation: UNE SEULE phrase courte (pas plus de 20 mots) en français, ton amical et direct, qui dit pourquoi cette catégorie correspond (en citant le métier précis si pertinent). Si aucune catégorie ne correspond vraiment, dis-le simplement en une phrase, sans forcer une suggestion non pertinente. N'utilise aucune expression religieuse, bénédiction, ou terme comme "mon enfant" — reste professionnel et chaleureux, pas paternaliste.
-Ne mets pas de texte avant ou après le bloc de code JSON.`;
-
-      // Part A, Items 2-4: hard timeout + one retry for transient failures (not quota errors),
-      // logged server-side with status/message. ai-search already falls back gracefully to the
-      // regex-based classifier on any failure (see catch below), so this just bounds how long that
-      // fallback takes to kick in instead of risking a long hang first.
-      const response = await generateContentWithResilience(ai, {
-        model: "gemini-3.5-flash",
-        contents: `Requête de l'utilisateur : "${query}"`,
-        config: {
-          systemInstruction,
-          responseMimeType: "application/json",
-          temperature: 0.3,
-        },
-      }, "ai-search");
-
-      if (response.text) {
-        const parsed = JSON.parse(response.text.trim());
-        if (parsed.category) {
-          categoryResult = parsed.category;
-          explanationResult = parsed.explanation;
-        }
-      }
-    } catch (err: any) {
-      // Part A, Item 4: log enough to diagnose from server logs (status/code, message, which
-      // failure mode) — the user never sees this since the regex-based fallback above already
-      // covers it silently.
-      console.error(
-        `[ai-search] Gemini call failed — ${err?.code === "TIMEOUT" ? "TIMEOUT" : isQuotaError(err) ? "QUOTA/429" : "ERROR"}, status: ${err?.status ?? "n/a"}, message: ${err?.message || err}. Falling back to regex classifier.`
-      );
+Return ONLY a JSON object: {"category": "<one exact slug from: ${validSlugs.join(", ")}; or empty string if none truly fits>", "explanation": "<one short, friendly sentence (max 20 words) in ${en ? "English" : "French"} saying why, naming the specific trade when relevant>"}. Never force an unrelated category. No religious expressions.`;
+    const out = await aiEngine.run({ feature: "search", system, turns: [{ role: "user", content: query }], json: true, temperature: 0.2, maxTokens: 300, timeoutMs: 12_000 });
+    const parsed = parseJsonObject(out.text);
+    const slug = String(parsed?.category || "").trim().toUpperCase();
+    if (slug && validSlugs.includes(slug)) {
+      categoryResult = slug;
+      if (parsed?.explanation) explanationResult = String(parsed.explanation).slice(0, 240);
+    } else if (parsed && parsed.category === "" && parsed.explanation) {
+      categoryResult = "";
+      explanationResult = String(parsed.explanation).slice(0, 240);
     }
+  } catch (err: any) {
+    // The keyword rules above already gave an answer; the reason is logged by the engine.
+    if (!(err instanceof NoAiAvailable)) console.warn("[ai-search]", err?.message || err);
   }
 
-  // Filter matched providers
-  let matched = providers;
-  if (categoryResult) {
-    matched = providers.filter(p => p.category === categoryResult);
+  // Real approved providers only (the public card view: no phone numbers, no ID data).
+  let matched: any[] = [];
+  const db = getSupabaseAdmin();
+  if (db && categoryResult) {
+    const city = cityStore.getStore() || "Bertoua";
+    let q = db.from("public_provider_cards")
+      .select("provider_id, provider_name, business_name, category_slugs, neighborhood_id, city, base_price, has_fixed_pricing, rate_unit, is_verified, average_rating, review_count, banner_url")
+      .contains("category_slugs", [categoryResult])
+      .order("is_verified", { ascending: false })
+      .limit(12);
+    if (city !== "ALL") q = q.ilike("city", city);
+    const { data } = await q;
+    matched = data || [];
   }
 
-  // Apply guest protection
-  const userId = req.headers["x-user-id"] || req.query.userId;
-  const safeMatched = matched.map(p => {
-    if (userId) return p;
-    const { phone, whatsappNumber, ...safeProvider } = p;
-    return {
-      ...safeProvider,
-      phone: "[Se connecter pour déverrouiller]",
-      whatsappNumber: "[Se connecter pour déverrouiller]",
-    };
-  });
-
-  res.json({
-    category: categoryResult,
-    explanation: explanationResult,
-    providers: safeMatched,
-  });
+  res.json({ category: categoryResult, explanation: explanationResult, providers: matched });
 });
 
 
@@ -890,121 +629,12 @@ app.get("/api/cron/refresh-popularity", (req, res) => {
 // `chats` in-memory object below is kept only because the popularity/trending stats further up
 // still read `chats[p.id].length` as a proxy chat-activity signal — unrelated to this pass.
 
-// Multilingual AI Guide Endpoint
-app.post("/api/ai-guide", validateBody(schemas.aiGuide), async (req, res) => {
-  if (aiLimited(req, "guide", 20)) return res.status(429).json({ error: "Trop de demandes. Patientez une minute." });
-  const { prompt, task, targetLang } = req.body;
-  if (!prompt) {
-    return res.status(400).json({ error: "Prompt is required." });
-  }
+// --- AI assistant endpoints -----------------------------------------------------------------------
+// The client holds the transcript (localStorage) and sends it with each request; the server keeps
+// no copy. Every answer goes through aiEngine (server/ai/engine.ts), which tries the admin's keys in
+// priority order and fails over to the next one. Provider and model names never reach the client.
 
-  const ai = getGeminiClient();
-  
-  if (!ai) {
-    // Elegant fallbacks if API Key is not yet configured or fails
-    let fallbackText = "";
-    if (task === "translate") {
-      fallbackText = `[Mode Simulation - Clé API non configurée]\nTraduction de votre message en ${targetLang || "langue locale"} :\n"${prompt}" s'exprime couramment dans cette langue pour dire que vous demandez de l'aide pour un travail local à ${cityNow()}.`;
-    } else if (task === "polish") {
-      fallbackText = `[Mode Simulation - Clé API non configurée]\nVoici une description professionnelle générée :\n"Je propose mes services professionnels de qualité supérieure à ${cityNow()}. Sérieux, ponctuel et disponible immédiatement pour répondre à vos besoins. Tarif compétitif à convenir."`;
-    } else if (task === "pricing") {
-      fallbackText = `[Mode Simulation - Clé API non configurée]\nÀ ${cityNow()} et dans sa région :\n- Les petits trajets en Moto-Taxi coûtent généralement entre 200 FCFA et 500 FCFA.\n- Les services agricoles se négocient entre 3 000 FCFA et 6 000 FCFA par jour de travail.\n- Les travaux de maçonnerie/bâtiment vont de 5 000 FCFA à 8 000 FCFA par jour selon la complexité.`;
-    } else {
-      fallbackText = `Bonjour, je suis Assistant One Village. Je peux traduire vos demandes en ${regionLanguages()}, ou vous donner une idée des tarifs justes à ${cityNow()}. Que puis-je faire pour vous ?`;
-    }
-    return res.json({ text: fallbackText });
-  }
-
-  try {
-    // Fetched fresh on every request (Item 6: AI guide live grounding) — a category approved
-    // moments ago is reflected in the assistant's answers immediately, with no server restart.
-    // Falls back to the static built-in list if Supabase isn't reachable.
-    const liveCategories = await fetchLiveCategories();
-    // Part 1, Item 3: same live-grounding treatment as categories — a few real open job postings,
-    // fetched fresh every request, so the assistant can point someone looking for work at an
-    // actual opening instead of only ever discussing service categories.
-    // Part A, Item 1: only fetched (and only added to the prompt) when the message actually looks
-    // work/employment-related — was previously fetched and included on every single request
-    // regardless of topic, which meant an extra DB round-trip and ~500-700 extra prompt
-    // characters on every message, even ones with nothing to do with jobs. Also capped at 5 (was 6).
-    const jobSample = isJobRelatedQuery(prompt) ? await fetchOpenJobSample(5) : [];
-    let systemInstruction = `Tu es "Assistant One Village", l'assistant IA de la plateforme One Village à ${cityNow()} (${regionLabel("fr")}). Tu aides les habitants à trouver des services locaux fiables et les prestataires à mieux présenter leur activité.
-
-RÈGLES DE TON ET DE STYLE (à respecter strictement) :
-- Ton chaleureux, amical et professionnel — comme un assistant local compétent et sympathique. Ce n'est PAS un sage, un prédicateur ou un ancien du village.
-- N'utilise JAMAIS de formules religieuses, de bénédictions, ou d'expressions comme "mon enfant", "que la paix soit sur toi", "que Dieu te bénisse", ou tout terme d'affection excessif.
-- Réponses COURTES par défaut : 2 à 4 phrases maximum pour une question simple. Ne développe une réponse plus longue que si l'utilisateur demande explicitement plus de détails, plus d'options, ou pose une question de suivi.
-- Formatage minimal : évite le gras excessif et les longues listes à puces pour une réponse courte — c'est un chat, pas un document formel.
-- Si la catégorie demandée n'existe pas encore sur la plateforme, dis-le clairement et brièvement, puis propose au maximum UNE catégorie alternative pertinente si cela a vraiment du sens. N'ajoute pas plusieurs suggestions sans rapport juste pour paraître complet.
-
-Tu parles couramment français et anglais, et tu connais les langues locales majeures de la région : ${regionLanguages()}.
-
-Voici les catégories et métiers RÉELLEMENT disponibles sur la plateforme One Village — appuie-toi dessus pour donner des réponses concrètes et précises plutôt que des conseils génériques :
-${buildCategoryContextBlock(liveCategories)}${jobSample.length > 0 ? `
-
-Voici quelques offres d'emploi RÉELLEMENT ouvertes en ce moment sur la plateforme — si quelqu'un cherche du travail ou un emploi dans un métier précis, mentionne une offre pertinente ci-dessous plutôt que de parler uniquement des catégories de services :
-${buildJobContextBlock(jobSample)}` : ""}`;
-
-    // NOTE: task values here must match exactly what the frontend sends (see AIGuide.tsx's
-    // activeTab and AddServiceModal.tsx) — this previously checked for "write-description" and
-    // "explain-pricing", which nothing ever sent, so the "polish" and "pricing" tabs silently fell
-    // through to the generic chat instruction below and never got their specialized prompt.
-    if (task === "translate") {
-      systemInstruction += `\nTACHE : Traduis le texte de l'utilisateur de manière fidèle en langue : ${targetLang}. Donne la traduction claire, puis explique en une phrase simple comment le prononcer ou tout contexte de politesse locale utile. Pas de markdown complexe.`;
-    } else if (task === "polish") {
-      systemInstruction += `\nTACHE : Reçois les notes brutes d'un prestataire de service local qui veut lister son service sur One Village. Rédige un titre accrocheur et une description professionnelle claire et engageante (3-5 phrases maximum), rédigée à la première personne ("Je..."), mettant en valeur ses compétences. Reste concis — ce n'est pas un roman.`;
-    } else if (task === "pricing") {
-      systemInstruction += `\nTACHE : L'utilisateur demande des conseils sur les prix pratiqués à ${cityNow()} pour un type de service. Donne la fourchette de prix moyenne (en FCFA) en 2-4 phrases, avec au besoin un conseil de négociation bref. Pas de longue liste de conseils annexes.`;
-    } else {
-      systemInstruction += `\nTACHE : Réponds de manière brève et directe aux questions sur les services, la vie de quartier à ${cityNow()}, ou l'utilisation de l'application One Village. Si la question porte sur un besoin précis, indique la catégorie et le métier concernés dans la liste ci-dessus en 2-4 phrases maximum, sans énumérer d'options non demandées.`;
-    }
-
-    // Part A, Items 2-4: hard 18s timeout + one retry for transient failures (not quota errors).
-    const response = await generateContentWithResilience(ai, {
-      model: "gemini-3.5-flash",
-      contents: prompt,
-      config: {
-        systemInstruction,
-        temperature: 0.7,
-      },
-    }, "ai-guide");
-
-    res.json({ text: response.text });
-  } catch (error: any) {
-    // Part A, Item 4: always log status/code + message server-side, tagged with which failure mode
-    // (quota/timeout/other) so this is diagnosable from server logs alone, not just a generic
-    // client-side alert.
-    const failureMode = isQuotaError(error) ? "QUOTA/429" : error?.code === "TIMEOUT" ? "TIMEOUT" : "ERROR";
-    console.error(`[ai-guide] Gemini call failed — ${failureMode}, status: ${error?.status ?? "n/a"}, message: ${error?.message || error}`);
-
-    if (isQuotaError(error)) {
-      return res.status(429).json({ error: "L'assistant reçoit trop de demandes en ce moment. Réessayez dans un instant." });
-    }
-    if (error?.code === "TIMEOUT") {
-      return res.status(504).json({ error: "L'assistant met trop de temps à répondre. Réessayez dans un instant." });
-    }
-    res.status(500).json({ error: "L'appel à l'IA a échoué. Veuillez réessayer." });
-  }
-});
-
-// --- Conversational AI chat with memory + continuity ------------------------------------
-// A real, stateful chatbot endpoint. Unlike /api/ai-guide (stateless one-shot tools for the
-// translate/polish/pricing tabs), /api/chat maintains an ongoing conversation so the assistant
-// remembers prior turns ("memory and continuity like a normal chatbot").
-//
-// Memory model: the CLIENT is the only holder of the transcript (it keeps the message
-// array and localStorage), and sends the full history with each request. The server keeps no
-// copy (data minimisation: transcripts can hold personal details), which also suits Vercel's stateless
-// serverless invocations.
-//
-// Provider strategy ("working together"): Gemini is the PRIMARY reasoner. If Gemini is
-// unavailable (no key / quota / timeout / error), the endpoint transparently FALLS BACK to
-// Coarena (OpenAI-compatible), so the assistant stays online even if one provider is down. The
-// response includes `provider` so the client can show which engine answered.
-
-interface ChatTurn { role: "user" | "assistant"; content: string }
 const CHAT_MAX_TURNS = 30; // cap history sent to the model to bound tokens
-
 const CHAT_MAX_CHARS = 4000; // per message
 
 /** Well-formed user/assistant turns only, each capped, the last N kept. */
@@ -1015,228 +645,116 @@ function cleanTurns(messages: any[]): ChatTurn[] {
     .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, CHAT_MAX_CHARS) }));
 }
 
-
-// --- Knowledge integration / real-time app context --------------------------------------
-// Builds a live snapshot of the whole app ecosystem (provider directory, professional profiles,
-// neighborhoods) so the AI can give accurate, context-aware navigation guidance. The snapshot
-// is cached with a short TTL (4 min) so it stays fresh without hammering Supabase on every
-// message — new providers/changes appear within minutes. Falls back to the built-in seed
-// providers when Supabase isn't reachable, so the assistant always has *something* to work with.
-
-let knowledgeCache: { at: number; byLang: Record<string, string> } = { at: 0, byLang: {} };
-const KNOWLEDGE_TTL_MS = 4 * 60 * 1000;
-
-async function fetchProviderDirectory(): Promise<Array<{ id: string; name: string; business: string; category: string; neighborhood: string; rate: number; unit: string; verified: boolean; available: boolean; rating: number }>> {
-  const city = cityStore.getStore() || "Bertoua";
-  const admin = getSupabaseAdmin();
-  if (admin) {
-    try {
-      // public_provider_cards is the safe (no phone/ID) view used by the public directory.
-      let q = admin
-        .from("public_provider_cards")
-        .select("provider_id, provider_name, business_name, category_slugs, neighborhood_id, city, base_price, has_fixed_pricing, rate_unit, is_verified, average_rating")
-        .limit(100);
-      if (city !== "ALL") q = q.ilike("city", city);
-      const { data, error } = await q;
-      if (!error && Array.isArray(data)) {
-        return data.map((r: any) => ({
-          id: String(r.provider_id || ""),
-          name: r.provider_name || "",
-          business: r.business_name || "",
-          category: (r.category_slugs || [])[0] || "",
-          neighborhood: r.neighborhood_id ? `${r.neighborhood_id}${city === "ALL" && r.city ? ` (${r.city})` : ""}` : r.city || "",
-          rate: r.has_fixed_pricing ? Number(r.base_price) || 0 : 0,
-          unit: r.rate_unit || "",
-          verified: !!r.is_verified,
-          available: true,
-          rating: Number(r.average_rating) || 0,
-        }));
-      }
-    } catch {
-      /* fall through */
-    }
-  }
-  // No database: only the Bertoua demo seeds exist, so never present them as another city's providers.
-  if (city !== "Bertoua") return [];
-  return providers.map((p) => ({
-    id: String(p.id || ""),
-    name: p.name,
-    business: (p as any).businessName || "",
-    category: p.category,
-    neighborhood: p.neighborhoodId || "",
-    rate: p.rateFCFA || 0,
-    unit: p.rateUnit || "",
-    verified: !!p.verified,
-    available: p.available !== false,
-    rating: p.rating || 0,
-  }));
+async function aiContext(req: express.Request, lang: "fr" | "en", query?: string): Promise<PromptContext> {
+  const [state, userId] = await Promise.all([aiEngine.load(), userIdFromRequest(req)]);
+  return { lang, city: cityStore.getStore() || "Bertoua", userId, settings: state.settings, query };
 }
 
-async function getKnowledgeSnapshot(lang: "fr" | "en"): Promise<string> {
-  const now = Date.now();
-  const cacheKey = `${lang}:${cityStore.getStore() || "Bertoua"}`;
-  if (knowledgeCache.at && now - knowledgeCache.at < KNOWLEDGE_TTL_MS && knowledgeCache.byLang[cacheKey]) {
-    return knowledgeCache.byLang[cacheKey];
+/** User-facing message and status for an AI failure (never names the provider). */
+function aiFailure(err: any, lang: "fr" | "en"): { status: number; message: string } {
+  const en = lang === "en";
+  if (err instanceof NoAiAvailable && err.reason === "disabled") {
+    return { status: 503, message: en ? "The assistant is switched off for now. Please come back later." : "L'assistant est désactivé pour le moment. Revenez plus tard." };
   }
+  if (err instanceof NoAiAvailable && err.lastError?.kind === "quota") {
+    return { status: 503, message: en ? "The assistant is very busy right now. Please try again in a minute." : "L'assistant est très sollicité en ce moment. Réessayez dans une minute." };
+  }
+  if (!(err instanceof NoAiAvailable)) console.error("[ai]", err?.message || err);
+  return { status: 503, message: en ? "The assistant is temporarily unavailable. Please try again shortly." : "L'assistant est momentanément indisponible. Réessayez dans un instant." };
+}
 
-  const [directory, neighborhoods] = await Promise.all([
-    fetchProviderDirectory(),
-    Promise.resolve(getNeighborhoodsForCity(cityNow()) || []),
-  ]);
+const langOf = (v: unknown): "fr" | "en" => (v === "en" ? "en" : "fr");
 
-  const hoodBlock = neighborhoods.length
-    ? (lang === "en"
-        ? `Neighborhoods of ${cityNow()}: ${neighborhoods.map((n: any) => n.name || n.label || n.id).filter(Boolean).join(", ")}.`
-        : `Quartiers de ${cityNow()} : ${neighborhoods.map((n: any) => n.name || n.label || n.id).filter(Boolean).join(", ")}.`)
-    : "";
+// Tools in the assistant's other tabs (translate / polish / pricing) and the provider wizard.
+app.post("/api/ai-guide", validateBody(schemas.aiGuide), async (req, res) => {
+  if (aiLimited(req, "guide", 20)) return res.status(429).json({ error: "Trop de demandes. Patientez une minute." });
+  const { prompt, task, targetLang } = req.body;
+  const lang = langOf(req.body.lang);
+  const tasks: Record<string, string> = {
+    translate: `Translate the user's text faithfully into ${String(targetLang || "English").slice(0, 40)}. Give the translation first, then one short line on pronunciation or polite local usage if useful. No complex markdown.`,
+    polish: "The user is a local provider listing a service on One Village. From their rough notes, write a catchy title and a clear, professional first-person description (3–5 sentences) in the same language as their notes. Highlight skills and reliability; do not invent qualifications, prices or years of experience they did not give.",
+    pricing: `The user asks about fair prices in ${cityNow()} for a service. Give a typical range in FCFA in 2–4 sentences, using the prices of real providers in the live data when there are any (say so), otherwise say it is an estimate. Add at most one negotiation tip.`,
+  };
+  const light = task === "translate" || task === "polish";
+  try {
+    const ctx = await aiContext(req, lang, prompt);
+    const system = await aiKnowledge.systemPrompt(ctx, tasks[task || ""] || "Answer the user's question briefly and directly.", { light });
+    const out = await aiEngine.run({ feature: "guide", system, turns: [{ role: "user", content: prompt }], timeoutMs: 25_000 });
+    res.json({ text: out.text });
+  } catch (err) {
+    const f = aiFailure(err, lang);
+    res.status(f.status).json({ error: f.message });
+  }
+});
 
-  const dirLines = directory.slice(0, 60).map((p) => {
-    const status = p.available ? (lang === "en" ? "available" : "disponible") : (lang === "en" ? "busy" : "occupé");
-    const ver = p.verified ? " ✓" : "";
-    const price = p.rate ? `${p.rate} FCFA/${p.unit}` : (lang === "en" ? "price on request" : "prix à discuter");
-    return `- [id:${p.id}] ${p.name}${p.business ? ` (${p.business})` : ""} — ${p.category}, ${p.neighborhood || cityNow()}, ${price}${p.rating ? `, ${p.rating}★` : ""}, ${status}${ver}`;
+// Which AI features work right now — cheap, no model call.
+app.get("/api/ai/status", async (_req, res) => {
+  const s = await aiEngine.status().catch(() => ({ chat: false, vision: false }));
+  res.setHeader("Cache-Control", "public, max-age=60");
+  res.json({ chat: s.chat, vision: s.vision });
+});
+
+// Public assistant settings for the chat screen: name, welcome text, suggested questions.
+app.get("/api/ai/config", async (_req, res) => {
+  const { settings: s } = await aiEngine.load();
+  res.setHeader("Cache-Control", "public, max-age=60");
+  res.json({
+    enabled: s.enabled,
+    name: s.assistantName,
+    welcome: { fr: s.welcomeFr, en: s.welcomeEn },
+    suggestions: { fr: s.suggestionsFr, en: s.suggestionsEn },
   });
+});
 
-  const block = lang === "en"
-    ? `\n\nLIVE PROVIDER DIRECTORY (use real names/services/prices when recommending):\n${hoodBlock}\n${dirLines.join("\n") || "(no provider listed in this city yet)"}\n\nWhen you recommend a provider from this directory, write their name as a link in exactly this form: [Name](provider:ID) using the id shown in brackets, so the user can open their profile in one tap. Never invent an id or a provider; never show the raw id otherwise.`
-    : `\n\nANNUAIRE DES PRESTATAIRES EN DIRECT (utilise les vrais noms/services/tarifs pour recommander) :\n${hoodBlock}\n${dirLines.join("\n") || "(aucun prestataire inscrit dans cette ville pour l'instant)"}\n\nQuand tu recommandes un prestataire de cet annuaire, écris son nom sous forme de lien exactement ainsi : [Nom](provider:ID) avec l'id indiqué entre crochets, pour que l'utilisateur ouvre son profil d'un geste. N'invente jamais d'id ni de prestataire ; n'affiche jamais l'id brut autrement.`;
-
-  knowledgeCache = { at: now, byLang: { ...knowledgeCache.byLang, [cacheKey]: block } };
-  return block;
-}
-
-// Builds the shared persona/grounding system instruction for the conversational assistant.
-async function buildChatSystemInstruction(lang: "fr" | "en"): Promise<string> {
-  const liveCategories = await fetchLiveCategories();
-  const intro = lang === "en"
-    ? `You are "One Village Assistant", the friendly local AI helper for the One Village platform in ${cityNow()} (${regionLabel("en")}). You help residents find reliable local services and help providers present their work. You are warm, concise and professional — NOT a preacher or elder. Never use religious blessings or terms like "my child". Keep simple answers to 2-4 sentences; go longer only if the user asks for detail. You remember the conversation so far and answer follow-up questions naturally (e.g. "yes, she's available" or "that would cost around 3000 FCFA"). You speak French and English fluently and know the main local languages of the region: ${regionLanguages()}. If no provider in the directory matches, say so honestly and suggest posting a request on the community board. You also have a live directory of ALL providers on the platform — use real names, services, neighborhoods and prices when recommending someone.`
-    : `Tu es "Assistant One Village", l'assistant IA local et sympathique de la plateforme One Village à ${cityNow()} (${regionLabel("fr")}). Tu aides les habitants à trouver des services locaux fiables et les prestataires à mieux présenter leur activité. Ton chaleureux, amical et professionnel — ce n'est PAS un sage, un prédicateur ou un ancien du village. N'utilise JAMAIS de formules religieuses, de bénédictions, ou d'expressions comme "mon enfant". Réponses COURTES par défaut : 2 à 4 phrases pour une question simple. Tu te SOUVIENS de la conversation et réponds naturellement aux questions de suivi (ex. "oui, elle est disponible", "ça coûterait environ 3000 FCFA"). Tu parles couramment français et anglais, et tu connais les langues locales majeures de la région : ${regionLanguages()}. Tu disposes aussi d'un annuaire EN DIRECT de TOUS les prestataires de la plateforme — utilise les vrais noms, services, quartiers et tarifs pour recommander quelqu'un de précis.`;
-
-  const knowledge = await getKnowledgeSnapshot(lang);
-
-  return `${intro}\n\nVoici les catégories et métiers RÉELLEMENT disponibles sur One Village — appuie-toi dessus pour des réponses concrètes :\n${buildCategoryContextBlock(liveCategories)}\n${knowledge}`;
-}
-
-// Which AI features are configured — a cheap check for the client (no model call).
-app.get("/api/ai/status", (_req, res) => {
-  const chat = !!getGeminiClient() || !!getCoarenaConfig();
-  res.setHeader("Cache-Control", "public, max-age=300");
-  res.json({ chat, vision: chat });
+// Thumbs up / down on an answer. Stores the rating and an optional comment, never the conversation.
+app.post("/api/ai/feedback", perIp("ai-feedback", 30), validateBody(schemas.aiFeedback), async (req, res) => {
+  const db = getSupabaseAdmin();
+  if (!db) return res.status(204).end();
+  const userId = await userIdFromRequest(req);
+  const { error } = await db.from("ai_feedback").insert({
+    user_id: userId,
+    rating: req.body.rating,
+    feature: req.body.feature || "chat",
+    lang: langOf(req.body.lang),
+    comment: req.body.comment ? scrubText(req.body.comment).slice(0, 500) : null,
+  });
+  if (error) console.warn("[ai-feedback]", error.message);
+  res.status(204).end();
 });
 
 app.post("/api/chat", validateBody(schemas.chat), async (req, res) => {
   if (aiLimited(req, "chat", 20)) return res.status(429).json({ error: "Vous envoyez beaucoup de messages. Patientez une minute." });
-  const { sessionId, messages, lang } = req.body || {};
-  if (!Array.isArray(messages) || messages.length === 0) {
-    return res.status(400).json({ error: "messages is required and must be a non-empty array." });
-  }
-  // Keep only well-formed user/assistant turns, cap to the last N to bound tokens.
-  const turns: ChatTurn[] = cleanTurns(messages);
-
+  const { sessionId, messages } = req.body;
+  const lang = langOf(req.body.lang);
+  const turns = cleanTurns(messages);
   if (turns.length === 0 || turns[turns.length - 1].role !== "user") {
     return res.status(400).json({ error: "The last message must be from the user." });
   }
-
-  const sid = (sessionId || "").toString().slice(0, 64) || `sess_${Date.now()}`;
-  const effectiveLang: "fr" | "en" = lang === "en" ? "en" : "fr";
-
-
-  const lastUser = turns[turns.length - 1].content;
-  const jobSample = isJobRelatedQuery(lastUser) ? await fetchOpenJobSample(5) : [];
-
-  let systemInstruction: string;
+  const sid = String(sessionId || "").slice(0, 64) || `sess_${Date.now()}`;
   try {
-    systemInstruction = await buildChatSystemInstruction(effectiveLang);
-  } catch {
-    systemInstruction = `Tu es "Assistant One Village", l'assistant IA de ${cityNow()}. Réponds brièvement et avec bienveillance.`;
+    const ctx = await aiContext(req, lang, turns[turns.length - 1].content);
+    const system = await aiKnowledge.systemPrompt(ctx);
+    const out = await aiEngine.run({ feature: "chat", system, turns });
+    res.json({ reply: out.text, conversationId: sid });
+  } catch (err) {
+    const f = aiFailure(err, lang);
+    res.status(f.status).json({ error: f.message, conversationId: sid });
   }
-  if (jobSample.length > 0) {
-    systemInstruction += `\n\nVoici quelques offres d'emploi RÉELLEMENT ouvertes en ce moment — si l'utilisateur cherche du travail, mentionne une offre pertinente :\n${buildJobContextBlock(jobSample)}`;
-  }
-
-  // --- PRIMARY: Gemini (multi-turn) ---
-  const gemini = getGeminiClient();
-  let geminiError = "";
-  if (gemini) {
-    // Try a chain of models so a single overloaded/unavailable model (503 "high demand") doesn't
-    // force a fallback to Coarena. Override with GEMINI_MODELS (comma-separated). Each model gets
-    // the same resilience wrapper; the first success wins.
-    const geminiModels = (process.env.GEMINI_MODELS || "gemini-3.5-flash,gemini-2.5-flash,gemini-2.0-flash")
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    const contents = turns.map((m) => ({
-      role: m.role === "assistant" ? "model" : "user",
-      parts: [{ text: m.content }],
-    }));
-    for (const model of geminiModels) {
-      try {
-        const response = await generateContentWithResilience(gemini, {
-          model,
-          contents,
-          config: { systemInstruction, temperature: 0.7 },
-        }, `chat:${model}`);
-        if (response.text) {
-          return res.json({ reply: response.text, conversationId: sid });
-        }
-        geminiError = `${model}: empty response`;
-      } catch (err: any) {
-        const mode = isQuotaError(err) ? "QUOTA/429" : err?.code === "TIMEOUT" ? "TIMEOUT" : "ERROR";
-        // Internal-only reason (logged server-side, never sent to the client) so provider/model
-        // names stay anonymous to users.
-        geminiError = `${model} ${mode}: ${String(err?.status ?? "")} ${String(err?.message || err).slice(0, 160)}`;
-        console.warn(`[chat] Primary model ${model} failed — ${geminiError}.`);
-        // Only try the next model for transient/capacity errors; a hard auth error (401/403) won't
-        // be fixed by switching models, so stop early and fall back.
-        if (err?.status === 401 || err?.status === 403) break;
-        continue;
-      }
-    }
-  } else {
-    geminiError = "primary key not set";
-    console.warn("[chat] Primary AI key not set; using fallback directly.");
-  }
-
-  // --- FALLBACK (secondary provider, anonymous to the client) ---
-  if (getCoarenaConfig()) {
-    try {
-      const reply = await generateWithCoarena(turns, systemInstruction, "chat");
-      return res.json({ reply, conversationId: sid });
-    } catch (err: any) {
-      console.error(`[chat] Fallback provider failed — ${err?.message || err}`);
-      return res.status(502).json({ error: "Le service est momentanément indisponible.", conversationId: sid });
-    }
-  }
-
-  // --- Both providers unavailable: generic offline message (client keeps its UI usable) ---
-  const offline = effectiveLang === "en"
-    ? "I'm temporarily offline right now. Please try again in a moment."
-    : "Je suis temporairement hors ligne. Réessayez dans un instant.";
-  return res.status(503).json({ error: offline, conversationId: sid });
 });
 
-// --- Streaming chat (SSE) for real-time, low-latency responses ---------------------------
-// Same contract as /api/chat but streams tokens as Server-Sent Events so the UI can render the
-// answer progressively instead of waiting for the full reply. Event types:
-//   data: {"delta":"..."}                 -> append this text
-//   data: {"done":true,"provider":..}     -> stream complete
-//   data: {"error":"..."}                 -> unrecoverable error
-// Gemini streams natively; if Gemini is unavailable we fall back to Coarena (streamed if
-// possible, otherwise sent as a single delta). A non-streaming client can still call /api/chat.
-
+// Same contract as /api/chat, streamed as Server-Sent Events:
+//   data: {"delta":"..."}  -> append this text
+//   data: {"done":true}    -> complete
+//   data: {"error":"..."}  -> failed before any text
 app.post("/api/chat/stream", validateBody(schemas.chat), async (req, res) => {
   if (aiLimited(req, "chat", 20)) return res.status(429).json({ error: "Vous envoyez beaucoup de messages. Patientez une minute." });
-  const { sessionId, messages, lang } = req.body || {};
-  if (!Array.isArray(messages) || messages.length === 0) {
-    return res.status(400).json({ error: "messages is required and must be a non-empty array." });
-  }
-  const turns: ChatTurn[] = cleanTurns(messages);
+  const { sessionId, messages } = req.body;
+  const lang = langOf(req.body.lang);
+  const turns = cleanTurns(messages);
   if (turns.length === 0 || turns[turns.length - 1].role !== "user") {
     return res.status(400).json({ error: "The last message must be from the user." });
   }
-
-  const sid = (sessionId || "").toString().slice(0, 64) || `sess_${Date.now()}`;
-  const effectiveLang: "fr" | "en" = lang === "en" ? "en" : "fr";
+  const sid = String(sessionId || "").slice(0, 64) || `sess_${Date.now()}`;
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -1245,179 +763,68 @@ app.post("/api/chat/stream", validateBody(schemas.chat), async (req, res) => {
   (res as any).flushHeaders?.();
 
   // Stop generating (and spending quota) as soon as the reader leaves or presses Stop.
+  const controller = new AbortController();
   let closed = false;
-  res.on("close", () => { closed = true; });
+  res.on("close", () => { closed = true; controller.abort(); });
+  let sent = false;
   const send = (obj: any) => { if (!closed) res.write(`data: ${JSON.stringify(obj)}\n\n`); };
 
-  // Build the system instruction (same grounding as /api/chat).
-  let systemInstruction: string;
   try {
-    systemInstruction = await buildChatSystemInstruction(effectiveLang);
-  } catch {
-    systemInstruction = `Tu es "Assistant One Village", l'assistant IA de ${cityNow()}. Réponds brièvement.`;
-  }
-  const lastUser = turns[turns.length - 1].content;
-  if (isJobRelatedQuery(lastUser)) {
-    const jobSample = await fetchOpenJobSample(5);
-    if (jobSample.length > 0) systemInstruction += `\n\nOffres d'emploi ouvertes :\n${buildJobContextBlock(jobSample)}`;
-  }
-
-  const contents = turns.map((m) => ({ role: m.role === "assistant" ? "model" : "user", parts: [{ text: m.content }] }));
-
-  // --- Try Gemini streaming across the model chain ---
-  const gemini = getGeminiClient();
-  if (gemini) {
-    const geminiModels = (process.env.GEMINI_MODELS || "gemini-3.5-flash,gemini-2.5-flash,gemini-2.0-flash")
-      .split(",").map((s) => s.trim()).filter(Boolean);
-    for (const model of geminiModels) {
-      let emitted = false;
-      try {
-        const streamResp = await gemini.models.generateContentStream({
-          model,
-          contents,
-          config: { systemInstruction, temperature: 0.7 },
-        });
-        for await (const chunk of streamResp) {
-          if (closed) return res.end();
-          const t = (chunk as any)?.text;
-          if (t) { send({ delta: t }); emitted = true; }
-        }
-        if (emitted) {
-          send({ done: true, conversationId: sid });
-          return res.end();
-        }
-      } catch (err: any) {
-        if (emitted) {
-          // Already streamed part of this model's answer — finish gracefully rather than
-          // restarting mid-message (which would duplicate text).
-          send({ done: true, conversationId: sid });
-          return res.end();
-        }
-        console.warn(`[chat/stream] Primary model ${model} failed before first token — ${err?.status ?? ""} ${String(err?.message || err).slice(0, 140)}`);
-        if (err?.status === 401 || err?.status === 403) break;
-        continue;
-      }
+    const ctx = await aiContext(req, lang, turns[turns.length - 1].content);
+    const system = await aiKnowledge.systemPrompt(ctx);
+    const out = await aiEngine.run({
+      feature: "stream",
+      system,
+      turns,
+      signal: controller.signal,
+      onDelta: (d) => { sent = true; send({ delta: d }); },
+    });
+    if (!sent && out.text) send({ delta: out.text });
+    send({ done: true, conversationId: sid });
+  } catch (err) {
+    if (!closed) {
+      if (sent) send({ done: true, conversationId: sid });
+      else send({ error: aiFailure(err, lang).message });
     }
   }
-
-  // --- Fallback (secondary provider, streamed if possible, anonymous to the client) ---
-  if (getCoarenaConfig()) {
-    try {
-      const reply = await generateWithCoarena(turns, systemInstruction, "chat/stream");
-      send({ delta: reply });
-      send({ done: true, conversationId: sid });
-      return res.end();
-    } catch (err: any) {
-      console.error(`[chat/stream] Fallback provider failed — ${err?.message || err}`);
-    }
-  }
-
-  const offline = effectiveLang === "en" ? "I'm temporarily offline. Try again shortly." : "Je suis temporairement hors ligne. Réessayez sous peu.";
-  send({ error: offline });
   res.end();
 });
 
-// --- Vision: image recognition via Gemini (multimodal) ------------------------------------
-// Accepts a base64 image + prompt and asks Gemini to describe/analyze it in the context of
-// One Village (e.g. "identify this object", "what service does this relate to", "read this
-// handwritten note"). Used by the AI Guide's new image-attach button. Falls back to a helpful
-// text response if Gemini isn't configured.
+// Photo analysis: describe the photo and, when it shows a need, point to the right trade and
+// real providers.
 app.post("/api/ai-vision", validateBody(schemas.aiVision), async (req, res) => {
   if (aiLimited(req, "vision", 8)) return res.status(429).json({ error: "Trop d'images analysées. Patientez une minute." });
-  const { imageBase64, mimeType, prompt, lang } = req.body || {};
-  if (!imageBase64 || typeof imageBase64 !== "string") {
-    return res.status(400).json({ error: "imageBase64 is required." });
-  }
-  if (!/^image\/(jpeg|png|webp|gif|heic|heif)$/.test(String(mimeType || "image/jpeg"))) {
-    return res.status(400).json({ error: "Unsupported image type." });
-  }
+  const { imageBase64, mimeType, prompt } = req.body;
+  const lang = langOf(req.body.lang);
+  const data = String(imageBase64).replace(/^data:[^,]*,/, "");
   // The label is client-supplied: check the bytes really are an image before paying for a model call.
-  if (!imageMagicMatches(String(imageBase64).replace(/^data:[^,]*,/, ""))) {
-    return res.status(400).json({ error: "Unsupported image type." });
-  }
-  const ai = getGeminiClient();
-  const effectiveLang: "fr" | "en" = lang === "en" ? "en" : "fr";
-  const instruction = (prompt && String(prompt).trim())
+  if (!imageMagicMatches(data)) return res.status(400).json({ error: "Unsupported image type." });
+  const question = prompt && String(prompt).trim()
     ? String(prompt).slice(0, 1000)
-    : (effectiveLang === "en"
-        ? "Describe this image and, if relevant, suggest which One Village service (plumbing, electrical, tailoring, agriculture, transport, childcare, etc.) it relates to. Be concise."
-        : "Décris cette image et, si pertinent, indique à quel service One Village (plomberie, électricité, couture, agriculture, transport, garde d'enfants, etc.) elle se rapporte. Sois concis.");
-
-  // Either provider can read images: only give up when neither is configured.
-  if (!ai && !getCoarenaConfig()) {
-    return res.status(503).json({ error: effectiveLang === "en" ? "Vision is not configured." : "La reconnaissance d'image n'est pas configurée." });
+    : (lang === "en" ? "What is in this photo, and which One Village service could help?" : "Qu'y a-t-il sur cette photo, et quel service One Village peut aider ?");
+  try {
+    const ctx = await aiContext(req, lang, question);
+    const system = await aiKnowledge.systemPrompt(ctx,
+      "The user attached a photo. Describe what matters in it briefly. If it shows a problem or a need (something broken, a repair, a crop, a garment, building work, a document to read…), name the One Village category and trade that fits and recommend up to 3 matching providers from the live data with their links. Read any text in the image if asked. Do not identify real people from their faces.");
+    const out = await aiEngine.run({
+      feature: "vision",
+      system,
+      turns: [{ role: "user", content: question }],
+      image: { mimeType: mimeType || "image/jpeg", data },
+      timeoutMs: 40_000,
+    });
+    res.json({ text: out.text });
+  } catch (err) {
+    const f = aiFailure(err, lang);
+    res.status(f.status).json({ error: f.message });
   }
-
-  const models = ai
-    ? (process.env.GEMINI_MODELS || "gemini-3.5-flash,gemini-2.5-flash,gemini-2.0-flash").split(",").map((s) => s.trim()).filter(Boolean)
-    : [];
-
-  const contents = [{
-    role: "user",
-    parts: [
-      { inlineData: { mimeType: mimeType || "image/jpeg", data: imageBase64.replace(/^data:[^;]+;base64,/, "") } },
-      { text: instruction },
-    ],
-  }];
-  const systemInstruction = effectiveLang === "en"
-    ? `You are "One Village Assistant" in ${cityNow()}, Cameroon. Analyze the image helpfully and briefly.`
-    : `Tu es "Assistant One Village" à ${cityNow()}. Analyse l'image de façon utile et brève.`;
-
-  for (const model of models) {
-    try {
-      const response = await generateContentWithResilience(ai!, {
-        model,
-        contents,
-        config: { systemInstruction, temperature: 0.5 },
-      }, `vision:${model}`);
-      if (response.text) {
-        return res.json({ text: response.text });
-      }
-    } catch (err: any) {
-      const mode = isQuotaError(err) ? "QUOTA/429" : err?.code === "TIMEOUT" ? "TIMEOUT" : "ERROR";
-      console.warn(`[ai-vision] Primary model ${model} failed — ${mode}: ${String(err?.message || err).slice(0, 140)}`);
-      if (err?.status === 401 || err?.status === 403) break;
-      continue;
-    }
-  }
-
-  // Fallback: Coarena vision-capable model (OpenAI-style image_url content).
-  const coarena = getCoarenaConfig();
-  if (coarena) {
-    try {
-      const dataUrl = `data:${mimeType || "image/jpeg"};base64,${imageBase64.replace(/^data:[^;]+;base64,/, "")}`;
-      const resp = await fetch(`${coarena.url}/chat/completions`, {
-        method: "POST",
-        headers: { Authorization: `Bearer ${coarena.key}`, "Content-Type": "application/json" },
-        body: JSON.stringify({
-          model: coarena.model,
-          messages: [
-            { role: "system", content: systemInstruction },
-            { role: "user", content: [
-              { type: "text", text: instruction },
-              { type: "image_url", image_url: { url: dataUrl } },
-            ] },
-          ],
-          temperature: 0.5,
-        }),
-      });
-      if (resp.ok) {
-        const data: any = await resp.json();
-        const text = data?.choices?.[0]?.message?.content;
-        if (text) return res.json({ text });
-      }
-    } catch (err: any) {
-      console.error(`[ai-vision] Fallback failed — ${err?.message || err}`);
-    }
-  }
-
-  return res.status(502).json({ error: effectiveLang === "en" ? "Image analysis failed." : "L'analyse de l'image a échoué." });
 });
 
 // Kept for older clients: transcripts are never stored server-side, so there is nothing to clear.
 app.post("/api/chat/reset", (_req, res) => {
   res.json({ ok: true });
 });
+
 
 // --- Web Push (VAPID) --------------------------------------------------------------------------
 // Device subscriptions live in public.push_subscriptions (RLS on, no policies — service role only).
