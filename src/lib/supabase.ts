@@ -1,6 +1,8 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { getWritableCity } from "./city.ts";
 import { safeExternalUrl, safeLinkList } from "./safeUrl.ts";
+import { checkUpload } from "./uploadCheck.ts";
+import { randomId } from "./localData.ts";
 import { UserProfile, ServiceProvider, ServiceCategory, RealBooking, RealBookingStatus, RealPaymentMethod, ChatMessage, Review } from "../types.ts";
 
 // An empty website is fine; anything else must be a real http(s) address (never javascript:).
@@ -1268,7 +1270,9 @@ export const supabaseService = {
     file: File,
     filename: string
   ): Promise<string> {
-    const isImage = file.type.startsWith("image/");
+    // The bytes, not the file name, decide the type; public avatars/banners must be images.
+    const checked = await checkUpload(file, bucket === "provider-media" ? "image" : "image-or-pdf");
+    const isImage = checked.type.startsWith("image/");
     if (!supabaseClient) {
       return isImage ? mockSupabase.compressAndUpload(file, bucket) : `${userId}/${filename}`;
     }
@@ -1282,7 +1286,7 @@ export const supabaseService = {
     }
 
     const { error } = await supabaseClient.storage.from(bucket).upload(path, blob, {
-      contentType: file.type || "application/octet-stream",
+      contentType: isImage ? blob.type || checked.type : checked.type,
       upsert: true,
     });
     if (error) throw error;
@@ -3060,11 +3064,11 @@ export const supabaseService = {
   // (20261221020000_private_chat_images.sql).
   async uploadChatImage(chatId: string, senderId: string, file: File | Blob): Promise<string> {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
-    const ext = file.type === "image/jpeg" ? "jpg" : ((file as File).name?.split(".").pop()?.toLowerCase() || "jpg");
-    const path = `${chatId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const { type, ext } = await checkUpload(file, "image");
+    const path = `${chatId}/${Date.now()}-${randomId("")}.${ext}`;
     const { error } = await supabaseClient.storage
       .from("chat-images")
-      .upload(path, file, { contentType: file.type, upsert: false });
+      .upload(path, file, { contentType: type, upsert: false });
     if (error) throw error;
     return path;
   },
