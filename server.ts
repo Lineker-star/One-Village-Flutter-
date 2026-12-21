@@ -14,6 +14,7 @@ import { createClaimRouter } from "./server/claimRoutes.ts";
 import { createAiEngine, NoAiAvailable, parseJsonObject } from "./server/ai/engine.ts";
 import { createKnowledge, PromptContext } from "./server/ai/knowledge.ts";
 import { createAiAdminRouter } from "./server/ai/adminRoutes.ts";
+import { createKycReminderRouter } from "./server/kycReminders.ts";
 import type { Turn as ChatTurn } from "./server/ai/providers.ts";
 import { schemas, validateBody, imageMagicMatches } from "./server/validation.ts";
 import { scrubText } from "./src/lib/scrub.ts";
@@ -190,6 +191,12 @@ const aiKnowledge = createKnowledge({
 // Must come before the general /api/admin router: that one writes request bodies to the audit log,
 // and an API key must never be stored in clear.
 app.use("/api/admin/ai", requireAdmin, createAiAdminRouter(getSupabaseAdmin, aiEngine, aiKnowledge));
+// Identity-verification reminders to providers (inbox + push + e-mail).
+app.use("/api/admin/kyc-reminders", requireAdmin, createKycReminderRouter(
+  getSupabaseAdmin,
+  (userId, payload) => sendPushToUser(userId, payload),
+  () => process.env.PUBLIC_SITE_URL || "https://www.onevillage.site",
+));
 app.use("/api/admin", requireAdmin, createAdminRouter(getSupabaseAdmin, supabaseUrl));
 // Public: offline providers claiming the account an admin created for them.
 app.use("/api/claim", createClaimRouter(getSupabaseAdmin, supabaseUrl));
