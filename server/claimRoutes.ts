@@ -39,7 +39,21 @@ export function issueClaimToken(): { token: string; claim: { hash: string; expir
   return { token, claim: { hash: sha256(token), expires_at } };
 }
 
-export const isVerifier = (u: Pick<User, "user_metadata"> | null | undefined) => !!(u?.user_metadata as any)?.claim_verifier_for;
+// A verifier is a throwaway account created only to prove an e-mail address. The marker lives in
+// app_metadata, which only the server can write: user_metadata is editable by the account itself,
+// so it must never decide anything (hiding an account from the admin list, or getting it deleted).
+// Verifiers started before this change carry the marker in user_metadata only; such an account is
+// still treated as a verifier while it has never been signed in to nor confirmed, which no real
+// member account can be (setting user_metadata needs a session).
+type VerifierCandidate = Pick<User, "app_metadata" | "user_metadata"> & Partial<Pick<User, "last_sign_in_at" | "email_confirmed_at">>;
+export function verifierFor(u: VerifierCandidate | null | undefined): string | null {
+  const server = (u?.app_metadata as any)?.claim_verifier_for;
+  if (typeof server === "string" && server) return server;
+  const legacy = (u?.user_metadata as any)?.claim_verifier_for;
+  if (typeof legacy === "string" && legacy && !u?.last_sign_in_at && !u?.email_confirmed_at) return legacy;
+  return null;
+}
+export const isVerifier = (u: VerifierCandidate | null | undefined) => verifierFor(u) !== null;
 
 async function allUsers(db: SupabaseClient): Promise<User[]> {
   const out: User[] = [];
@@ -165,7 +179,7 @@ export function createClaimRouter(getAdmin: () => SupabaseClient | null, supabas
 
     const users = await allUsers(c.db);
     const owner = users.find((u) => (u.email || "").toLowerCase() === email);
-    if (owner && owner.id !== c.user.id && (owner.user_metadata as any)?.claim_verifier_for !== c.user.id) {
+    if (owner && owner.id !== c.user.id && verifierFor(owner) !== c.user.id) {
       return fail(res, 409, "Cette adresse e-mail est déjà utilisée par un autre compte.");
     }
     // Start clean: drop this account's previous verifier and any leftover for the same address.
@@ -187,6 +201,12 @@ export function createClaimRouter(getAdmin: () => SupabaseClient | null, supabas
       // The project confirms addresses automatically: no email went out, so ownership can't be proven.
       await c.db.auth.admin.deleteUser(data.user.id).catch(() => {});
       return fail(res, 503, "La confirmation par e-mail n'est pas activée sur ce service. Contactez l'équipe One Village.");
+    }
+    // Server-side marker (see verifierFor): the sign-up above can only write user_metadata.
+    const { error: markError } = await c.db.auth.admin.updateUserById(data.user.id, { app_metadata: { claim_verifier_for: c.user.id } });
+    if (markError) {
+      await c.db.auth.admin.deleteUser(data.user.id).catch(() => {});
+      throw markError;
     }
     const next: Pending = { email, verifier_id: data.user.id, sent_at: new Date().toISOString(), attempts: 0 };
     const { error: saveError } = await saveClaim(c.db, c.user.id, { ...c.claim, pending: next });
