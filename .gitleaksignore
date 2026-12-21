@@ -1,0 +1,4 @@
+# Known, reviewed findings (2026-12-21): both are the Supabase project URL / publishable (anon) key,
+# which ship in the client bundle by design. Not secrets; nothing to rotate.
+75705e49c777b2195d31d8096e89c585e7769fe8:.env.example:generic-api-key:4
+e307c732869675ef49911324d8914e9bc110a141:.env.local:generic-api-key:5
