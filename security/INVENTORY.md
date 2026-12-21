@@ -365,6 +365,11 @@ also run in CI by `.github/workflows/db-tests.yml`; locally: `npm run test:rls`)
 - **For later migrations:** the helpers are now `private.is_admin()`, `private.is_regular_member()`, etc.,
   and new functions are not executable by `anon` unless granted explicitly.
 
+## 12. Phases 8–10
+
+See `security/SECURITY_REPORT.md`: CI/CD hardening, the security audit log, client error reporting,
+`SECURITY.md`, the consolidated findings table and the manual-actions checklist.
+
 ## Manual actions
 
 Do these in this order. The client changes for findings 2 and 3 fall back gracefully if they reach
@@ -376,8 +381,10 @@ production first; finding 1's admin ID view does not, so apply the migrations be
 - [x] **Phases 2–4:** `20261221040000` applied on production and `security/hardening-2026-12-21` merged (PR #2).
 - [x] **gitleaks in CI:** `.github/workflows/gitleaks.yml` (PR #9).
 - [x] **Phases 5–7:** `20261221050000` applied on production and PR #17 merged.
-- [ ] **Apply `20261221060000_members_only_profiles.sql` on production** (members-only profiles, CVs and
-      company pages), then merge `security/hardening-public-content-2026-12-21`.
+- [x] **Members-only content:** `20261221060000` applied on production and PR #18 merged.
+- [ ] **Phases 8–10:** apply `20261221070000_security_audit_log.sql`, then merge
+      `security/hardening-phase8-10-2026-12-21`. The full checklist from here on is in
+      `security/SECURITY_REPORT.md` section 4, which replaces this list.
 - [ ] **Auth alerts:** Supabase → Account → Access Tokens → *Generate new token* (for example "auth-alerts");
       GitHub → repository → Settings → Secrets and variables → Actions → *New repository secret* named
       `SUPABASE_ACCESS_TOKEN` with that value (or in a terminal: `gh secret set SUPABASE_ACCESS_TOKEN` and
@@ -426,4 +433,4 @@ production first; finding 1's admin ID view does not, so apply the migrations be
       Upstash Redis (Vercel Marketplace) and give me the env var names; I'll wire it in.
 - [ ] Earlier pending items still apply: `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`, run
       `scripts/setup-admin.mjs` with a new password, optional SMTP.
-- [ ] Keep this file off the public repository until the migrations are live.
+- [x] Keep this file off the public repository until the migrations are live (all live since 2026-12-21).
