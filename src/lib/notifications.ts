@@ -182,7 +182,8 @@ export async function disablePushForDevice(): Promise<void> {
     await fetch("/api/push/unsubscribe", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ endpoint: sub.endpoint }),
+      // keys.auth proves this device owns the subscription (the server refuses the endpoint alone).
+      body: JSON.stringify({ endpoint: sub.endpoint, keys: { auth: sub.toJSON().keys?.auth } }),
     }).catch(() => {});
     await sub.unsubscribe();
   } catch { /* ignore */ }

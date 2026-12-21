@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import express from "express";
 import path from "path";
 import { GoogleGenAI } from "@google/genai";
@@ -26,6 +26,7 @@ dotenv.config();
 dotenv.config({ path: ".env.local", override: true });
 
 const app = express();
+app.disable("x-powered-by");
 // Render (and most Node hosts) assign the actual listening port dynamically via process.env.PORT —
 // binding to a hardcoded 3000 regardless would make the deployed service unreachable, since Render's
 // router only forwards traffic to the port it told the app to use. 3000 remains the local-dev fallback.
@@ -40,7 +41,8 @@ const jsonSmall = express.json();
 const jsonImages = express.json({ limit: "6mb" });
 app.use((req, res, next) => (req.path === "/api/ai-vision" ? jsonImages : jsonSmall)(req, res, next));
 
-// Simple fixed-window limiter for the AI endpoints (each call costs model quota).
+// Simple fixed-window limiter, per client IP and bucket: the AI endpoints (each call costs model
+// quota) and the public counters. In-memory, so per server instance — a soft limit, not a quota.
 const aiHits = new Map<string, { n: number; reset: number }>();
 function aiLimited(req: express.Request, bucket: string, max: number, windowMs = 60_000): boolean {
   const key = `${bucket}:${req.ip || "?"}`;
@@ -53,6 +55,15 @@ function aiLimited(req: express.Request, bucket: string, max: number, windowMs =
   }
   hit.n += 1;
   return hit.n > max;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// Constant-time comparison for shared secrets (cron bearer token).
+function secretMatches(given: string, expected: string): boolean {
+  const a = Buffer.from(given);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
 }
 
 // --- Per-request city (One Village is nationwide) ---------------------------------------
@@ -810,8 +821,13 @@ setInterval(recalculatePopularity, 24 * 60 * 60 * 1000);
 // this pass.
 
 // Track profile view
+// Public and unauthenticated, so: provider ids only (UUID), a per-IP limit, and a cap on how many
+// distinct ids the in-memory counter holds.
 app.post("/api/providers/:id/view", (req, res) => {
   const { id } = req.params;
+  if (!UUID_RE.test(id)) return res.status(400).json({ error: "Invalid provider id." });
+  if (aiLimited(req, "view", 60)) return res.status(429).json({ error: "Too many requests." });
+  if (!profileViews[id] && Object.keys(profileViews).length >= 20_000) return res.json({ success: true });
   if (!profileViews[id]) {
     profileViews[id] = { today: 0, week: 0, month: 0 };
   }
@@ -823,8 +839,14 @@ app.post("/api/providers/:id/view", (req, res) => {
   res.json({ success: true });
 });
 
-// Trigger daily popularity job via CRON endpoint
+// Trigger daily popularity job via CRON endpoint. Needs `Authorization: Bearer <CRON_SECRET>`
+// (Vercel Cron sends exactly that when CRON_SECRET is set); without CRON_SECRET it is switched off.
 app.get("/api/cron/refresh-popularity", (req, res) => {
+  const secret = process.env.CRON_SECRET;
+  if (!secret) return res.status(404).json({ error: "Not found." });
+  if (!secretMatches(String(req.headers.authorization || ""), `Bearer ${secret}`)) {
+    return res.status(401).json({ error: "Unauthorized." });
+  }
   recalculatePopularity();
   res.json({ success: true, message: "Service popularity statistics aggregated successfully!" });
 });
@@ -1488,16 +1510,31 @@ app.post("/api/push/subscribe", async (req, res) => {
   res.json({ ok: true, persisted: "memory", bound: !!userId });
 });
 
+// Removing a subscription needs proof of owning it: the subscription's own `auth` secret (only the
+// device that subscribed has it) or a session of the user it is bound to. The endpoint URL alone
+// is not enough.
 app.post("/api/push/unsubscribe", async (req, res) => {
-  const { endpoint } = req.body || {};
+  const { endpoint, keys } = req.body || {};
   if (!endpoint || typeof endpoint !== "string") return res.status(400).json({ error: "endpoint is required" });
+  const givenAuth = typeof keys?.auth === "string" ? keys.auth : "";
+  const uid = await userIdFromRequest(req);
+  const owns = (row: { auth?: string | null; user_id?: string | null; userId?: string | null } | null | undefined) =>
+    !!row && ((!!row.auth && !!givenAuth && secretMatches(givenAuth, row.auth)) || (!!uid && (row.user_id ?? row.userId) === uid));
   const admin = getSupabaseAdmin();
-  if (admin) await admin.from("push_subscriptions").delete().eq("endpoint", endpoint);
+  if (!admin && !pushSubscriptions.has(endpoint)) return res.json({ ok: true });
+  let allowed = owns(pushSubscriptions.get(endpoint));
+  if (admin) {
+    const { data: row } = await admin.from("push_subscriptions").select("auth, user_id").eq("endpoint", endpoint).maybeSingle();
+    if (!row && !pushSubscriptions.has(endpoint)) return res.json({ ok: true });
+    allowed = allowed || owns(row);
+    if (allowed && row) await admin.from("push_subscriptions").delete().eq("endpoint", endpoint);
+  }
+  if (!allowed) return res.status(403).json({ error: "Not your subscription." });
   pushSubscriptions.delete(endpoint);
   res.json({ ok: true });
 });
 
-app.get("/api/push/subscription-count", async (_req, res) => {
+app.get("/api/push/subscription-count", requireAdmin, async (_req, res) => {
   const admin = getSupabaseAdmin();
   if (admin) {
     const { count } = await admin.from("push_subscriptions").select("*", { count: "exact", head: true });
@@ -1775,7 +1812,12 @@ app.post("/api/promoted-ads/:id/pay", async (req, res) => {
 });
 
 // Best-effort counters (read then write): fine for display, not for billing.
+// Public, so ids are validated and each IP is limited per ad and counter.
 const trackAd = (column: "impressions" | "clicks") => async (req: express.Request, res: express.Response) => {
+  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: "Invalid ad id." });
+  if (aiLimited(req, `ad-${column}:${req.params.id}`, column === "clicks" ? 5 : 20)) {
+    return res.status(429).json({ error: "Too many requests." });
+  }
   const db = getSupabaseAdmin();
   if (!db) return res.status(503).json({ error: "Not configured." });
   const { data } = await db.from("promoted_ads").select("impressions, clicks").eq("id", req.params.id).maybeSingle();

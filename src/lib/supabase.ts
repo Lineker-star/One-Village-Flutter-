@@ -69,11 +69,13 @@ function mapDbProfileToUserProfile(row: any, email?: string | null): UserProfile
 // above was actually applied to the database.
 async function fetchProfile(authUser: { id: string; email?: string | null }): Promise<UserProfile> {
   if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
-  const { data, error } = await supabaseClient
-    .from("profiles")
-    .select("*")
-    .eq("id", authUser.id)
-    .single();
+  // The own full row comes from get_my_profile(): referral_code, preferred_language etc. are not
+  // readable through the table (migration 20261221010000). Falls back to the table read while that
+  // migration is not applied yet (PGRST202 = function not found).
+  let { data, error } = await supabaseClient.rpc("get_my_profile").maybeSingle();
+  if (error?.code === "PGRST202") {
+    ({ data, error } = await supabaseClient.from("profiles").select("*").eq("id", authUser.id).maybeSingle());
+  }
   if (error || !data) {
     throw new Error(
       "Profil introuvable. Le déclencheur handle_new_user n'a peut-être pas été exécuté sur cette base — contactez le support."
@@ -742,10 +744,11 @@ export const supabaseService = {
           rejection_reason: approve ? null : rejectionReason || null,
         })
         .eq("user_id", id)
-        .select()
+        // Explicit columns: "*" would include the id_card_* columns, which are not readable.
+        .select("user_id, business_name, verification_status, is_verified, rejection_reason")
         .single();
       if (error) throw error;
-      return data as ServiceProvider;
+      return data as unknown as ServiceProvider;
     }
     return mockSupabase.adminApproveProvider(id, approve, rejectionReason);
   },
@@ -856,7 +859,7 @@ export const supabaseService = {
     const { data, error } = await supabaseClient
       .from("service_providers")
       .select(`
-        user_id, business_name, neighborhood_id, id_card_number, id_card_front_url, id_card_back_url,
+        user_id, business_name, neighborhood_id,
         base_price, has_fixed_pricing,
         profiles ( full_name, phone ),
         provider_services ( service_categories ( slug ) )
@@ -869,9 +872,11 @@ export const supabaseService = {
       return [];
     }
 
+    const docs = await supabaseService.getProviderIdDocuments((data || []).map((row: any) => row.user_id));
     return Promise.all(
       (data || []).map(async (row: any) => {
         const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
+        Object.assign(row, docs.get(row.user_id) || {});
         const [frontUrl, backUrl] = await Promise.all([
           row.id_card_front_url ? supabaseService.getIdVerificationSignedUrl(row.id_card_front_url) : null,
           row.id_card_back_url ? supabaseService.getIdVerificationSignedUrl(row.id_card_back_url) : null,
@@ -891,6 +896,25 @@ export const supabaseService = {
         };
       })
     );
+  },
+
+  // ID-card number and document paths are not readable through the table (column privileges,
+  // migration 20261221000000): they come from get_provider_id_documents(), which returns a row only
+  // for the caller's own provider entry or to an admin whose session passed 2FA.
+  async getProviderIdDocuments(userIds: string[]): Promise<Map<string, {
+    id_card_number: string | null;
+    id_card_front_url: string | null;
+    id_card_back_url: string | null;
+  }>> {
+    const out = new Map();
+    if (!supabaseClient || userIds.length === 0) return out;
+    const { data, error } = await supabaseClient.rpc("get_provider_id_documents", { p_user_ids: userIds });
+    if (error) {
+      console.error("Failed to load provider ID documents:", error);
+      return out;
+    }
+    for (const row of (data || []) as any[]) out.set(row.user_id, row);
+    return out;
   },
 
   // Resolves a private id-verification storage path into a short-lived signed URL for display.
@@ -1000,7 +1024,7 @@ export const supabaseService = {
       .select(`
         user_id, business_name, description_fr, description_en, city, neighborhood_id,
         is_verified, verification_status, rejection_reason, has_fixed_pricing, base_price, currency,
-        rate_unit, languages, id_card_number, id_card_front_url, id_card_back_url,
+        rate_unit, languages,
         average_rating, review_count, created_at,
         profiles ( full_name, phone, whatsapp_number, bio ),
         provider_services ( subcategory, custom_description, service_categories ( slug, name_fr, name_en ) )
@@ -1014,9 +1038,10 @@ export const supabaseService = {
     }
 
     const profile: any = Array.isArray(data.profiles) ? data.profiles[0] : data.profiles;
+    const idDocs = (await supabaseService.getProviderIdDocuments([data.user_id])).get(data.user_id);
     const [idCardFrontUrl, idCardBackUrl] = await Promise.all([
-      data.id_card_front_url ? supabaseService.getIdVerificationSignedUrl(data.id_card_front_url) : null,
-      data.id_card_back_url ? supabaseService.getIdVerificationSignedUrl(data.id_card_back_url) : null,
+      idDocs?.id_card_front_url ? supabaseService.getIdVerificationSignedUrl(idDocs?.id_card_front_url) : null,
+      idDocs?.id_card_back_url ? supabaseService.getIdVerificationSignedUrl(idDocs?.id_card_back_url) : null,
     ]);
     const services: any[] = Array.isArray(data.provider_services) ? data.provider_services : (data.provider_services ? [data.provider_services] : []);
 
@@ -1036,7 +1061,7 @@ export const supabaseService = {
       basePrice: data.base_price != null ? Number(data.base_price) : undefined,
       currency: data.currency || undefined,
       rateUnit: data.rate_unit || undefined,
-      idNumber: data.id_card_number || undefined,
+      idNumber: idDocs?.id_card_number || undefined,
       idCardFrontUrl,
       idCardBackUrl,
       verificationStatus: data.verification_status,
@@ -1207,18 +1232,27 @@ export const supabaseService = {
     // UUID — referred_by is a FK to another profile's id, so it must be resolved first. Throws
     // instead of silently dropping it so a mistyped code surfaces as an error, not a no-op.
     if (profile.referredBy) {
-      const { data: referrer, error: referrerError } = await supabaseClient
-        .from("profiles")
-        .select("id")
-        .eq("referral_code", profile.referredBy)
-        .maybeSingle();
-      if (referrerError || !referrer) {
+      // resolve_referral_code(): referral_code is not readable through the table (migration
+      // 20261221010000); falls back to the table read while that migration is not applied yet.
+      let referrerId: string | null = null;
+      const rpc = await supabaseClient.rpc("resolve_referral_code", { p_code: profile.referredBy });
+      if (rpc.error?.code === "PGRST202") {
+        const { data: referrer } = await supabaseClient
+          .from("profiles")
+          .select("id")
+          .eq("referral_code", profile.referredBy)
+          .maybeSingle();
+        referrerId = referrer?.id ?? null;
+      } else if (!rpc.error) {
+        referrerId = (rpc.data as string | null) ?? null;
+      }
+      if (!referrerId) {
         throw new Error("Code de parrainage invalide. Vérifiez le code et réessayez.");
       }
-      if (referrer.id === user.id) {
+      if (referrerId === user.id) {
         throw new Error("Vous ne pouvez pas utiliser votre propre code de parrainage.");
       }
-      dbPatch.referred_by = referrer.id;
+      dbPatch.referred_by = referrerId;
     }
 
     if (Object.keys(dbPatch).length > 0) {
@@ -1279,6 +1313,18 @@ export const supabaseService = {
     if (error) throw error;
   },
 
+  // Signed URL for a private chat photo (chat-images bucket). Storage refuses anyone who is not a
+  // participant of the chat in the path's first segment (migration 20261221020000).
+  async signChatImagePath(path: string, ttlSeconds: number): Promise<string | null> {
+    if (!supabaseClient || !path) return null;
+    const { data, error } = await supabaseClient.storage.from("chat-images").createSignedUrl(path, ttlSeconds);
+    if (error) {
+      console.error("Failed to sign chat image:", error);
+      return null;
+    }
+    return data.signedUrl;
+  },
+
   // Resolves a private storage path (ID card or CV) into a short-lived signed URL for display.
   async getPrivateFileSignedUrl(bucket: "id-verification" | "provider-documents", path: string): Promise<string | null> {
     if (!supabaseClient || !path) return null;
@@ -1315,15 +1361,16 @@ export const supabaseService = {
     const { data, error } = await supabaseClient
       .from("service_providers")
       .select(
-        "business_name, description_fr, description_en, rate_unit, base_price, has_fixed_pricing, languages, banner_url, id_card_front_url, id_card_back_url, cv_url"
+        "business_name, description_fr, description_en, rate_unit, base_price, has_fixed_pricing, languages, banner_url, cv_url"
       )
       .eq("user_id", userId)
       .maybeSingle();
     if (error || !data) return null;
+    const idDocs = (await supabaseService.getProviderIdDocuments([userId])).get(userId);
 
     const [idCardFrontSignedUrl, idCardBackSignedUrl, cvSignedUrl] = await Promise.all([
-      data.id_card_front_url ? supabaseService.getPrivateFileSignedUrl("id-verification", data.id_card_front_url) : null,
-      data.id_card_back_url ? supabaseService.getPrivateFileSignedUrl("id-verification", data.id_card_back_url) : null,
+      idDocs?.id_card_front_url ? supabaseService.getPrivateFileSignedUrl("id-verification", idDocs?.id_card_front_url) : null,
+      idDocs?.id_card_back_url ? supabaseService.getPrivateFileSignedUrl("id-verification", idDocs?.id_card_back_url) : null,
       data.cv_url ? supabaseService.getPrivateFileSignedUrl("provider-documents", data.cv_url) : null,
     ]);
 
@@ -1336,8 +1383,8 @@ export const supabaseService = {
       hasFixedPricing: !!data.has_fixed_pricing,
       languages: data.languages || [],
       bannerUrl: data.banner_url || null,
-      idCardFrontPath: data.id_card_front_url || null,
-      idCardBackPath: data.id_card_back_url || null,
+      idCardFrontPath: idDocs?.id_card_front_url || null,
+      idCardBackPath: idDocs?.id_card_back_url || null,
       cvPath: data.cv_url || null,
       idCardFrontSignedUrl,
       idCardBackSignedUrl,
@@ -2326,14 +2373,19 @@ export const supabaseService = {
     createdAt: string;
   }>> {
     if (!supabaseClient) return [];
-    const { data, error } = await supabaseClient
-      .from("community_ads")
-      .select(`
-        id, poster_id, title, description, neighborhood_id, city, budget_proposed, urgency, status, created_at,
-        profiles ( full_name, phone, whatsapp_number ),
-        service_categories ( slug, name_fr, name_en )
-      `)
-      .order("created_at", { ascending: false });
+    // Poster phone / WhatsApp are readable by signed-in members only (migration 20261221010000);
+    // a guest's query asking for them is refused (42501), so guests get the list without contacts.
+    const load = (posterCols: string) =>
+      supabaseClient!
+        .from("community_ads")
+        .select(`
+          id, poster_id, title, description, neighborhood_id, city, budget_proposed, urgency, status, created_at,
+          profiles ( ${posterCols} ),
+          service_categories ( slug, name_fr, name_en )
+        `)
+        .order("created_at", { ascending: false });
+    let { data, error } = await load("full_name, phone, whatsapp_number");
+    if (error?.code === "42501") ({ data, error } = await load("full_name"));
     if (error) {
       console.error("Failed to load community ads:", error);
       return [];
@@ -2484,7 +2536,10 @@ export const supabaseService = {
     // latitude/longitude are written as plain numeric columns — the DB trigger
     // sync_service_provider_location() derives the PostGIS `location` point from them, so the
     // client never has to construct WKT/GeoJSON itself.
-    const { error: spError } = await supabaseClient.from("service_providers").upsert({
+    // Update-then-insert rather than upsert: an upsert (ON CONFLICT DO UPDATE) reads the excluded
+    // id_card_* values, which needs SELECT on those columns — deliberately not granted (migration
+    // 20261221000000). Plain UPDATE / INSERT only need UPDATE / INSERT on them.
+    const spRow = {
       user_id: payload.userId,
       business_name: payload.businessName,
       description_fr: payload.descriptionFR,
@@ -2506,8 +2561,16 @@ export const supabaseService = {
       currency: payload.currency || "XAF",
       rate_unit: payload.rateUnit,
       languages: payload.languages,
-    });
-    if (spError) throw spError;
+    };
+    const updated = await supabaseClient
+      .from("service_providers")
+      .update(spRow, { count: "exact" })
+      .eq("user_id", payload.userId);
+    if (updated.error) throw updated.error;
+    if (!updated.count) {
+      const { error: spError } = await supabaseClient.from("service_providers").insert(spRow);
+      if (spError) throw spError;
+    }
 
     if (payload.mainCategorySlug) {
       const { data: categoryRow, error: catError } = await supabaseClient
@@ -3001,9 +3064,10 @@ export const supabaseService = {
     return mapChatMessageRow(msgRow, senderId);
   },
 
-  // Uploads an image to the chat-images Supabase Storage bucket and returns its public URL.
-  // The bucket is created by the migration (20260730000000_chat_images_bucket.sql); RLS on it
-  // allows any authenticated participant of the chat to upload.
+  // Uploads an image to the private chat-images bucket and returns its object path
+  // ("<chatId>/<file>"), which is what chat_messages.media_url stores. Viewers get a signed URL
+  // (src/lib/chatMedia.ts); Storage RLS limits both upload and read to the chat's participants
+  // (20261221020000_private_chat_images.sql).
   async uploadChatImage(chatId: string, senderId: string, file: File | Blob): Promise<string> {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
     const ext = file.type === "image/jpeg" ? "jpg" : ((file as File).name?.split(".").pop()?.toLowerCase() || "jpg");
@@ -3012,8 +3076,7 @@ export const supabaseService = {
       .from("chat-images")
       .upload(path, file, { contentType: file.type, upsert: false });
     if (error) throw error;
-    const { data } = supabaseClient.storage.from("chat-images").getPublicUrl(path);
-    return data.publicUrl;
+    return path;
   },
 
   // Subscribes to new messages in a chat thread via Supabase Realtime (requires chat_messages to
