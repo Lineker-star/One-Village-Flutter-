@@ -14,6 +14,12 @@
 -- Old messages keep working: their media_url holds the former public URL, which the app converts
 -- back to the object path and signs.
 
+-- Production never received 20260730000000 (no bucket, no policies, so photo sending failed):
+-- create the bucket — private — if it is missing.
+INSERT INTO storage.buckets (id, name, public)
+VALUES ('chat-images', 'chat-images', false)
+ON CONFLICT (id) DO NOTHING;
+
 UPDATE storage.buckets
 SET public = false,
     file_size_limit = 10485760,           -- 10 MB; the app compresses photos well below this
@@ -37,6 +43,24 @@ $$;
 
 REVOKE ALL ON FUNCTION public.is_chat_participant(text) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.is_chat_participant(text) TO anon, authenticated, service_role;
+
+-- Permissive grants for participants, created only where the 20260730000000 policies are absent.
+-- (Where they exist, the restrictive policy below already narrows them to participants.)
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'
+                 AND policyname = 'Anyone can view chat images') THEN
+    CREATE POLICY "Chat participants can view chat images" ON storage.objects
+      FOR SELECT TO authenticated
+      USING (bucket_id = 'chat-images' AND public.is_chat_participant((storage.foldername(name))[1]));
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE schemaname = 'storage' AND tablename = 'objects'
+                 AND policyname = 'Authenticated users can upload chat images') THEN
+    CREATE POLICY "Chat participants can upload chat images" ON storage.objects
+      FOR INSERT TO authenticated
+      WITH CHECK (bucket_id = 'chat-images' AND public.is_chat_participant((storage.foldername(name))[1]));
+  END IF;
+END $$;
 
 CREATE POLICY "Chat images are limited to chat participants" ON storage.objects
   AS RESTRICTIVE
