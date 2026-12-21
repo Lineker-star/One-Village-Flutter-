@@ -29,10 +29,13 @@ import {
   Check,
   RotateCcw,
   Square,
+  ThumbsUp,
+  ThumbsDown,
 } from "lucide-react";
 
 import { cityText, useActiveCity } from "../lib/city.ts";
 import { randomId, SIGNED_OUT_EVENT } from "../lib/localData.ts";
+import { aiHeaders } from "../lib/supabase.ts";
 
 interface AIGuideProps {
   onApplyPolishedDescription?: (text: string) => void;
@@ -81,6 +84,25 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
   const chatFileRef = React.useRef<HTMLInputElement | null>(null);
   const abortRef = React.useRef<AbortController | null>(null);
   const stickRef = React.useRef(true);
+
+  // Name, welcome text and suggested questions are set by the team in the admin console.
+  const [aiConfig, setAiConfig] = useState<{ name: string; welcome: { fr: string; en: string }; suggestions: { fr: string[]; en: string[] } } | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/ai/config").then((r) => (r.ok ? r.json() : null)).then((d) => { if (!cancelled && d) setAiConfig(d); }).catch(() => {});
+    return () => { cancelled = true; };
+  }, []);
+
+  // Thumbs up / down per answer (keyed by its timestamp). A thumbs-down opens an optional comment box.
+  const [rated, setRated] = useState<Record<number, 1 | -1>>({});
+  const [commentFor, setCommentFor] = useState<number | null>(null);
+  const [commentText, setCommentText] = useState("");
+  const sendFeedback = async (ts: number, rating: 1 | -1, comment?: string) => {
+    setRated((r) => ({ ...r, [ts]: rating }));
+    setCommentFor(null);
+    setCommentText("");
+    fetch("/api/ai/feedback", { method: "POST", headers: await aiHeaders(), body: JSON.stringify({ rating, lang, feature: "chat", comment: comment?.trim() || undefined }) }).catch(() => {});
+  };
 
   // Load any prior transcript + session id once on mount (per browser).
   useEffect(() => {
@@ -161,9 +183,10 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
     const body = JSON.stringify({ sessionId: chatSessionIdRef.current, lang, messages: payload });
     let acc = "";
     try {
+      const headers = await aiHeaders();
       let streamed = false;
       try {
-        const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal: controller.signal });
+        const res = await fetch("/api/chat/stream", { method: "POST", headers, body, signal: controller.signal });
         if (res.status === 429) {
           const data = await res.json().catch(() => ({}));
           patchLast({ content: errText(429, data.error), error: true });
@@ -199,7 +222,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
       } catch (err: any) {
         if (controller.signal.aborted) throw err;
         if (streamed) return; // connection dropped mid-answer: keep what arrived
-        const res2 = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, body, signal: controller.signal });
+        const res2 = await fetch("/api/chat", { method: "POST", headers, body, signal: controller.signal });
         const data = await res2.json().catch(() => ({}));
         if (res2.ok && data.reply) patchLast({ content: data.reply });
         else patchLast({ content: errText(res2.status, data.error), error: true });
@@ -264,7 +287,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
       }]);
       const res = await fetch("/api/ai-vision", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await aiHeaders(),
         body: JSON.stringify({ imageBase64: await blobToBase64(full.blob), mimeType: full.mimeType, lang, prompt: question || undefined }),
       });
       const data = await res.json().catch(() => ({}));
@@ -318,6 +341,10 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
               {m[1]}
             </button>
           );
+        } else if (/^(job|company|pro):[\w-]{1,64}$/.test(target)) {
+          // In-app pages the assistant can point to: a job offer, a company page, a professional profile.
+          const [kind, id] = target.split(":");
+          out.push(<a key={k} href={`/${kind}/${encodeURIComponent(id)}`} className="font-semibold text-[#B2482A] underline decoration-[#B2482A]/40 underline-offset-2 hover:decoration-[#B2482A]">{m[1]}</a>);
         } else if (/^https?:\/\//i.test(target)) {
           out.push(<a key={k} href={target} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 text-amber-900">{m[1]}</a>);
         } else {
@@ -377,7 +404,8 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
     return blocks;
   };
 
-  const quickReplies = lang === "fr"
+  const configured = aiConfig?.suggestions?.[lang]?.filter(Boolean) || [];
+  const quickReplies = configured.length ? configured : lang === "fr"
     ? ["Trouver un plombier", "Prix d'un moto-taxi", "Un bon coiffeur", "Offres d'emploi"]
     : ["Find a plumber", "Moto-taxi price", "A good barber", "Job openings"];
 
@@ -571,11 +599,12 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
     try {
       const res = await fetch("/api/ai-guide", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: await aiHeaders(),
         body: JSON.stringify({
           prompt: inputText,
           task: activeTab,
           targetLang: activeTab === "translate" ? targetLang : undefined,
+          lang,
         }),
       });
 
@@ -742,12 +771,14 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
                     </div>
                     <div>
                       <p className="text-sm font-bold text-amber-950">
-                        {lang === "fr" ? "Bonjour ! Je suis votre assistant One Village" : "Hi! I'm your One Village assistant"}
+                        {aiConfig?.name
+                          ? (lang === "fr" ? `Bonjour ! Je suis ${aiConfig.name}` : `Hi! I'm ${aiConfig.name}`)
+                          : (lang === "fr" ? "Bonjour ! Je suis votre assistant One Village" : "Hi! I'm your One Village assistant")}
                       </p>
-                      <p className="text-xs text-amber-800/70 mt-1 max-w-sm">
-                        {lang === "fr"
-                          ? `Je connais les prestataires inscrits à ${cityText(lang)} et leurs tarifs. Posez votre question, ou envoyez une photo du problème.`
-                          : `I know the providers listed in ${cityText(lang)} and their rates. Ask a question, or send a photo of the problem.`}
+                      <p className="text-xs text-amber-800/70 mt-1 max-w-sm whitespace-pre-line">
+                        {aiConfig?.welcome?.[lang]?.trim() ? aiConfig.welcome[lang] : lang === "fr"
+                          ? `Je connais toute l'application : les prestataires de ${cityText(lang)} et leurs tarifs, les emplois, les annonces, comment devenir prestataire vérifié… Posez votre question, ou envoyez une photo du problème.`
+                          : `I know the whole app: providers in ${cityText(lang)} and their rates, jobs, requests, how to become a verified provider… Ask a question, or send a photo of the problem.`}
                       </p>
                     </div>
                     <div className="flex flex-wrap justify-center gap-1.5 max-w-sm">
@@ -834,6 +865,20 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
                                 >
                                   {copiedAt === i ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
                                 </button>
+                                {m.ts && !(isLast && streaming) && (
+                                  rated[m.ts] ? (
+                                    <span className="text-[10px] text-amber-700/70">{lang === "fr" ? "Merci pour votre avis" : "Thanks for the feedback"}</span>
+                                  ) : (
+                                    <>
+                                      <button type="button" onClick={() => sendFeedback(m.ts!, 1)} className="text-amber-600 hover:text-emerald-700 transition-colors cursor-pointer" title={lang === "fr" ? "Réponse utile" : "Helpful"} aria-label={lang === "fr" ? "Réponse utile" : "Helpful"}>
+                                        <ThumbsUp className="w-3.5 h-3.5" />
+                                      </button>
+                                      <button type="button" onClick={() => setCommentFor(commentFor === m.ts ? null : m.ts!)} className="text-amber-600 hover:text-red-700 transition-colors cursor-pointer" title={lang === "fr" ? "Pas utile" : "Not helpful"} aria-label={lang === "fr" ? "Pas utile" : "Not helpful"} aria-expanded={commentFor === m.ts}>
+                                        <ThumbsDown className="w-3.5 h-3.5" />
+                                      </button>
+                                    </>
+                                  )
+                                )}
                                 {canRerun && (
                                   <button
                                     type="button"
@@ -853,6 +898,26 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
                               </span>
                             )}
                           </div>
+                        )}
+                        {!isUser && m.ts && commentFor === m.ts && (
+                          <form
+                            onSubmit={(e) => { e.preventDefault(); sendFeedback(m.ts!, -1, commentText); }}
+                            className="mt-1.5 w-full max-w-sm flex flex-col gap-1.5 bg-white border border-amber-200 rounded-xl p-2"
+                          >
+                            <textarea
+                              value={commentText}
+                              onChange={(e) => setCommentText(e.target.value)}
+                              maxLength={500}
+                              rows={2}
+                              autoFocus
+                              placeholder={lang === "fr" ? "Qu'est-ce qui n'allait pas ? (facultatif — n'écrivez pas d'informations personnelles)" : "What was wrong? (optional — no personal details please)"}
+                              className="text-[12px] text-amber-950 bg-amber-50/50 rounded-lg px-2 py-1.5 outline-none focus:ring-2 focus:ring-[#E8A317]/50 resize-none"
+                            />
+                            <div className="flex justify-end gap-1.5">
+                              <button type="button" onClick={() => sendFeedback(m.ts!, -1)} className="text-[11px] font-semibold text-amber-800 px-2 py-1 rounded-md hover:bg-amber-100 cursor-pointer">{lang === "fr" ? "Ignorer" : "Skip"}</button>
+                              <button type="submit" className="text-[11px] font-semibold bg-[#11211A] text-white px-2.5 py-1 rounded-md cursor-pointer">{lang === "fr" ? "Envoyer" : "Send"}</button>
+                            </div>
+                          </form>
                         )}
                       </div>
                       {isUser && (

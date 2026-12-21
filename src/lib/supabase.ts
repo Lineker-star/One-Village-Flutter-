@@ -29,6 +29,18 @@ if (SUPABASE_URL && SUPABASE_ANON_KEY) {
   }
 }
 
+/** JSON headers for our own AI endpoints, plus the member's token when signed in so the assistant
+ *  can personalise its answers (their bookings, provider status…). Anonymous otherwise. */
+export async function aiHeaders(): Promise<Record<string, string>> {
+  const h: Record<string, string> = { "Content-Type": "application/json" };
+  if (!supabaseClient) return h;
+  try {
+    const { data: { session } } = await supabaseClient.auth.getSession();
+    if (session?.access_token) h.Authorization = `Bearer ${session.access_token}`;
+  } catch { /* answer anonymously */ }
+  return h;
+}
+
 // Fire-and-forget: asks the server to Web-Push the other party about a row this user just created
 // or changed (see server.ts /api/push/event, which re-verifies ownership server-side).
 async function notifyPushEvent(type: "chat_message" | "booking_created" | "booking_status" | "job_application", id: string | null | undefined) {
