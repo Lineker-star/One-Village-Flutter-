@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { AdminAuditTab, AdminBroadcastTab, AdminContentTab } from "./AdminContentTabs.tsx";
 import AdminAiTab from "./AdminAiTab.tsx";
+import AdminKycReminders from "./AdminKycReminders.tsx";
 import AdminAddProvider from "./AdminAddProvider.tsx";
 import AdminClaimLink from "./AdminClaimLink.tsx";
 import { downloadCsv, ui } from "./adminUi.tsx";
@@ -1383,6 +1384,7 @@ export default function AdminDashboard({
       {/* 1. ID APPROVALS QUEUE */}
       {activeTab === "id_approvals" && (
         <motion.div key="id_approvals" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.25 }} className="bg-white border border-amber-100 rounded-3xl p-6 shadow-sm space-y-6">
+          <AdminKycReminders />
           <div className="flex justify-between items-center border-b border-amber-50 pb-3">
             <div>
               <h3 className="font-black text-amber-950 text-sm uppercase">

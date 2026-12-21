@@ -45,7 +45,7 @@ function SectionFallback() {
 }
 import LandingPage from "./components/LandingPage.tsx";
 import { clearLocalUserData } from "./lib/localData.ts";
-import { supabaseService } from "./lib/supabase.ts";
+import { supabaseService, getMyNotices, markNoticeRead } from "./lib/supabase.ts";
 import brandLogo from "./assets/images/one_village_logo_1784027088635.jpg";
 import ErrorBoundary from "./components/ErrorBoundary.tsx";
 import CityChip, { CityPickerSheet, CitySelectField } from "./components/CityPicker.tsx";
@@ -617,6 +617,22 @@ export default function App() {
     return () => { off(); document.removeEventListener("visibilitychange", onVisible); resetChatUnread(); };
   }, [currentUser?.id, currentUser?.onboarding_completed]);
 
+  // Messages from the One Village team (account inbox, e.g. "complete your verification"): pulled on
+  // sign-in and whenever the app comes back to the foreground, so they reach every device.
+  useEffect(() => {
+    if (!currentUser?.id) return;
+    let stopped = false;
+    const sync = () => getMyNotices().then((rows) => {
+      if (stopped) return;
+      rows.filter((n) => !n.readAt).reverse().forEach((n) =>
+        addInboxItem({ id: `notice:${n.id}`, title: n.title, body: n.body, kind: "system", view: n.view || "dashboard" }));
+    }).catch(() => {});
+    sync();
+    const onVisible = () => { if (document.visibilityState === "visible") sync(); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => { stopped = true; document.removeEventListener("visibilitychange", onVisible); };
+  }, [currentUser?.id]);
+
   // Taps on push / local notifications (service worker → page, Capacitor → page).
   useEffect(() => {
     installNotificationBridges((data) => {
@@ -1120,6 +1136,7 @@ export default function App() {
   };
   const openInboxItem = (item: InboxItem) => {
     setShowLandingPage(false);
+    if (item.id.startsWith("notice:")) markNoticeRead(item.id.slice(7)).catch(() => {});
     if (item.kind === "chat" && item.groupKey?.startsWith("chat-")) openThread(item.groupKey.slice(5));
     else if (item.view) setActiveView(item.view as any);
     else if (item.url && item.url.startsWith("/") && item.url !== "/") window.location.href = item.url;

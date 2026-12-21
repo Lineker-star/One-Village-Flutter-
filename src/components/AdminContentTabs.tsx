@@ -147,6 +147,7 @@ const ACTION_LABELS: Array<[RegExp, string]> = [
   [/^AI key added$/, "Clé IA ajoutée"],
   [/^AI key updated$/, "Clé IA modifiée"],
   [/^AI key deleted$/, "Clé IA supprimée"],
+  [/^KYC reminders sent$/, "Rappels de vérification envoyés"],
   [/^AI settings updated$/, "Réglages de l'assistant IA modifiés"],
 ];
 const actionLabel = (a: string) => ACTION_LABELS.find(([re]) => re.test(a))?.[1] || a;
