@@ -12,7 +12,7 @@
   },
   "dependencies": {
     "@capacitor/local-notifications": "^7.0.7",
-    "@google/genai": "^2.4.0",
+    "@google/genai": "^3.11.1",
     "@supabase/supabase-js": "^2.120.1",
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^5.0.4",
