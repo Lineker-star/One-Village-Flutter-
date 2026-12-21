@@ -12,7 +12,7 @@ updates:
     # Wait before proposing a just-published release: most malicious package versions are caught
     # and pulled within days. Security updates are not delayed.
     cooldown:
-      default-days: 5
+      default-days: 7
       semver-major-days: 14
     # Capacitor packages (core, cli, android, plugins) must stay on the same major version, so
     # they update together in their own PR, and majors are skipped: a Capacitor major is a native
@@ -34,7 +34,7 @@ updates:
       interval: weekly
       day: monday
     cooldown:
-      default-days: 5
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]
