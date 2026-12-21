@@ -564,8 +564,27 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
     const db = service();
     const { data, error } = await db.from("admin_audit_log").select("*").order("created_at", { ascending: false }).limit(300);
     if (error) return res.status(503).json({ error: "Journal indisponible : appliquez la migration 20261218000000_admin_audit_log.sql dans Supabase." });
-    const who = await names(db, (data || []).map((x: any) => x.admin_id));
-    res.json((data || []).map((x: any) => ({ ...x, adminName: x.admin_id ? who.get(x.admin_id)?.full_name || "—" : "Prestataire" })));
+    // Security events written by database triggers (20261221070000_security_audit_log.sql): role
+    // changes, ID-verification decisions, booking status changes and account deletions, whoever
+    // made them. Shown in the same list; skipped if the migration is not applied yet.
+    const { data: security } = await db.from("audit_log").select("*").order("occurred_at", { ascending: false }).limit(300);
+    const securityRows = (security || []).map((x: any) => ({
+      id: `s${x.id}`,
+      admin_id: x.actor_id,
+      action: `SECURITY ${x.event}`,
+      target: `${x.entity_table}/${x.entity_id}`,
+      details: { before: x.old_value, after: x.new_value, via: x.actor_role },
+      created_at: x.occurred_at,
+      system: !x.actor_id,
+    }));
+    const all = [...(data || []), ...securityRows]
+      .sort((a: any, b: any) => String(b.created_at).localeCompare(String(a.created_at)))
+      .slice(0, 300);
+    const who = await names(db, all.map((x: any) => x.admin_id));
+    res.json(all.map((x: any) => ({
+      ...x,
+      adminName: x.admin_id ? who.get(x.admin_id)?.full_name || "—" : x.system ? "Système" : "Prestataire",
+    })));
   }));
 
   return r;

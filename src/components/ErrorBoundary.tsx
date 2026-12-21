@@ -5,6 +5,7 @@
 
 import React, { Component, ErrorInfo, ReactNode } from "react";
 import { AlertTriangle, RefreshCw, ArrowLeft } from "lucide-react";
+import { reportError } from "../lib/errorReport.ts";
 
 interface Props {
   children: ReactNode;
@@ -35,6 +36,7 @@ export default class ErrorBoundary extends Component<Props, State> {
   componentDidCatch(error: Error, errorInfo: ErrorInfo) {
     // Log to console so the error is visible in devtools / Vercel logs.
     console.error("[ErrorBoundary] Caught render error:", error, errorInfo);
+    reportError(error, "render");
     this.setState({ error, errorInfo });
   }
 

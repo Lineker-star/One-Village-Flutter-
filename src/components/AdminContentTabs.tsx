@@ -140,6 +140,10 @@ const ACTION_LABELS: Array<[RegExp, string]> = [
   [/^DELETE \/community-ads\//, "Annonce supprimée"],
   [/^DELETE \/companies\//, "Entreprise supprimée"],
   [/^POST \/promoted-ads\//, "Publicité modérée"],
+  [/^SECURITY role_change/, "Rôle modifié"],
+  [/^SECURITY id_verification_decision/, "Décision de vérification d'identité"],
+  [/^SECURITY booking_status_change/, "Statut de réservation modifié"],
+  [/^SECURITY account_deletion/, "Compte supprimé"],
 ];
 const actionLabel = (a: string) => ACTION_LABELS.find(([re]) => re.test(a))?.[1] || a;
 
@@ -167,7 +171,7 @@ export function AdminAuditTab({ search }: { search: string }) {
           </button>
         )}
       </div>
-      <p className="text-[11px] text-amber-800/70">Chaque modification faite depuis cette console est enregistrée (300 dernières).</p>
+      <p className="text-[11px] text-amber-800/70">Chaque modification faite depuis cette console est enregistrée, ainsi que les changements de rôle, les décisions de vérification d'identité, les changements de statut des réservations et les suppressions de compte (300 dernières).</p>
       {error && <p role="alert" className="text-sm text-red-800 bg-red-50 border border-red-200 rounded-2xl px-4 py-3">{error}</p>}
       {!rows && !error && <div className="py-10 flex justify-center text-amber-800"><Loader2 className="w-5 h-5 animate-spin" /></div>}
       {rows && shown.length === 0 && <p className="text-sm text-amber-800/70 py-6 text-center">Aucune action enregistrée.</p>}

@@ -2,3 +2,5 @@
 # which ship in the client bundle by design. Not secrets; nothing to rotate.
 75705e49c777b2195d31d8096e89c585e7769fe8:.env.example:generic-api-key:4
 e307c732869675ef49911324d8914e9bc110a141:.env.local:generic-api-key:5
+# Fake JWT test fixture in the first version of the scrub unit test (aedd000); now built at runtime.
+aedd00030c0240f7805f7fdf5a79b8240fccb644:tests/unit/security-helpers.test.ts:jwt:61

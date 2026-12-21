@@ -9,6 +9,11 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 5
+    # Wait before proposing a just-published release: most malicious package versions are caught
+    # and pulled within days. Security updates are not delayed.
+    cooldown:
+      default-days: 7
+      semver-major-days: 14
     # Capacitor packages (core, cli, android, plugins) must stay on the same major version, so
     # they update together in their own PR, and majors are skipped: a Capacitor major is a native
     # Android migration, done by hand and tested on a device.
@@ -28,6 +33,8 @@ updates:
     schedule:
       interval: weekly
       day: monday
+    cooldown:
+      default-days: 7
     groups:
       actions:
         patterns: ["*"]

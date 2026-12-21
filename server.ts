@@ -13,6 +13,7 @@ import { ServiceProvider, ServiceCategory } from "./src/types.ts";
 import { createAdminRouter, jwtClaims, mapPromotedAd, withProviderNames } from "./server/adminRoutes.ts";
 import { createClaimRouter } from "./server/claimRoutes.ts";
 import { schemas, validateBody, imageMagicMatches } from "./server/validation.ts";
+import { scrubText } from "./src/lib/scrub.ts";
 import { CATEGORY_DETAILS, SUB_CATEGORIES, BERTOUA_NEIGHBORHOODS } from "./src/data/bertouaData.ts";
 import { getNeighborhoodsForCity, getRegionForCity, resolveCityName } from "./src/data/cameroonCities.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -567,6 +568,20 @@ const chats: Record<string, any[]> = {
 // API Routes
 
 // Health Check
+// Browser error reports (src/lib/errorReport.ts). Scrubbed again here so a modified client cannot
+// put personal data into the logs; read them in Vercel → Logs, filter "[client-error]".
+app.post("/api/client-error", perIp("client-error", 20), validateBody(schemas.clientError), (req, res) => {
+  const { kind, name, message, stack, route } = req.body;
+  console.error("[client-error]", JSON.stringify({
+    kind,
+    name: scrubText(name, 60),
+    message: scrubText(message),
+    stack: scrubText(stack, 3000),
+    route: /^[a-z]{1,20}$/.test(route) ? route : "other",
+  }));
+  res.status(204).end();
+});
+
 app.get("/api/health", (req, res) => {
   // Reports ONLY generic booleans (never provider/model names or secret values), so the
   // underlying AI infrastructure stays fully anonymous to the client.

@@ -411,6 +411,85 @@ SELECT rls_test.allowed('admin with 2FA: can approve a provider',
 SELECT rls_test.rows('admin with 2FA: sees category suggestions', 'SELECT 1 FROM public.category_suggestions', 1);
 RESET ROLE;
 
+-- Security audit log (20261221070000) ------------------------------------------------------------
+-- Runs a change, then lists the audit entries it produced as "event:actor" (actor empty when the
+-- change came from the service role or SQL). The caller (rls_test.value) rolls everything back.
+CREATE FUNCTION rls_test.audit_after(p_change text) RETURNS text
+LANGUAGE plpgsql AS $$
+DECLARE before bigint; out text;
+BEGIN
+  SELECT coalesce(max(id), 0) INTO before FROM public.audit_log;
+  EXECUTE p_change;
+  SELECT string_agg(event || ':' || coalesce(actor_id::text, ''), ',' ORDER BY id) INTO out
+  FROM public.audit_log WHERE id > before;
+  RETURN out;
+END $$;
+-- Writes one entry through a trigger, then tries to erase it.
+CREATE FUNCTION rls_test.audit_erase(p_how text) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  UPDATE public.bookings SET status = 'cancelled' WHERE status = 'requested';
+  EXECUTE p_how;
+END $$;
+GRANT EXECUTE ON FUNCTION rls_test.audit_after(text), rls_test.audit_erase(text) TO anon, authenticated;
+GRANT USAGE ON SCHEMA rls_test TO service_role;
+GRANT SELECT, INSERT ON rls_test.results TO service_role;
+GRANT USAGE ON SEQUENCE rls_test.results_n_seq TO service_role;
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA rls_test TO service_role;
+
+-- One committed entry, so the read checks below are meaningful.
+INSERT INTO public.audit_log (event, entity_table, entity_id) VALUES ('role_change', 'profiles', 'seed');
+
+SELECT rls_test.login(:ADM, 'aal2');
+SET ROLE authenticated;
+SELECT rls_test.value('audit: an ID-verification decision is logged with the admin as actor',
+  $q$SELECT rls_test.audit_after($c$UPDATE public.service_providers SET verification_status = 'approved', is_verified = true WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$c$)$q$,
+  'id_verification_decision:aaaaaaaa-0000-4000-8000-00000000000e');
+SELECT rls_test.rows('audit: admin with 2FA reads the log', $q$SELECT 1 FROM public.audit_log WHERE entity_id = 'seed'$q$, 1);
+SELECT rls_test.denied('audit: admin cannot write the log directly',
+  $q$INSERT INTO public.audit_log (event, entity_table, entity_id) VALUES ('role_change', 'profiles', 'x')$q$);
+RESET ROLE;
+
+SELECT rls_test.login(NULL);
+SELECT rls_test.value('audit: a booking status change is logged',
+  $q$SELECT rls_test.audit_after($c$UPDATE public.bookings SET status = 'cancelled' WHERE status = 'requested'$c$)$q$,
+  'booking_status_change:');
+SELECT rls_test.value('audit: a role change is logged',
+  $q$SELECT rls_test.audit_after($c$UPDATE public.profiles SET role = 'provider' WHERE id = 'aaaaaaaa-0000-4000-8000-00000000000c'$c$)$q$,
+  'role_change:');
+SELECT rls_test.value('audit: an unchanged role is not logged',
+  $q$SELECT coalesce(rls_test.audit_after($c$UPDATE public.profiles SET full_name = full_name WHERE id = 'aaaaaaaa-0000-4000-8000-00000000000c'$c$), 'none')$q$,
+  'none');
+SELECT rls_test.value('audit: an account deletion is logged',
+  $q$SELECT rls_test.audit_after($c$DELETE FROM public.profiles WHERE id = 'aaaaaaaa-0000-4000-8000-00000000000c'$c$)$q$,
+  'account_deletion:');
+SELECT rls_test.denied('audit: entries cannot be edited, even by the owner',
+  $q$SELECT rls_test.audit_erase('UPDATE public.audit_log SET event = ''role_change''')$q$);
+SELECT rls_test.denied('audit: entries cannot be deleted, even by the owner',
+  $q$SELECT rls_test.audit_erase('DELETE FROM public.audit_log')$q$);
+SELECT rls_test.denied('audit: the log cannot be truncated, even by the owner', 'TRUNCATE public.audit_log');
+SET ROLE service_role;
+SELECT rls_test.denied('audit: the service role cannot insert entries',
+  $q$INSERT INTO public.audit_log (event, entity_table, entity_id) VALUES ('role_change', 'profiles', 'x')$q$);
+SELECT rls_test.denied('audit: the service role cannot delete entries', 'DELETE FROM public.audit_log');
+RESET ROLE;
+
+SELECT rls_test.login(:ADM, 'aal1');
+SET ROLE authenticated;
+SELECT rls_test.value('audit: admin without 2FA reads nothing',
+  $q$SELECT count(*)::text FROM public.audit_log$q$, '0');
+RESET ROLE;
+SELECT rls_test.login(:C);
+SET ROLE authenticated;
+SELECT rls_test.denied('audit: a member cannot write the log',
+  $q$INSERT INTO public.audit_log (event, entity_table, entity_id) VALUES ('role_change', 'profiles', 'x')$q$);
+SELECT rls_test.value('audit: a member reads nothing', $q$SELECT count(*)::text FROM public.audit_log$q$, '0');
+RESET ROLE;
+SELECT rls_test.login(NULL);
+SET ROLE anon;
+SELECT rls_test.denied('audit: anon cannot read the log', 'SELECT 1 FROM public.audit_log');
+RESET ROLE;
+
 -- Summary ----------------------------------------------------------------------------------------
 SELECT rls_test.login(NULL);
 DO $$

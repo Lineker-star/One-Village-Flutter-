@@ -43,6 +43,14 @@ export const schemas = {
     keys: z.object({ auth: z.string().max(100).optional() }).optional(),
   }),
 
+  clientError: z.object({
+    kind: z.enum(["error", "rejection", "render"]),
+    name: z.string().max(60),
+    message: z.string().max(500),
+    stack: z.string().max(3000),
+    route: z.string().max(20),
+  }),
+
   pushEvent: z.object({
     type: z.enum(["chat_message", "booking_created", "booking_status", "job_application"]),
     id: uuid,
