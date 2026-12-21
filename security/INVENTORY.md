@@ -231,10 +231,12 @@ with 2FA (aal2). Nothing was run against production.
 | 6 | Rate limiter is per instance | **Not changed** (needs a shared store such as Upstash or Supabase; see decisions) | — |
 | 7 | `service_categories` / `ads` / `transactions` | Checked. Categories: admins only. Transactions: read-only for the parties. `ads`: a provider can mark their own row `active`, but no code reads the table (promoted ads use `promoted_ads`, server-only). Left as is. RLS is enabled on every public table. | — |
 | 8 | Dependencies | `npm audit fix` + express update: 23 → 5 advisories, 0 in production dependencies. Left: glob / minimatch (workbox-build) and tar (@capacitor/cli), build-time only, which need major upgrades | c7e36b5 |
+| 10 | Admin accounts identifiable (`profiles.role` public) | Policies call `is_admin()` instead of reading role; role not readable by anon / members; admin rows hidden from non-admins and from `public_provider_cards` (`20261221030000`) | b550bff |
 | 9 | CI | `main.yml` contents: read; all actions pinned by SHA; `@capacitor/assets@3.0.5` pinned | 3cda942 |
 
 ### Behaviour changes
 
+- Admin accounts no longer appear anywhere for other users: a chat with an admin shows "Membre One Village".
 - Signed-out visitors no longer see phone / WhatsApp on community ads (they must sign in). Signed-in
   members still see them everywhere they did before.
 - New chat photos are stored as private paths and shown through 1-hour signed URLs. Someone outside
@@ -249,16 +251,16 @@ production first; finding 1's admin ID view does not, so apply the migrations be
 
 - [ ] **Apply the three migrations on production** (Supabase dashboard → SQL Editor, one at a time, in order):
       `supabase/migrations/20261221000000_hide_provider_id_documents.sql`,
-      `20261221010000_private_profile_columns.sql`, `20261221020000_private_chat_images.sql`.
+      `20261221010000_private_profile_columns.sql`, `20261221020000_private_chat_images.sql`,
+      `20261221030000_hide_admin_accounts.sql` (one combined, all-or-nothing file was prepared for pasting).
       Also apply `20261218000000_admin_audit_log.sql` if not done yet.
       Check afterwards: a signed-out request to
       `/rest/v1/service_providers?select=id_card_number&limit=0` and `/rest/v1/profiles?select=phone&limit=0`
       must both return **401/403 (permission denied)**.
 - [ ] **Then merge** `security/hardening-2026-12-20` into `main` (Vercel deploys it).
-- [ ] **Confirm the data decisions** (defaulted to private where unsure):
-      (a) signed-in members can read every member's phone / WhatsApp (needed by chat, ads, jobs and bookings contact buttons). Should that be limited to people you have a booking or chat with?
-      (b) `profiles.role` stays publicly readable (RLS policies need it), which reveals which accounts are admins;
-      (c) approved providers' `latitude` / `longitude` / `address_text` stay public for the map.
+- [x] **Data decisions (confirmed 2026-12-21):** signed-in members see every member's phone / WhatsApp;
+      admin identities are never shown to non-admins (`20261221030000`). Still open: approved providers'
+      latitude / longitude / address_text stay public for the map.
 - [ ] **HSTS preload:** only if every subdomain of onevillage.site serves HTTPS, add `; preload` to the
       Strict-Transport-Security value in `vercel.json` and submit the domain at hstspreload.org. It is hard to undo.
 - [ ] **CRON_SECRET (optional):** to schedule the popularity job, add a random `CRON_SECRET` in Vercel →
