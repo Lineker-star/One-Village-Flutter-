@@ -9,6 +9,7 @@ import './index.css';
 import {installCityHeaderOnFetch} from './lib/city.ts';
 import {adminSecretFromPath, isAdminLink} from './lib/adminLink.ts';
 import {purgePrivateCaches} from './lib/localData.ts';
+import {installErrorReporting} from './lib/errorReport.ts';
 
 const AdminConsole = lazy(() => import('./components/AdminConsole.tsx'));
 const ClaimAccount = lazy(() => import('./components/ClaimAccount.tsx'));
@@ -17,6 +18,8 @@ const ClaimAccount = lazy(() => import('./components/ClaimAccount.tsx'));
 installCityHeaderOnFetch();
 // Older builds cached signed-in responses in the service worker; drop those caches.
 purgePrivateCaches();
+// Uncaught errors go to /api/client-error, scrubbed of personal data (see errorReport.ts).
+installErrorReporting();
 
 // Rendered as a true sibling of <App/> at the actual React root, not from inside App itself — App
 // has several mutually-exclusive early returns (session-check blank frame, landing page, standalone
