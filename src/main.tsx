@@ -8,12 +8,15 @@ import {useAppLifecycle} from './hooks/useAppLifecycle.ts';
 import './index.css';
 import {installCityHeaderOnFetch} from './lib/city.ts';
 import {adminSecretFromPath, isAdminLink} from './lib/adminLink.ts';
+import {purgePrivateCaches} from './lib/localData.ts';
 
 const AdminConsole = lazy(() => import('./components/AdminConsole.tsx'));
 const ClaimAccount = lazy(() => import('./components/ClaimAccount.tsx'));
 
 // Every /api/* call carries the user's active city so the assistant answers for the right town.
 installCityHeaderOnFetch();
+// Older builds cached signed-in responses in the service worker; drop those caches.
+purgePrivateCaches();
 
 // Rendered as a true sibling of <App/> at the actual React root, not from inside App itself — App
 // has several mutually-exclusive early returns (session-check blank frame, landing page, standalone

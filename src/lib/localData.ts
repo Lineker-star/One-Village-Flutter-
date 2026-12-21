@@ -16,8 +16,18 @@ export function clearLocalUserData(): void {
   } catch {
     /* storage unavailable (private mode) — nothing to clear */
   }
+  purgePrivateCaches();
   // Components holding the same data in memory (the assistant) reset themselves on this event.
   window.dispatchEvent(new Event(SIGNED_OUT_EVENT));
+}
+
+// Service-worker caches that older builds filled with signed-in responses (vite.config.ts now
+// caches public data only). Deleted at startup and at sign-out.
+const PRIVATE_CACHES = ["supabase-rest-cache", "api-get-cache"];
+
+export function purgePrivateCaches(): void {
+  if (typeof caches === "undefined") return;
+  for (const name of PRIVATE_CACHES) caches.delete(name).catch(() => {});
 }
 
 // Unguessable random id (session ids, temporary names): crypto, not Math.random.
