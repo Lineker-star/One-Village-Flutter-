@@ -3,6 +3,10 @@ import { getWritableCity } from "./city.ts";
 import { safeExternalUrl, safeLinkList } from "./safeUrl.ts";
 import { checkUpload } from "./uploadCheck.ts";
 import { randomId } from "./localData.ts";
+import { authErrorMessage } from "./authErrors.ts";
+
+// Errors raised by supabase-js Auth (AuthApiError, AuthWeakPasswordError, ...), as opposed to ours.
+const isAuthError = (err: any): boolean => typeof err?.name === "string" && err.name.startsWith("Auth");
 import { UserProfile, ServiceProvider, ServiceCategory, RealBooking, RealBookingStatus, RealPaymentMethod, ChatMessage, Review } from "../types.ts";
 
 // An empty website is fine; anything else must be a real http(s) address (never javascript:).
@@ -549,7 +553,7 @@ export const supabaseService = {
       return { success: true, user, message: "Compte créé avec succès !" };
     } catch (err: any) {
       console.error("Supabase sign-up error:", err);
-      return { success: false, message: err.message || "Erreur d'inscription." };
+      return { success: false, message: isAuthError(err) ? authErrorMessage(err, "signup") : err.message || "Erreur d'inscription." };
     }
   },
 
@@ -607,7 +611,7 @@ export const supabaseService = {
       return { success: true, user, message: "Connecté avec succès !" };
     } catch (err: any) {
       console.error("Supabase sign-in error:", err);
-      return { success: false, message: err.message || "Email ou mot de passe incorrect." };
+      return { success: false, message: isAuthError(err) ? authErrorMessage(err, "signin") : err.message || "E-mail ou mot de passe incorrect." };
     }
   },
 

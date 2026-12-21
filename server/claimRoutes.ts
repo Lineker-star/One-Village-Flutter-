@@ -1,6 +1,7 @@
 import express from "express";
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { createClient, type SupabaseClient, type User } from "@supabase/supabase-js";
+import { passwordProblem } from "../src/lib/passwordPolicy.ts";
 
 /**
  * Claim flow for providers an admin created offline (see POST /api/admin/providers).
@@ -199,7 +200,8 @@ export function createClaimRouter(getAdmin: () => SupabaseClient | null, supabas
     const code = String(req.body?.code || "").replace(/\s/g, "");
     const password = String(req.body?.password || "");
     if (!/^\d{4,10}$/.test(code)) return fail(res, 400, "Entrez le code reçu par e-mail.");
-    if (password.length < 8 || password.length > 128) return fail(res, 400, "Le mot de passe doit contenir au moins 8 caractères.");
+    const weak = passwordProblem(password, req.body?.language === "en" ? "en" : "fr");
+    if (weak) return fail(res, 400, weak);
 
     const c = await check(req.body);
     if ("error" in c) return fail(res, c.status, c.error);
