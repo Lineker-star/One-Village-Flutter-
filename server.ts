@@ -825,7 +825,7 @@ setInterval(recalculatePopularity, 24 * 60 * 60 * 1000);
 // Public and unauthenticated, so: provider ids only (UUID), a per-IP limit, and a cap on how many
 // distinct ids the in-memory counter holds.
 app.post("/api/providers/:id/view", (req, res) => {
-  const { id } = req.params;
+  const id = String(req.params.id);
   if (!UUID_RE.test(id)) return res.status(400).json({ error: "Invalid provider id." });
   if (aiLimited(req, "view", 60)) return res.status(429).json({ error: "Too many requests." });
   if (!profileViews[id] && Object.keys(profileViews).length >= 20_000) return res.json({ success: true });
@@ -1786,13 +1786,13 @@ app.post("/api/promoted-ads", validateBody(schemas.promotedAd), async (req, res)
 
 app.post("/api/promoted-ads/:id/pay", validateBody(schemas.promotedAdPay), async (req, res) => {
   const uid = await userIdFromRequest(req);
-  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: "Invalid ad id." });
+  if (!UUID_RE.test(String(req.params.id))) return res.status(400).json({ error: "Invalid ad id." });
   if (!uid) return res.status(401).json({ error: "Sign in required." });
   const { paymentMethod, paymentPhone } = req.body || {};
   if (!paymentMethod || !paymentPhone) return res.status(400).json({ error: "Missing payment method or phone number." });
   const { data, error } = await getSupabaseAdmin()!.from("promoted_ads")
     .update({ status: "pending_approval", payment_method: String(paymentMethod).slice(0, 40), payment_phone: String(paymentPhone).slice(0, 30) })
-    .eq("id", req.params.id).eq("provider_id", uid).eq("status", "pending_payment")
+    .eq("id", String(req.params.id)).eq("provider_id", uid).eq("status", "pending_payment")
     .select("*").maybeSingle();
   if (error) return res.status(500).json({ error: "Could not update the campaign." });
   if (!data) return res.status(404).json({ error: "Promoted ad not found." });
@@ -1806,16 +1806,16 @@ app.post("/api/promoted-ads/:id/pay", validateBody(schemas.promotedAdPay), async
 // Best-effort counters (read then write): fine for display, not for billing.
 // Public, so ids are validated and each IP is limited per ad and counter.
 const trackAd = (column: "impressions" | "clicks") => async (req: express.Request, res: express.Response) => {
-  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: "Invalid ad id." });
-  if (aiLimited(req, `ad-${column}:${req.params.id}`, column === "clicks" ? 5 : 20)) {
+  if (!UUID_RE.test(String(req.params.id))) return res.status(400).json({ error: "Invalid ad id." });
+  if (aiLimited(req, `ad-${column}:${String(req.params.id)}`, column === "clicks" ? 5 : 20)) {
     return res.status(429).json({ error: "Too many requests." });
   }
   const db = getSupabaseAdmin();
   if (!db) return res.status(503).json({ error: "Not configured." });
-  const { data } = await db.from("promoted_ads").select("impressions, clicks").eq("id", req.params.id).maybeSingle();
+  const { data } = await db.from("promoted_ads").select("impressions, clicks").eq("id", String(req.params.id)).maybeSingle();
   if (!data) return res.status(404).json({ error: "Ad not found" });
   const value = data[column] + 1;
-  await db.from("promoted_ads").update({ [column]: value }).eq("id", req.params.id);
+  await db.from("promoted_ads").update({ [column]: value }).eq("id", String(req.params.id));
   res.json({ success: true, [column]: value });
 };
 app.post("/api/promoted-ads/:id/track-impression", trackAd("impressions"));
@@ -1914,7 +1914,7 @@ async function startServer() {
   } else {
     const distPath = path.join(process.cwd(), "dist");
     app.use(express.static(distPath));
-    app.get("*", (req, res) => {
+    app.get("/{*splat}", (req, res) => {
       res.sendFile(path.join(distPath, "index.html"));
     });
   }
