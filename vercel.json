@@ -109,6 +109,12 @@
   },
   "redirects": [
     {
+      "source": "/:path*",
+      "has": [{ "type": "host", "value": "onevillage.site" }],
+      "destination": "https://www.onevillage.site/:path*",
+      "permanent": true
+    },
+    {
       "source": "/download/android",
       "destination": "https://github.com/Lineker-star/One-Village-Flutter-/releases/download/android-latest/OneVillage.apk",
       "permanent": false

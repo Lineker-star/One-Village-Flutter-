@@ -58,6 +58,10 @@ function aiLimited(req: express.Request, bucket: string, max: number, windowMs =
   return hit.n > max;
 }
 
+// Route middleware form of the same limiter, for public write endpoints.
+const perIp = (bucket: string, max: number): express.RequestHandler => (req, res, next) =>
+  aiLimited(req, bucket, max) ? res.status(429).json({ error: "Too many requests." }) : next();
+
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 // Constant-time comparison for shared secrets (cron bearer token).
@@ -1473,7 +1477,7 @@ app.get("/api/push/config", (_req, res) => {
   res.json({ publicKey: process.env.VITE_VAPID_PUBLIC_KEY || process.env.VAPID_PUBLIC_KEY || null });
 });
 
-app.post("/api/push/subscribe", validateBody(schemas.pushSubscribe), async (req, res) => {
+app.post("/api/push/subscribe", perIp("push-subscribe", 10), validateBody(schemas.pushSubscribe), async (req, res) => {
   const { endpoint, keys, userAgent } = req.body || {};
   if (!endpoint || typeof endpoint !== "string" || !/^https:\/\//.test(endpoint) || endpoint.length > 1000) {
     return res.status(400).json({ error: "A valid endpoint is required." });
@@ -1504,7 +1508,7 @@ app.post("/api/push/subscribe", validateBody(schemas.pushSubscribe), async (req,
 // Removing a subscription needs proof of owning it: the subscription's own `auth` secret (only the
 // device that subscribed has it) or a session of the user it is bound to. The endpoint URL alone
 // is not enough.
-app.post("/api/push/unsubscribe", validateBody(schemas.pushUnsubscribe), async (req, res) => {
+app.post("/api/push/unsubscribe", perIp("push-subscribe", 10), validateBody(schemas.pushUnsubscribe), async (req, res) => {
   const { endpoint, keys } = req.body || {};
   if (!endpoint || typeof endpoint !== "string") return res.status(400).json({ error: "endpoint is required" });
   const givenAuth = typeof keys?.auth === "string" ? keys.auth : "";
@@ -1538,7 +1542,7 @@ app.get("/api/push/subscription-count", requireAdmin, async (_req, res) => {
 // application, status change); the server re-reads that row with the service role, checks the
 // caller is the one who made it, and notifies the other party. Each event fires at most once.
 const firedPushEvents = new Map<string, number>();
-app.post("/api/push/event", validateBody(schemas.pushEvent), async (req, res) => {
+app.post("/api/push/event", perIp("push-event", 30), validateBody(schemas.pushEvent), async (req, res) => {
   const { type, id } = req.body || {};
   if (typeof type !== "string" || typeof id !== "string" || id.length > 64) {
     return res.status(400).json({ error: "type and id are required." });
@@ -1699,7 +1703,7 @@ app.get("/api/referrals/me", async (req, res) => {
 });
 
 // Records "this member was referred by <code>". Once per member, only for accounts under 30 days old.
-app.post("/api/referrals", validateBody(schemas.referral), async (req, res) => {
+app.post("/api/referrals", perIp("referral", 10), validateBody(schemas.referral), async (req, res) => {
   const uid = await userIdFromRequest(req);
   if (!uid) return res.status(401).json({ error: "Sign in required." });
   const db = getSupabaseAdmin();
@@ -1759,7 +1763,7 @@ app.get("/api/promoted-ads/mine", async (req, res) => {
   res.json((data || []).map((row) => mapPromotedAd(row)));
 });
 
-app.post("/api/promoted-ads", validateBody(schemas.promotedAd), async (req, res) => {
+app.post("/api/promoted-ads", perIp("promoted-ad", 5), validateBody(schemas.promotedAd), async (req, res) => {
   const uid = await userIdFromRequest(req);
   if (!uid) return res.status(401).json({ error: "Sign in required." });
   const { mediaUrl, mediaType, placement, budgetFCFA, startDate, endDate } = req.body || {};
@@ -1784,7 +1788,7 @@ app.post("/api/promoted-ads", validateBody(schemas.promotedAd), async (req, res)
   res.status(201).json(mapPromotedAd(data));
 });
 
-app.post("/api/promoted-ads/:id/pay", validateBody(schemas.promotedAdPay), async (req, res) => {
+app.post("/api/promoted-ads/:id/pay", perIp("promoted-ad-pay", 5), validateBody(schemas.promotedAdPay), async (req, res) => {
   const uid = await userIdFromRequest(req);
   if (!UUID_RE.test(String(req.params.id))) return res.status(400).json({ error: "Invalid ad id." });
   if (!uid) return res.status(401).json({ error: "Sign in required." });

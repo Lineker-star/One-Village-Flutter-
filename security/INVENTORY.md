@@ -375,11 +375,13 @@ production first; finding 1's admin ID view does not, so apply the migrations be
 - [x] **Merge** `security/hardening-2026-12-20` into `main`: done (PR #1), redeployed and checked live.
 - [x] **Phases 2–4:** `20261221040000` applied on production and `security/hardening-2026-12-21` merged (PR #2).
 - [x] **gitleaks in CI:** `.github/workflows/gitleaks.yml` (PR #9).
-- [ ] **Apply `20261221050000_least_privilege_rls.sql` on production**, then merge
-      `security/hardening-phase5-7-2026-12-21`.
+- [x] **Phases 5–7:** `20261221050000` applied on production and PR #17 merged.
+- [ ] **Apply `20261221060000_members_only_profiles.sql` on production** (members-only profiles, CVs and
+      company pages), then merge `security/hardening-public-content-2026-12-21`.
 - [ ] **Auth alerts:** Supabase → Account → Access Tokens → *Generate new token* (for example "auth-alerts");
       GitHub → repository → Settings → Secrets and variables → Actions → *New repository secret* named
-      `SUPABASE_ACCESS_TOKEN` with that value. Then Actions → *Auth alerts* → *Run workflow* once to check.
+      `SUPABASE_ACCESS_TOKEN` with that value (or in a terminal: `gh secret set SUPABASE_ACCESS_TOKEN` and
+      paste it at the hidden prompt). Then Actions → *Auth alerts* → *Run workflow* once to check.
       Failed runs e-mail you when GitHub → Settings → Notifications → Actions is set to e-mail.
 - [ ] **Supabase → Authentication → URL Configuration:** Site URL `https://www.onevillage.site` (today
       `http://localhost:3000`, which e-mail links fall back to). Redirect URLs: only
@@ -406,13 +408,18 @@ production first; finding 1's admin ID view does not, so apply the migrations be
       per minute per IP) for paths starting `/api/claim`, `/api/ai-` and `/api/push/`.
 - [ ] **Vercel → Team → Members:** 2FA on for every member; remove anyone who no longer needs access.
 - [ ] **Vercel → Settings → Domains:** `onevillage.site` redirects (308) to `www.onevillage.site`; remove unused domains.
-- [ ] **Confirm:** CVs attached to a published professional profile (headline and bio filled in) are readable by
-      anyone, and professional profiles and companies are public. The private-by-default alternative is members only.
+- [x] **Decided 2026-12-21:** professional profiles, CVs and full company pages are for signed-in members only
+      (`20261221060000`). Anonymous visitors keep a company name and logo next to public job postings.
 - [x] **Data decisions (confirmed 2026-12-21):** signed-in members see every member's phone / WhatsApp;
       admin identities are never shown to non-admins (`20261221030000`). Still open: approved providers'
       latitude / longitude / address_text stay public for the map.
-- [ ] **HSTS preload:** the header now carries `preload`. Submit the domain at hstspreload.org only if every
-      subdomain of onevillage.site serves HTTPS: removal from the browsers' lists takes months.
+- [ ] **HSTS preload** (requested 2026-12-21; no other subdomain or mail record exists). hstspreload.org rejects the
+      domain today because the apex redirect is Vercel's domain-level redirect, which sends Vercel's default
+      `max-age=63072000` without `includeSubDomains; preload`. `vercel.json` now redirects the apex itself, so:
+      1. Vercel → Project → Settings → Domains → `onevillage.site` → *Edit* → choose *Connect to an environment:
+         Production* instead of *Redirect to www.onevillage.site* → Save.
+      2. Check: `curl -sI https://onevillage.site/` shows a 308 to www **and** the full HSTS header.
+      3. Submit `onevillage.site` at https://hstspreload.org (tick both owner boxes).
 - [ ] **CRON_SECRET (optional):** to schedule the popularity job, add a random `CRON_SECRET` in Vercel →
       Project → Settings → Environment Variables (Production) and a `crons` entry in `vercel.json`.
 - [ ] **Shared rate limiting (optional):** to make the limits hold across serverless instances, add

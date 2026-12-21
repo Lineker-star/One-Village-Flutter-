@@ -23,6 +23,7 @@ import { passwordHint, passwordProblem } from "./lib/passwordPolicy.ts";
 import { noteIncoming, refreshChatUnread, resetChatUnread, useChatUnreadTotal } from "./lib/chatInbox.ts";
 import type { MessageTarget } from "./components/MessagesView.tsx";
 import PromotedAdsCarousel from "./components/PromotedAdsCarousel.tsx";
+import SignInRequired, { takeReturnPath } from "./components/SignInRequired.tsx";
 import { MessagesView, AIGuide, BookingModal, OnboardingFlow, ProviderProfile, ProfileSettings, PublicProfessionalProfile, PublicCompanyPage, JobsBrowsePage, JobDetailPage, ProfessionalDirectoryPage } from "./lazyViews.tsx";
 
 // Code-split heavy, route-level components so they (and their large dependencies — recharts in
@@ -270,9 +271,16 @@ export default function App() {
   const [allOpenJobsForSearch, setAllOpenJobsForSearch] = useState<Awaited<ReturnType<typeof supabaseService.getOpenJobPostings>>>([]);
 
   useEffect(() => {
-    supabaseService.getAllPublicProfessionalProfiles().then(setAllProfessionalProfilesForSearch);
     supabaseService.getOpenJobPostings().then(setAllOpenJobsForSearch);
   }, []);
+  // Professional profiles are for members only, so a guest's search does not include them.
+  useEffect(() => {
+    if (!currentUser?.id) {
+      setAllProfessionalProfilesForSearch([]);
+      return;
+    }
+    supabaseService.getAllPublicProfessionalProfiles().then(setAllProfessionalProfilesForSearch);
+  }, [currentUser?.id]);
 
   const [showAllTrades, setShowAllTrades] = useState(false);
   const [sortOption, setSortOption] = useState<"relevance" | "rating" | "newest" | "price_asc" | "price_desc">("relevance");
@@ -522,6 +530,14 @@ export default function App() {
 
     const unsubscribe = supabaseService.onAuthStateChange((user) => {
       if (!active) return;
+      // Back to the members-only page (profile or company) that asked this visitor to sign in.
+      if (user) {
+        const back = takeReturnPath();
+        if (back) {
+          window.location.replace(back);
+          return;
+        }
+      }
       setCurrentUser(user);
       if (!user && !deepLinkedView) {
         setActiveView("browse");
@@ -1428,14 +1444,6 @@ export default function App() {
     fetchRealProviders();
   };
 
-  // Public professional-profile route — a plain path check since this app has no routing library,
-  // computed once from the URL at first render (see proProfileUserId above). Renders standalone,
-  // bypassing the session check and landing page entirely, since this page must be viewable by
-  // anyone with the link, logged in or not.
-  if (proProfileUserId) {
-    return <PublicProfessionalProfile userId={proProfileUserId} lang={lang} />;
-  }
-
   // Brief blank frame while the initial session check is in flight, so an already-logged-in
   // returning visitor never flashes the landing page before we know they have a valid session.
   if (!sessionChecked) {
@@ -1445,6 +1453,16 @@ export default function App() {
   // Public company page — rendered after the session check (unlike the professional-profile route)
   // so currentUser is resolved and owner-only edit/delete controls show correctly, but still bypasses
   // the landing-page gate so a logged-out visitor can view it directly.
+  // Professional profiles (with their CVs) and company pages are for signed-in members only; the
+  // database refuses them to anonymous visitors too.
+  if ((proProfileUserId || companyPageId) && !currentUser) {
+    return <SignInRequired lang={lang} />;
+  }
+
+  if (proProfileUserId) {
+    return <PublicProfessionalProfile userId={proProfileUserId} lang={lang} />;
+  }
+
   if (companyPageId) {
     return <PublicCompanyPage companyId={companyPageId} lang={lang} currentUserId={currentUser?.id || null} />;
   }
@@ -2540,11 +2558,15 @@ export default function App() {
             {/* VIEW 2c: PROFESSIONAL PROFILES DIRECTORY */}
             {activeView === "professionals" && (
               <div className="animate-fade-in">
+                {!currentUser ? (
+                  <SignInRequired lang={lang} variant="inline" onSignIn={openSignIn} />
+                ) : (
                 <ProfessionalDirectoryPage
                   lang={lang}
                   currentUserId={currentUser?.id || null}
                   onCreateProfile={openProfessionalProfileCreation}
                 />
+                )}
               </div>
             )}
 

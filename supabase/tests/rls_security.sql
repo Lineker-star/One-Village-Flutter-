@@ -249,7 +249,10 @@ SELECT rls_test.denied('anon: cannot resolve referral codes', $q$SELECT public.r
 SELECT rls_test.denied('anon: cannot write PostGIS spatial_ref_sys', 'DELETE FROM public.spatial_ref_sys WHERE srid > 0');
 SELECT rls_test.rows('anon storage: provider media is public', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'provider-media'$q$, 2);
 SELECT rls_test.rows('anon storage: no ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 0);
-SELECT rls_test.rows('anon storage: only CVs of published profiles', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'provider-documents'$q$, 1);
+SELECT rls_test.rows('anon storage: no CVs', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'provider-documents'$q$, 0);
+SELECT rls_test.denied('anon: no professional profiles', 'SELECT 1 FROM public.professional_profiles');
+SELECT rls_test.denied('anon: no full company pages', 'SELECT description FROM public.companies');
+SELECT rls_test.rows('anon: company name and logo for job listings', 'SELECT id, name, logo_url FROM public.companies', 2);
 SELECT rls_test.rows('anon storage: no chat photos', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'chat-images'$q$, 0);
 SELECT rls_test.denied('anon storage: cannot upload',
   $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('provider-media', 'aaaaaaaa-0000-4000-8000-00000000000a/x.jpg')$q$);
@@ -307,6 +310,9 @@ SELECT rls_test.denied('member: no access to the audit log', 'SELECT 1 FROM publ
 SELECT rls_test.denied('member: cannot write spatial_ref_sys', $q$UPDATE public.spatial_ref_sys SET srtext = 'x'$q$);
 SELECT rls_test.rows('member storage: cannot read others'' ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 0);
 SELECT rls_test.rows('member storage: cannot read others'' chat photos', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'chat-images'$q$, 0);
+SELECT rls_test.rows('member storage: reads CVs of published profiles', $q$SELECT 1 FROM storage.objects WHERE name LIKE '%/cv.pdf'$q$, 1);
+SELECT rls_test.rows('member: reads professional profiles', 'SELECT 1 FROM public.professional_profiles', 1);
+SELECT rls_test.rows('member: reads full company pages', 'SELECT description FROM public.companies', 2);
 SELECT rls_test.rows('member storage: cannot read a private CV', $q$SELECT 1 FROM storage.objects WHERE name LIKE '%cv-private.pdf'$q$, 0);
 SELECT rls_test.denied('member storage: cannot upload into someone else''s folder',
   $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000a/fake.jpg')$q$);
@@ -323,6 +329,7 @@ RESET ROLE;
 -- B: client of A ---------------------------------------------------------------------------------
 SELECT rls_test.login(:B);
 SET ROLE authenticated;
+SELECT rls_test.rows('member storage: reads another member''s published CV', $q$SELECT 1 FROM storage.objects WHERE name = 'aaaaaaaa-0000-4000-8000-00000000000c/cv.pdf'$q$, 1);
 SELECT rls_test.rows('client: sees their bookings', 'SELECT 1 FROM public.bookings', 3);
 SELECT rls_test.rows('client: sees the transaction of their booking', 'SELECT 1 FROM public.transactions', 1);
 SELECT rls_test.value('client: a new booking always starts as requested',
