@@ -166,3 +166,27 @@ $$;
 
 REVOKE ALL ON FUNCTION public.get_provider_kyc(uuid[]) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.get_provider_kyc(uuid[]) TO authenticated, service_role;
+
+-- Storage: a verified provider's ID images and selfie cannot be overwritten (same path, new bytes)
+-- or deleted, except by an admin. Before approval the provider can still retake them.
+CREATE OR REPLACE FUNCTION private.kyc_file_locked(p_name text)
+RETURNS boolean
+LANGUAGE sql
+STABLE
+SECURITY DEFINER
+SET search_path = ''
+AS $$
+  SELECT EXISTS (
+    SELECT 1 FROM public.service_providers sp
+    WHERE sp.verification_status = 'approved'
+      AND p_name IN (sp.id_card_front_url, sp.id_card_back_url, sp.selfie_url));
+$$;
+REVOKE ALL ON FUNCTION private.kyc_file_locked(text) FROM PUBLIC, anon;
+GRANT EXECUTE ON FUNCTION private.kyc_file_locked(text) TO authenticated, service_role;
+
+DROP POLICY IF EXISTS objects_kyc_locked_update ON storage.objects;
+CREATE POLICY objects_kyc_locked_update ON storage.objects AS RESTRICTIVE FOR UPDATE TO authenticated
+  USING (bucket_id <> 'id-verification' OR (SELECT private.is_admin()) OR NOT private.kyc_file_locked(name));
+DROP POLICY IF EXISTS objects_kyc_locked_delete ON storage.objects;
+CREATE POLICY objects_kyc_locked_delete ON storage.objects AS RESTRICTIVE FOR DELETE TO authenticated
+  USING (bucket_id <> 'id-verification' OR (SELECT private.is_admin()) OR NOT private.kyc_file_locked(name));

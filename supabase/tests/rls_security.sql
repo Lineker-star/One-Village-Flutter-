@@ -428,6 +428,10 @@ SELECT rls_test.denied('verified provider: cannot remove their ID photo',
   $q$UPDATE public.service_providers SET id_card_front_url = NULL WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
 SELECT rls_test.value('verified provider: sees what is still missing',
   $q$SELECT array_to_string(missing, ',') FROM public.get_provider_kyc(ARRAY['aaaaaaaa-0000-4000-8000-00000000000a']::uuid[])$q$, 'id_back,selfie,gps');
+SELECT rls_test.blocked('verified provider: cannot overwrite their verified ID photo in storage',
+  $q$UPDATE storage.objects SET name = name WHERE bucket_id = 'id-verification' AND name = 'aaaaaaaa-0000-4000-8000-00000000000a/id-front.jpg'$q$);
+SELECT rls_test.blocked('verified provider: cannot delete their verified ID photo from storage',
+  $q$DELETE FROM storage.objects WHERE bucket_id = 'id-verification' AND name = 'aaaaaaaa-0000-4000-8000-00000000000a/id-front.jpg'$q$);
 SELECT rls_test.allowed('provider: can accept a requested booking',
   $q$UPDATE public.bookings SET status = 'accepted' WHERE id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$);
 SELECT rls_test.allowed('provider: can answer a review',
@@ -452,6 +456,8 @@ SELECT rls_test.denied('pending provider: cannot remove their selfie',
   $q$UPDATE public.service_providers SET selfie_url = NULL WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$);
 SELECT rls_test.allowed('pending provider: can retake their selfie before review',
   $q$UPDATE public.service_providers SET selfie_url = 'aaaaaaaa-0000-4000-8000-00000000000d/selfie.jpg', kyc_latitude = 4.571, kyc_longitude = 13.681 WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$);
+SELECT rls_test.allowed('pending provider: can still replace an ID photo before review',
+  $q$UPDATE storage.objects SET name = name WHERE bucket_id = 'id-verification' AND name = 'aaaaaaaa-0000-4000-8000-00000000000d/id-front.jpg'$q$);
 SELECT rls_test.rows('pending provider: reads their own private CV', $q$SELECT 1 FROM storage.objects WHERE name LIKE '%cv-private.pdf'$q$, 1);
 RESET ROLE;
 
