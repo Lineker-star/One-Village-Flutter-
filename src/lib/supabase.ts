@@ -1237,36 +1237,17 @@ export const supabaseService = {
     if (profile.city !== undefined) dbPatch.city = profile.city;
     if (profile.neighborhood !== undefined) dbPatch.neighborhood = profile.neighborhood;
 
-    // profile.referredBy holds the short referral CODE the caller typed in (e.g. "OV-123"), not a
-    // UUID — referred_by is a FK to another profile's id, so it must be resolved first. Throws
-    // instead of silently dropping it so a mistyped code surfaces as an error, not a no-op.
-    if (profile.referredBy) {
-      // resolve_referral_code(): referral_code is not readable through the table (migration
-      // 20261221010000); falls back to the table read while that migration is not applied yet.
-      let referrerId: string | null = null;
-      const rpc = await supabaseClient.rpc("resolve_referral_code", { p_code: profile.referredBy });
-      if (rpc.error?.code === "PGRST202") {
-        const { data: referrer } = await supabaseClient
-          .from("profiles")
-          .select("id")
-          .eq("referral_code", profile.referredBy)
-          .maybeSingle();
-        referrerId = referrer?.id ?? null;
-      } else if (!rpc.error) {
-        referrerId = (rpc.data as string | null) ?? null;
-      }
-      if (!referrerId) {
-        throw new Error("Code de parrainage invalide. Vérifiez le code et réessayez.");
-      }
-      if (referrerId === user.id) {
-        throw new Error("Vous ne pouvez pas utiliser votre propre code de parrainage.");
-      }
-      dbPatch.referred_by = referrerId;
-    }
-
     if (Object.keys(dbPatch).length > 0) {
       const { error } = await supabaseClient.from("profiles").update(dbPatch).eq("id", user.id);
       if (error) throw error;
+    }
+
+    // The referrer is recorded by the server (POST /api/referrals): it checks the code, refuses
+    // self-referral and accounts older than 30 days, and creates the referrals row that credits
+    // the referrer. profiles.referred_by is not writable from the client
+    // (20261221040000_integrity_and_abuse_limits.sql).
+    if (profile.referredBy) {
+      await supabaseService.recordReferral(profile.referredBy);
     }
 
     if (profile.onboarding_completed !== undefined) {
