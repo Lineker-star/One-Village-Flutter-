@@ -2,13 +2,92 @@
 // Shows how many providers are concerned and the exact message, then sends it to their account
 // inbox, as a push notification and by e-mail (when the e-mail service is configured).
 import React, { useEffect, useState } from "react";
-import { BellRing, Loader2, Mail, Send } from "lucide-react";
+import { ArrowRight, BellRing, CheckCircle2, Eye, EyeOff, Loader2, Mail, Send } from "lucide-react";
 import { adminAuth } from "../lib/supabase.ts";
 import { ui } from "./adminUi.tsx";
 
 const ITEM_LABEL: Record<string, string> = {
   id_number: "N° de pièce", id_front: "Recto", id_back: "Verso", selfie: "Selfie", gps: "GPS",
 };
+
+type Followup = {
+  rows: Array<{ userId: string; name: string; business: string | null; status: string; firstSentAt: string; lastSentAt: string; reminders: number; emailed: boolean; readAt: string | null; missing: string[]; completed: boolean }>;
+  summary: { reminded: number; read: number; emailed: number; completed: number; toApprove: number; stillMissing: number };
+};
+const when = (d: string | null) => (d ? new Date(d).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" }) : "");
+const SEEN_KEY = "ov_admin_kyc_completed_seen";
+
+/** Live follow-up of the reminders: who opened them, who completed, who still has items missing. */
+export function KycFollowup({ refreshKey = 0 }: { refreshKey?: number }) {
+  const [f, setF] = useState<Followup | null>(null);
+  useEffect(() => { adminAuth.api("/kyc-reminders/followup").then(setF).catch(() => {}); }, [refreshKey]);
+  if (!f || f.summary.reminded === 0) return null;
+  const s = f.summary;
+  return (
+    <div className="space-y-2">
+      <p className="text-[11px] font-bold text-amber-900">
+        Suivi des rappels : {s.reminded} relancé(s) · {s.emailed} par e-mail · {s.read} ont ouvert le message · {s.completed} dossier(s) complet(s){s.toApprove ? ` dont ${s.toApprove} à approuver` : ""} · {s.stillMissing} encore incomplet(s)
+      </p>
+      <ul className="divide-y divide-amber-100 bg-white border border-amber-100 rounded-xl">
+        {f.rows.map((r) => (
+          <li key={r.userId} className="px-3 py-2 flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 text-[12px]">
+            <span className="flex-1 min-w-0">
+              <span className="font-bold text-amber-950">{r.name}</span>
+              {r.business && r.business !== r.name && <span className="text-amber-800/70"> · {r.business}</span>}
+              <span className="block text-[11px] text-amber-800/70">Relancé le {when(r.lastSentAt)}{r.reminders > 1 ? ` (${r.reminders} fois)` : ""}{r.emailed ? " · e-mail envoyé" : ""}</span>
+            </span>
+            <span className={`inline-flex items-center gap-1 ${r.readAt ? "text-emerald-800" : "text-amber-800/60"}`}>
+              {r.readAt ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}{r.readAt ? `Lu le ${when(r.readAt)}` : "Pas encore lu dans l'app"}
+            </span>
+            <span className="sm:w-56 sm:text-right">
+              {r.completed ? (
+                <span className={`inline-flex items-center gap-1 font-bold ${r.status === "approved" ? "text-emerald-800" : "text-orange-800"}`}>
+                  <CheckCircle2 className="w-3.5 h-3.5" />{r.status === "approved" ? "Complet" : "Complet — à approuver"}
+                </span>
+              ) : (
+                <span className="text-red-800">Manque : {r.missing.map((m) => ITEM_LABEL[m] || m).join(", ")}</span>
+              )}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/** Overview alert: follow-up summary, and a pop-up when more providers have completed since the last visit. */
+export function KycFollowupAlert({ onOpen }: { onOpen: () => void }) {
+  const [f, setF] = useState<Followup | null>(null);
+  useEffect(() => {
+    const load = () => adminAuth.api("/kyc-reminders/followup").then((d: Followup) => {
+      setF(d);
+      try {
+        const seen = Number(localStorage.getItem(SEEN_KEY) || "0");
+        if (d.summary.completed > seen) ui.toast(`${d.summary.completed - seen} prestataire(s) ont complété leur vérification d'identité${d.summary.toApprove ? " — à approuver" : ""}.`, "info");
+        localStorage.setItem(SEEN_KEY, String(d.summary.completed));
+      } catch { /* private mode */ }
+    }).catch(() => {});
+    load();
+    const t = setInterval(load, 120_000);
+    return () => clearInterval(t);
+  }, []);
+  if (!f || f.summary.reminded === 0) return null;
+  const s = f.summary;
+  return (
+    <button type="button" onClick={onOpen} className={`w-full text-left flex items-center gap-3 p-4 rounded-2xl border cursor-pointer transition-colors ${s.toApprove ? "border-orange-200 bg-orange-50 hover:bg-orange-100" : "border-amber-200 bg-[#FBF8F0] hover:bg-amber-50"}`}>
+      <span className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${s.toApprove ? "bg-orange-600 text-white" : "bg-[#E8A317] text-amber-950"}`}><BellRing className="w-5 h-5" /></span>
+      <span className="flex-1 min-w-0">
+        <span className="block text-sm font-black text-amber-950">
+          {s.toApprove ? `${s.toApprove} dossier(s) complété(s) après rappel — à approuver` : "Suivi des rappels de vérification"}
+        </span>
+        <span className="block text-[12px] text-amber-800/80">
+          {s.reminded} relancé(s) · {s.read} ont ouvert le message · {s.completed} complet(s) · {s.stillMissing} encore incomplet(s)
+        </span>
+      </span>
+      <ArrowRight className="w-4 h-4 text-amber-700 shrink-0" />
+    </button>
+  );
+}
 
 export default function AdminKycReminders({ onSent }: { onSent?: () => void }) {
   const [p, setP] = useState<any | null>(null);
@@ -18,6 +97,7 @@ export default function AdminKycReminders({ onSent }: { onSent?: () => void }) {
   const [push, setPush] = useState(true);
   const [email, setEmail] = useState(true);
   const [showEn, setShowEn] = useState(false);
+  const [sentTick, setSentTick] = useState(0);
 
   const load = () => adminAuth.api("/kyc-reminders/preview").then(setP).catch((e) => setError(e.message));
   useEffect(() => { load(); }, []);
@@ -40,6 +120,7 @@ export default function AdminKycReminders({ onSent }: { onSent?: () => void }) {
       const r = await adminAuth.api("/kyc-reminders/send", { method: "POST", body: JSON.stringify({ groups: chosen, channels: { inbox: true, push, email }, minDaysSinceLast: 3 }) });
       ui.toast(`Rappel envoyé à ${r.inbox} prestataire(s) · ${r.push} push · ${r.email} e-mail(s)${r.skippedRecent ? ` · ${r.skippedRecent} ignoré(s) (déjà relancés)` : ""}${r.failed ? ` · ${r.failed} échec(s)` : ""}.`, r.failed ? "error" : "success");
       load();
+      setSentTick((n) => n + 1);
       onSent?.();
     } catch (e) {
       ui.error(e);
@@ -106,6 +187,7 @@ export default function AdminKycReminders({ onSent }: { onSent?: () => void }) {
           </div>
         </>
       )}
+      <KycFollowup refreshKey={sentTick} />
     </section>
   );
 }
