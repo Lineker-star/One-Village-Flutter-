@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 
 import { cityText, useActiveCity } from "../lib/city.ts";
+import { randomId, SIGNED_OUT_EVENT } from "../lib/localData.ts";
 
 interface AIGuideProps {
   onApplyPolishedDescription?: (text: string) => void;
@@ -86,7 +87,7 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
     try {
       let sid = localStorage.getItem("ov_chat_session");
       if (!sid) {
-        sid = `sess_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+        sid = randomId("sess_");
         localStorage.setItem("ov_chat_session", sid);
       }
       chatSessionIdRef.current = sid;
@@ -97,9 +98,19 @@ export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvid
         if (Array.isArray(parsed)) setChatMessages(parsed.filter((m: any) => m && typeof m.content === "string" && (m.content || m.image)).slice(-30));
       }
     } catch {
-      chatSessionIdRef.current = `sess_${Date.now()}`;
+      chatSessionIdRef.current = randomId("sess_");
     }
-    return () => abortRef.current?.abort();
+    // Sign-out wipes the stored transcript; drop the in-memory copy too so it isn't written back.
+    const onSignedOut = () => {
+      abortRef.current?.abort();
+      setChatMessages([]);
+      chatSessionIdRef.current = randomId("sess_");
+    };
+    window.addEventListener(SIGNED_OUT_EVENT, onSignedOut);
+    return () => {
+      window.removeEventListener(SIGNED_OUT_EVENT, onSignedOut);
+      abortRef.current?.abort();
+    };
   }, []);
 
   // Persist the transcript (photos only as small previews; drop them if storage is full).

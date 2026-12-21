@@ -1,6 +1,17 @@
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { getWritableCity } from "./city.ts";
+import { safeExternalUrl, safeLinkList } from "./safeUrl.ts";
+import { checkUpload } from "./uploadCheck.ts";
+import { randomId } from "./localData.ts";
 import { UserProfile, ServiceProvider, ServiceCategory, RealBooking, RealBookingStatus, RealPaymentMethod, ChatMessage, Review } from "../types.ts";
+
+// An empty website is fine; anything else must be a real http(s) address (never javascript:).
+function checkedWebsite(raw: string | null | undefined): string | null {
+  if (!raw || !raw.trim()) return null;
+  const url = safeExternalUrl(raw);
+  if (!url) throw new Error("Adresse du site web invalide (ex. https://exemple.cm).");
+  return url;
+}
 
 const SUPABASE_URL = (import.meta as any).env?.VITE_SUPABASE_URL || "";
 const SUPABASE_ANON_KEY = (import.meta as any).env?.VITE_SUPABASE_ANON_KEY || "";
@@ -1228,36 +1239,17 @@ export const supabaseService = {
     if (profile.city !== undefined) dbPatch.city = profile.city;
     if (profile.neighborhood !== undefined) dbPatch.neighborhood = profile.neighborhood;
 
-    // profile.referredBy holds the short referral CODE the caller typed in (e.g. "OV-123"), not a
-    // UUID — referred_by is a FK to another profile's id, so it must be resolved first. Throws
-    // instead of silently dropping it so a mistyped code surfaces as an error, not a no-op.
-    if (profile.referredBy) {
-      // resolve_referral_code(): referral_code is not readable through the table (migration
-      // 20261221010000); falls back to the table read while that migration is not applied yet.
-      let referrerId: string | null = null;
-      const rpc = await supabaseClient.rpc("resolve_referral_code", { p_code: profile.referredBy });
-      if (rpc.error?.code === "PGRST202") {
-        const { data: referrer } = await supabaseClient
-          .from("profiles")
-          .select("id")
-          .eq("referral_code", profile.referredBy)
-          .maybeSingle();
-        referrerId = referrer?.id ?? null;
-      } else if (!rpc.error) {
-        referrerId = (rpc.data as string | null) ?? null;
-      }
-      if (!referrerId) {
-        throw new Error("Code de parrainage invalide. Vérifiez le code et réessayez.");
-      }
-      if (referrerId === user.id) {
-        throw new Error("Vous ne pouvez pas utiliser votre propre code de parrainage.");
-      }
-      dbPatch.referred_by = referrerId;
-    }
-
     if (Object.keys(dbPatch).length > 0) {
       const { error } = await supabaseClient.from("profiles").update(dbPatch).eq("id", user.id);
       if (error) throw error;
+    }
+
+    // The referrer is recorded by the server (POST /api/referrals): it checks the code, refuses
+    // self-referral and accounts older than 30 days, and creates the referrals row that credits
+    // the referrer. profiles.referred_by is not writable from the client
+    // (20261221040000_integrity_and_abuse_limits.sql).
+    if (profile.referredBy) {
+      await supabaseService.recordReferral(profile.referredBy);
     }
 
     if (profile.onboarding_completed !== undefined) {
@@ -1278,7 +1270,9 @@ export const supabaseService = {
     file: File,
     filename: string
   ): Promise<string> {
-    const isImage = file.type.startsWith("image/");
+    // The bytes, not the file name, decide the type; public avatars/banners must be images.
+    const checked = await checkUpload(file, bucket === "provider-media" ? "image" : "image-or-pdf");
+    const isImage = checked.type.startsWith("image/");
     if (!supabaseClient) {
       return isImage ? mockSupabase.compressAndUpload(file, bucket) : `${userId}/${filename}`;
     }
@@ -1292,7 +1286,7 @@ export const supabaseService = {
     }
 
     const { error } = await supabaseClient.storage.from(bucket).upload(path, blob, {
-      contentType: file.type || "application/octet-stream",
+      contentType: isImage ? blob.type || checked.type : checked.type,
       upsert: true,
     });
     if (error) throw error;
@@ -1435,7 +1429,7 @@ export const supabaseService = {
       availabilityStatus: data.availability_status,
       cvPath: data.cv_url || null,
       cvSignedUrl,
-      portfolioLinks: Array.isArray(data.portfolio_links) ? data.portfolio_links : [],
+      portfolioLinks: safeLinkList(Array.isArray(data.portfolio_links) ? data.portfolio_links : []),
     };
   },
 
@@ -1463,7 +1457,7 @@ export const supabaseService = {
       skills: input.skills,
       years_experience: input.yearsExperience,
       availability_status: input.availabilityStatus,
-      portfolio_links: input.portfolioLinks,
+      portfolio_links: safeLinkList(input.portfolioLinks),
     };
     if (input.cvPath !== undefined) payload.cv_url = input.cvPath;
 
@@ -1559,7 +1553,7 @@ export const supabaseService = {
       yearsExperience: data.years_experience,
       availabilityStatus: data.availability_status,
       cvSignedUrl,
-      portfolioLinks: Array.isArray(data.portfolio_links) ? data.portfolio_links : [],
+      portfolioLinks: safeLinkList(Array.isArray(data.portfolio_links) ? data.portfolio_links : []),
       createdAt: data.created_at,
     };
   },
@@ -1611,7 +1605,7 @@ export const supabaseService = {
       yearsExperience: data.years_experience,
       availabilityStatus: data.availability_status,
       cvSignedUrl,
-      portfolioLinks: Array.isArray(data.portfolio_links) ? data.portfolio_links : [],
+      portfolioLinks: safeLinkList(Array.isArray(data.portfolio_links) ? data.portfolio_links : []),
       isServiceProvider: !!providerRow,
     };
   },
@@ -1671,8 +1665,8 @@ export const supabaseService = {
       coverImageUrl: data.cover_image_url,
       industry: data.industry || "",
       neighborhoodId: data.neighborhood_id || "",
-      website: data.website || "",
-      socialLinks: Array.isArray(data.social_links) ? data.social_links : [],
+      website: safeExternalUrl(data.website) || "",
+      socialLinks: safeLinkList(Array.isArray(data.social_links) ? data.social_links : []),
     };
   },
 
@@ -1699,10 +1693,10 @@ export const supabaseService = {
         industry: input.industry || null,
         neighborhood_id: input.neighborhoodId || null,
         city: writableCity(),
-        website: input.website || null,
+        website: checkedWebsite(input.website),
         logo_url: input.logoUrl || null,
         cover_image_url: input.coverImageUrl || null,
-        social_links: input.socialLinks,
+        social_links: safeLinkList(input.socialLinks),
       })
       .select("id")
       .single();
@@ -1730,8 +1724,8 @@ export const supabaseService = {
       description: input.description || null,
       industry: input.industry || null,
       neighborhood_id: input.neighborhoodId || null,
-      website: input.website || null,
-      social_links: input.socialLinks,
+      website: checkedWebsite(input.website),
+      social_links: safeLinkList(input.socialLinks),
     };
     if (input.logoUrl !== undefined) payload.logo_url = input.logoUrl;
     if (input.coverImageUrl !== undefined) payload.cover_image_url = input.coverImageUrl;
@@ -1787,8 +1781,8 @@ export const supabaseService = {
       coverImageUrl: data.cover_image_url,
       industry: data.industry || "",
       neighborhoodId: data.neighborhood_id || "",
-      website: data.website || "",
-      socialLinks: Array.isArray(data.social_links) ? data.social_links : [],
+      website: safeExternalUrl(data.website) || "",
+      socialLinks: safeLinkList(Array.isArray(data.social_links) ? data.social_links : []),
       openJobCount: count || 0,
     };
   },
@@ -2555,7 +2549,7 @@ export const supabaseService = {
       id_card_front_url: payload.idCardFrontPath || null,
       id_card_back_url: payload.idCardBackPath || null,
       id_card_number: payload.idCardNumber,
-      social_links: { facebook: payload.facebook || null, linkedin: payload.linkedin || null },
+      social_links: { facebook: safeExternalUrl(payload.facebook) || null, linkedin: safeExternalUrl(payload.linkedin) || null },
       has_fixed_pricing: payload.hasFixedPricing,
       base_price: payload.hasFixedPricing ? payload.basePrice : null,
       currency: payload.currency || "XAF",
@@ -3070,11 +3064,11 @@ export const supabaseService = {
   // (20261221020000_private_chat_images.sql).
   async uploadChatImage(chatId: string, senderId: string, file: File | Blob): Promise<string> {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
-    const ext = file.type === "image/jpeg" ? "jpg" : ((file as File).name?.split(".").pop()?.toLowerCase() || "jpg");
-    const path = `${chatId}/${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+    const { type, ext } = await checkUpload(file, "image");
+    const path = `${chatId}/${Date.now()}-${randomId("")}.${ext}`;
     const { error } = await supabaseClient.storage
       .from("chat-images")
-      .upload(path, file, { contentType: file.type, upsert: false });
+      .upload(path, file, { contentType: type, upsert: false });
     if (error) throw error;
     return path;
   },

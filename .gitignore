@@ -14,3 +14,6 @@ android-signing/
 *.p12
 *.jks
 *.keystore
+
+# Supabase CLI local state (linked project, cache)
+supabase/.temp/

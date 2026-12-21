@@ -7,6 +7,7 @@
 import express from "express";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { dropVerifier, isVerifier, issueClaimToken, sweepVerifiers } from "./claimRoutes.ts";
+import { requireUuidParam } from "./validation.ts";
 
 type Res = express.Response;
 const SUSPENDED_PREFIX = "Compte suspendu";
@@ -80,6 +81,7 @@ export async function withProviderNames(db: SupabaseClient, rows: any[]) {
 
 export function createAdminRouter(getService: () => SupabaseClient | null, supabaseUrl: () => string) {
   const r = express.Router();
+  r.param("id", requireUuidParam); // every :id here is a row or account uuid
 
   // requireAdmin has already verified the token, the admin role and 2FA.
   const service = () => {

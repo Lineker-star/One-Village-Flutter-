@@ -4,7 +4,7 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-export default defineConfig(() => {
+export default defineConfig(({ command }) => {
   return {
     plugins: [
       react(),
@@ -68,64 +68,46 @@ export default defineConfig(() => {
           // anywhere here even though it's mentioned as an option for "read-heavy, rarely-changing
           // data" elsewhere, because it returns the cached copy immediately (even while online) and
           // only refreshes the cache in the background — that's exactly the kind of staleness this
-          // project's earlier PWA work explicitly ruled out. Order matters below: Workbox checks
-          // routes in registration order and uses the first match, so the narrowest
-          // exclusions (admin, auth, realtime — always NetworkOnly) are registered before the
-          // broader GET-caching rules that would otherwise also match those same URLs.
+          // project's earlier PWA work explicitly ruled out. Workbox uses the first matching route,
+          // so the public allow-list comes first and the network-only catch-all last.
+          // Only data that is the same for everyone is cached. The cache is keyed by URL alone, so a
+          // signed-in user's response (messages, bookings, phone numbers, signed photo links) must
+          // never land in it: on a shared phone the next person — or a slow-network fallback —
+          // would be served it. Everything not allow-listed below goes to the network only.
           runtimeCaching: [
             {
-              urlPattern: ({ url }) => url.pathname.startsWith('/api/admin/'),
-              handler: 'NetworkOnly',
-            },
-            {
-              // Supabase Auth and Realtime share the *.supabase.co host with the REST/Storage API
-              // — excluded by path before the broader REST rule below, per the explicit
-              // "never cache Auth or Realtime traffic" requirement.
-              urlPattern: ({ url }) =>
+              // Public reads: the provider directory, service categories, public images.
+              urlPattern: ({ url, request }) =>
+                request.method === 'GET' &&
                 url.hostname.endsWith('.supabase.co') &&
-                (url.pathname.startsWith('/auth/') || url.pathname.startsWith('/realtime/')),
-              handler: 'NetworkOnly',
-            },
-            {
-              // Supabase REST/Storage reads (providers, bookings, chats, jobs, professional
-              // profiles, uploaded files, etc.) — NetworkFirst with a short timeout (so a slow
-              // connection falls back to cache quickly rather than hanging the UI) and a short
-              // cache expiration (so the offline fallback itself can't go stale for long).
-              urlPattern: ({ url, request }) => url.hostname.endsWith('.supabase.co') && request.method === 'GET',
+                (url.pathname === '/rest/v1/public_provider_cards' ||
+                  url.pathname === '/rest/v1/service_categories' ||
+                  url.pathname.startsWith('/storage/v1/object/public/')),
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'supabase-rest-cache',
+                cacheName: 'public-data-cache',
                 networkTimeoutSeconds: 4,
-                expiration: { maxEntries: 200, maxAgeSeconds: 5 * 60 },
+                expiration: { maxEntries: 200, maxAgeSeconds: 10 * 60 },
                 cacheableResponse: { statuses: [0, 200] },
               },
             },
             {
-              // Mutations (creating a booking, sending a chat message, posting a job, uploading a
-              // file, etc.) — explicitly NetworkOnly. Workbox never caches non-GET requests by
-              // default even without a matching route, but this makes that guarantee explicit
-              // rather than implicit, matching the same reasoning as the /api/ rules below.
-              urlPattern: ({ url, request }) => url.hostname.endsWith('.supabase.co') && request.method !== 'GET',
-              handler: 'NetworkOnly',
-            },
-            {
-              // This app's own non-admin GET endpoints (providers list, promoted ads) — same
-              // NetworkFirst treatment as Supabase reads, for the same reason.
+              // This app's own public GET endpoints.
               urlPattern: ({ url, request }) =>
-                url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/admin/') && request.method === 'GET',
+                request.method === 'GET' &&
+                ['/api/promoted-ads', '/api/push/config', '/api/ai/status'].includes(url.pathname),
               handler: 'NetworkFirst',
               options: {
-                cacheName: 'api-get-cache',
+                cacheName: 'public-api-cache',
                 networkTimeoutSeconds: 4,
-                expiration: { maxEntries: 100, maxAgeSeconds: 5 * 60 },
-                cacheableResponse: { statuses: [0, 200] },
+                expiration: { maxEntries: 20, maxAgeSeconds: 5 * 60 },
+                cacheableResponse: { statuses: [200] },
               },
             },
             {
-              // Non-GET /api/ routes (the AI guide proxy, promoted-ad submission, etc.) — never
-              // cached, same reasoning as the Supabase mutation rule above.
-              urlPattern: ({ url, request }) =>
-                url.pathname.startsWith('/api/') && !url.pathname.startsWith('/api/admin/') && request.method !== 'GET',
+              // Everything else on Supabase (auth, realtime, private REST, signed storage URLs,
+              // all writes) and every other /api route: network only, never cached.
+              urlPattern: ({ url }) => url.hostname.endsWith('.supabase.co') || url.pathname.startsWith('/api/'),
               handler: 'NetworkOnly',
             },
           ],
@@ -137,6 +119,8 @@ export default defineConfig(() => {
         '@': path.resolve(__dirname, '.'),
       },
     },
+    // Production builds drop console.log/info/debug (they can carry user data); warn and error stay.
+    esbuild: command === "build" ? { pure: ["console.log", "console.info", "console.debug"] } : undefined,
     build: {
       // Split heavy third-party libraries into their own chunks so the initial app shell
       // (index chunk) stays small and the browser can download vendor code in parallel with

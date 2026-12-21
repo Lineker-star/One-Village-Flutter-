@@ -12,6 +12,7 @@ import dotenv from "dotenv";
 import { ServiceProvider, ServiceCategory } from "./src/types.ts";
 import { createAdminRouter, jwtClaims, mapPromotedAd, withProviderNames } from "./server/adminRoutes.ts";
 import { createClaimRouter } from "./server/claimRoutes.ts";
+import { schemas, validateBody, imageMagicMatches } from "./server/validation.ts";
 import { CATEGORY_DETAILS, SUB_CATEGORIES, BERTOUA_NEIGHBORHOODS } from "./src/data/bertouaData.ts";
 import { getNeighborhoodsForCity, getRegionForCity, resolveCityName } from "./src/data/cameroonCities.ts";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -575,7 +576,7 @@ app.get("/api/health", (req, res) => {
 
 
 // Lightweight AI search box query / category matching
-app.post("/api/ai-search", async (req, res) => {
+app.post("/api/ai-search", validateBody(schemas.aiSearch), async (req, res) => {
   if (aiLimited(req, "search", 40)) return res.status(429).json({ error: "Trop de recherches. Patientez une minute." });
   const { query } = req.body;
   if (!query) {
@@ -871,7 +872,7 @@ app.get("/api/cron/refresh-popularity", (req, res) => {
 // still read `chats[p.id].length` as a proxy chat-activity signal — unrelated to this pass.
 
 // Multilingual AI Guide Endpoint
-app.post("/api/ai-guide", async (req, res) => {
+app.post("/api/ai-guide", validateBody(schemas.aiGuide), async (req, res) => {
   if (aiLimited(req, "guide", 20)) return res.status(429).json({ error: "Trop de demandes. Patientez une minute." });
   const { prompt, task, targetLang } = req.body;
   if (!prompt) {
@@ -963,7 +964,7 @@ ${buildJobContextBlock(jobSample)}` : ""}`;
     if (error?.code === "TIMEOUT") {
       return res.status(504).json({ error: "L'assistant met trop de temps à répondre. Réessayez dans un instant." });
     }
-    res.status(500).json({ error: "L'appel à l'IA a échoué. Veuillez réessayer.", details: error.message });
+    res.status(500).json({ error: "L'appel à l'IA a échoué. Veuillez réessayer." });
   }
 });
 
@@ -972,11 +973,10 @@ ${buildJobContextBlock(jobSample)}` : ""}`;
 // translate/polish/pricing tabs), /api/chat maintains an ongoing conversation so the assistant
 // remembers prior turns ("memory and continuity like a normal chatbot").
 //
-// Memory model: the CLIENT is the source of truth for the transcript (it keeps the message
-// array and localStorage), and sends the full history with each request. The server ALSO keeps
-// a best-effort in-memory copy keyed by sessionId — useful on warm instances and for a
-// server-authoritative reset — but never depends on it, so it works correctly on Vercel's
-// serverless (cold) invocations where in-memory state doesn't persist.
+// Memory model: the CLIENT is the only holder of the transcript (it keeps the message
+// array and localStorage), and sends the full history with each request. The server keeps no
+// copy (data minimisation: transcripts can hold personal details), which also suits Vercel's stateless
+// serverless invocations.
 //
 // Provider strategy ("working together"): Gemini is the PRIMARY reasoner. If Gemini is
 // unavailable (no key / quota / timeout / error), the endpoint transparently FALLS BACK to
@@ -984,8 +984,6 @@ ${buildJobContextBlock(jobSample)}` : ""}`;
 // response includes `provider` so the client can show which engine answered.
 
 interface ChatTurn { role: "user" | "assistant"; content: string }
-const chatMemory = new Map<string, { turns: ChatTurn[]; updatedAt: number }>();
-const CHAT_MEMORY_TTL_MS = 1000 * 60 * 60 * 6; // 6h
 const CHAT_MAX_TURNS = 30; // cap history sent to the model to bound tokens
 
 const CHAT_MAX_CHARS = 4000; // per message
@@ -998,12 +996,6 @@ function cleanTurns(messages: any[]): ChatTurn[] {
     .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, CHAT_MAX_CHARS) }));
 }
 
-function pruneChatMemory() {
-  const now = Date.now();
-  for (const [id, entry] of chatMemory) {
-    if (now - entry.updatedAt > CHAT_MEMORY_TTL_MS) chatMemory.delete(id);
-  }
-}
 
 // --- Knowledge integration / real-time app context --------------------------------------
 // Builds a live snapshot of the whole app ecosystem (provider directory, professional profiles,
@@ -1113,7 +1105,7 @@ app.get("/api/ai/status", (_req, res) => {
   res.json({ chat, vision: chat });
 });
 
-app.post("/api/chat", async (req, res) => {
+app.post("/api/chat", validateBody(schemas.chat), async (req, res) => {
   if (aiLimited(req, "chat", 20)) return res.status(429).json({ error: "Vous envoyez beaucoup de messages. Patientez une minute." });
   const { sessionId, messages, lang } = req.body || {};
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -1129,9 +1121,6 @@ app.post("/api/chat", async (req, res) => {
   const sid = (sessionId || "").toString().slice(0, 64) || `sess_${Date.now()}`;
   const effectiveLang: "fr" | "en" = lang === "en" ? "en" : "fr";
 
-  // Persist to the best-effort memory store (client history remains source of truth).
-  pruneChatMemory();
-  chatMemory.set(sid, { turns, updatedAt: Date.now() });
 
   const lastUser = turns[turns.length - 1].content;
   const jobSample = isJobRelatedQuery(lastUser) ? await fetchOpenJobSample(5) : [];
@@ -1216,7 +1205,7 @@ app.post("/api/chat", async (req, res) => {
 // Gemini streams natively; if Gemini is unavailable we fall back to Coarena (streamed if
 // possible, otherwise sent as a single delta). A non-streaming client can still call /api/chat.
 
-app.post("/api/chat/stream", async (req, res) => {
+app.post("/api/chat/stream", validateBody(schemas.chat), async (req, res) => {
   if (aiLimited(req, "chat", 20)) return res.status(429).json({ error: "Vous envoyez beaucoup de messages. Patientez une minute." });
   const { sessionId, messages, lang } = req.body || {};
   if (!Array.isArray(messages) || messages.length === 0) {
@@ -1314,13 +1303,17 @@ app.post("/api/chat/stream", async (req, res) => {
 // One Village (e.g. "identify this object", "what service does this relate to", "read this
 // handwritten note"). Used by the AI Guide's new image-attach button. Falls back to a helpful
 // text response if Gemini isn't configured.
-app.post("/api/ai-vision", async (req, res) => {
+app.post("/api/ai-vision", validateBody(schemas.aiVision), async (req, res) => {
   if (aiLimited(req, "vision", 8)) return res.status(429).json({ error: "Trop d'images analysées. Patientez une minute." });
   const { imageBase64, mimeType, prompt, lang } = req.body || {};
   if (!imageBase64 || typeof imageBase64 !== "string") {
     return res.status(400).json({ error: "imageBase64 is required." });
   }
   if (!/^image\/(jpeg|png|webp|gif|heic|heif)$/.test(String(mimeType || "image/jpeg"))) {
+    return res.status(400).json({ error: "Unsupported image type." });
+  }
+  // The label is client-supplied: check the bytes really are an image before paying for a model call.
+  if (!imageMagicMatches(String(imageBase64).replace(/^data:[^,]*,/, ""))) {
     return res.status(400).json({ error: "Unsupported image type." });
   }
   const ai = getGeminiClient();
@@ -1402,10 +1395,8 @@ app.post("/api/ai-vision", async (req, res) => {
   return res.status(502).json({ error: effectiveLang === "en" ? "Image analysis failed." : "L'analyse de l'image a échoué." });
 });
 
-// Clears a session's stored history (client also clears its local transcript).
-app.post("/api/chat/reset", (req, res) => {
-  const { sessionId } = req.body || {};
-  if (sessionId) chatMemory.delete(String(sessionId).slice(0, 64));
+// Kept for older clients: transcripts are never stored server-side, so there is nothing to clear.
+app.post("/api/chat/reset", (_req, res) => {
   res.json({ ok: true });
 });
 
@@ -1482,7 +1473,7 @@ app.get("/api/push/config", (_req, res) => {
   res.json({ publicKey: process.env.VITE_VAPID_PUBLIC_KEY || process.env.VAPID_PUBLIC_KEY || null });
 });
 
-app.post("/api/push/subscribe", async (req, res) => {
+app.post("/api/push/subscribe", validateBody(schemas.pushSubscribe), async (req, res) => {
   const { endpoint, keys, userAgent } = req.body || {};
   if (!endpoint || typeof endpoint !== "string" || !/^https:\/\//.test(endpoint) || endpoint.length > 1000) {
     return res.status(400).json({ error: "A valid endpoint is required." });
@@ -1513,7 +1504,7 @@ app.post("/api/push/subscribe", async (req, res) => {
 // Removing a subscription needs proof of owning it: the subscription's own `auth` secret (only the
 // device that subscribed has it) or a session of the user it is bound to. The endpoint URL alone
 // is not enough.
-app.post("/api/push/unsubscribe", async (req, res) => {
+app.post("/api/push/unsubscribe", validateBody(schemas.pushUnsubscribe), async (req, res) => {
   const { endpoint, keys } = req.body || {};
   if (!endpoint || typeof endpoint !== "string") return res.status(400).json({ error: "endpoint is required" });
   const givenAuth = typeof keys?.auth === "string" ? keys.auth : "";
@@ -1547,7 +1538,7 @@ app.get("/api/push/subscription-count", requireAdmin, async (_req, res) => {
 // application, status change); the server re-reads that row with the service role, checks the
 // caller is the one who made it, and notifies the other party. Each event fires at most once.
 const firedPushEvents = new Map<string, number>();
-app.post("/api/push/event", async (req, res) => {
+app.post("/api/push/event", validateBody(schemas.pushEvent), async (req, res) => {
   const { type, id } = req.body || {};
   if (typeof type !== "string" || typeof id !== "string" || id.length > 64) {
     return res.status(400).json({ error: "type and id are required." });
@@ -1623,7 +1614,7 @@ app.post("/api/push/event", async (req, res) => {
 
 // Broadcast to every subscribed device, optionally only one city (admin only — /api/admin is
 // guarded by requireAdmin above).
-app.post("/api/admin/push/broadcast", async (req, res) => {
+app.post("/api/admin/push/broadcast", validateBody(schemas.adminPushBroadcast), async (req, res) => {
   const { title, body, url, data, city } = req.body || {};
   if (!title) return res.status(400).json({ error: "title is required" });
   if (!ensureVapid()) return res.status(503).json({ error: "Web Push not configured (missing VAPID keys)." });
@@ -1708,7 +1699,7 @@ app.get("/api/referrals/me", async (req, res) => {
 });
 
 // Records "this member was referred by <code>". Once per member, only for accounts under 30 days old.
-app.post("/api/referrals", async (req, res) => {
+app.post("/api/referrals", validateBody(schemas.referral), async (req, res) => {
   const uid = await userIdFromRequest(req);
   if (!uid) return res.status(401).json({ error: "Sign in required." });
   const db = getSupabaseAdmin();
@@ -1768,7 +1759,7 @@ app.get("/api/promoted-ads/mine", async (req, res) => {
   res.json((data || []).map((row) => mapPromotedAd(row)));
 });
 
-app.post("/api/promoted-ads", async (req, res) => {
+app.post("/api/promoted-ads", validateBody(schemas.promotedAd), async (req, res) => {
   const uid = await userIdFromRequest(req);
   if (!uid) return res.status(401).json({ error: "Sign in required." });
   const { mediaUrl, mediaType, placement, budgetFCFA, startDate, endDate } = req.body || {};
@@ -1793,8 +1784,9 @@ app.post("/api/promoted-ads", async (req, res) => {
   res.status(201).json(mapPromotedAd(data));
 });
 
-app.post("/api/promoted-ads/:id/pay", async (req, res) => {
+app.post("/api/promoted-ads/:id/pay", validateBody(schemas.promotedAdPay), async (req, res) => {
   const uid = await userIdFromRequest(req);
+  if (!UUID_RE.test(req.params.id)) return res.status(400).json({ error: "Invalid ad id." });
   if (!uid) return res.status(401).json({ error: "Sign in required." });
   const { paymentMethod, paymentPhone } = req.body || {};
   if (!paymentMethod || !paymentPhone) return res.status(400).json({ error: "Missing payment method or phone number." });
@@ -1837,7 +1829,7 @@ app.post("/api/promoted-ads/:id/track-click", trackAd("clicks"));
 // client associates via median.onesignal.login(userId) (src/lib/push.ts) — so the ids here are
 // this app's own Supabase user ids, not OneSignal-specific device/player tokens; there is no device
 // token stored anywhere in this project (see 20260726000000_push_subscribers.sql for why).
-app.post("/api/admin/push/send", async (req, res) => {
+app.post("/api/admin/push/send", validateBody(schemas.adminPushSend), async (req, res) => {
   const { userIds, broadcast, title, body, data } = req.body as {
     userIds?: string[];
     broadcast?: boolean;
@@ -1897,13 +1889,13 @@ app.post("/api/admin/push/send", async (req, res) => {
     const result: any = await oneSignalRes.json();
     if (!oneSignalRes.ok) {
       console.error("OneSignal send failed:", result);
-      return res.status(502).json({ error: "OneSignal rejected the notification.", details: result });
+      return res.status(502).json({ error: "OneSignal rejected the notification." });
     }
 
     res.json({ success: true, sent: targetIds.length, oneSignalId: result.id });
   } catch (err: any) {
     console.error("Push send error:", err);
-    res.status(500).json({ error: "Failed to send push notification.", details: err.message });
+    res.status(500).json({ error: "Failed to send push notification." });
   }
 });
 

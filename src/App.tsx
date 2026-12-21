@@ -42,6 +42,7 @@ function SectionFallback() {
   );
 }
 import LandingPage from "./components/LandingPage.tsx";
+import { clearLocalUserData } from "./lib/localData.ts";
 import { supabaseService } from "./lib/supabase.ts";
 import brandLogo from "./assets/images/one_village_logo_1784027088635.jpg";
 import ErrorBoundary from "./components/ErrorBoundary.tsx";
@@ -1051,6 +1052,8 @@ export default function App() {
     await disablePushForDevice();
     setGuestSession(false);
     await supabaseService.signOut();
+    // Nothing personal stays in this browser for the next person (AI transcript, outbox, ...).
+    clearLocalUserData();
     setCurrentUser(null);
     setActiveView("browse");
     setShowLandingPage(true);
