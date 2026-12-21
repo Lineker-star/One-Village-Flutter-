@@ -299,6 +299,72 @@ Zod schemas (21 cases); a live request probe against the built server bundle; th
 - Malformed API requests get a 400 "Requête invalide (field)."
 - The new CHECK constraints are `NOT VALID`: existing rows are not re-checked, but any new or edited row must pass.
 
+## 11. Phases 5–7 (branch `security/hardening-phase5-7-2026-12-21`, 2026-12-21)
+
+Reviewed from the live catalogs (read-only queries) and the Supabase advisors. Every database change is
+in `20261221050000_least_privilege_rls.sql`, tested by `supabase/tests/rls_security.sql` (120 checks,
+also run in CI by `.github/workflows/db-tests.yml`; locally: `npm run test:rls`).
+
+### Phase 5: database, storage, functions
+
+| Area | Before | After |
+|---|---|---|
+| Grants | anon held INSERT/UPDATE/DELETE/TRUNCATE on almost every table (RLS was the only barrier; TRUNCATE bypasses RLS) | anon is read-only and only on public listing data; TRUNCATE/TRIGGER/REFERENCES/MAINTAIN revoked from the API roles; audit log, push endpoints and paid promotions are service-role only; default privileges keep new tables the same |
+| RLS | enabled everywhere, not forced; overlapping permissive policies; implicit WITH CHECK; `auth.uid()` evaluated per row | FORCE RLS on every table; one permissive policy per table, operation and role set; explicit WITH CHECK on every UPDATE; `(SELECT auth.uid())` |
+| Privileged columns | guarded by triggers (verification, rating, booking terms, referral) | unchanged and covered by tests; a job posting may only name a company its poster owns; no self-rating |
+| Functions | 24 SECURITY DEFINER functions callable over `/rpc`; 6 with `search_path=public`, 4 with none | helpers and triggers moved to a `private` schema (not exposed); every function pins `search_path = ''`; only `get_my_profile` and `get_provider_id_documents` are callable, by members, and both check `auth.uid()` |
+| Views | `public_provider_cards` ran with its owner's rights | `security_invoker = true`; admins are excluded by the profiles RLS |
+| `service_popularity` | readable by anyone (booking revenue per category) | closed to the API roles; its refresh trigger runs as the owner |
+| `spatial_ref_sys` (PostGIS) | writable by anon through the API | a statement trigger refuses writes from anon and authenticated |
+| Storage | policies per bucket | one policy per operation; writes only in the user's own folder; ID files and private CVs: owner and 2FA admins; chat photos: participants, path `<chat_id>/<uuid>`; MIME lists narrowed (ID files and documents: JPEG, PNG, PDF) |
+| Realtime | — | only `postgres_changes` channels are used, and Realtime applies the caller's RLS; `realtime.messages` has no policy, so private broadcast channels stay closed |
+| Edge Functions | none deployed | — |
+| Indexes | 21 foreign keys without an index | covering indexes added |
+
+**Advisor findings left on purpose:**
+- `extension_in_public` (PostGIS, unaccent) and `rls_disabled_in_public` (`spatial_ref_sys`): both extensions
+  belong to `supabase_admin`. Moving them needs `DROP EXTENSION`, which would drop `service_providers.location`.
+  Writes to `spatial_ref_sys` are blocked by the trigger above.
+- `authenticated_security_definer_function_executable` for the two app RPCs: they need the definer's rights
+  and check the caller themselves.
+- `rls_enabled_no_policy` (info) for `admin_audit_log`: service role only, by design.
+- `unused_index` (info): recent indexes, kept.
+
+### Phase 6: authentication
+
+- Roles come from `profiles.role`, which members cannot change (tested). Admin access needs that role
+  **and** a 2FA (aal2) session, checked on the server and in RLS.
+- **Fixed:** claim-flow verifier accounts were recognised by `user_metadata`, which members can edit;
+  the marker is now in `app_metadata`.
+- **Fixed:** sign-in and sign-up show fixed messages that don't reveal whether an address has an account.
+  New passwords need 8+ characters with upper case, lower case and a digit (sign-up and claim).
+- Sign-out calls `signOut()` and wipes local data (Phase 2). OAuth returns to the site origin.
+- Live config (from `supabase config pull`): email confirmation on, TOTP on, Google on, 8-digit OTP,
+  **site URL `http://localhost:3000`**, redirect URLs `https://onevillage.site` and `https://www.onevillage.site`.
+  Everything else is at the defaults: minimum password length 6, no complexity, no CAPTCHA, leaked-password
+  protection off. See the checklist below.
+
+### Phase 7: Vercel
+
+- Headers have been enforced since Phase 1 and were checked on the live site with no CSP violation (that check
+  replaced the Report-Only step). Now also: HSTS `preload`, camera and microphone disabled (unused), and the
+  site-wide `Access-Control-Allow-Origin` removed (nothing is cross-origin).
+- `public/` and `dist/` hold no source maps, env files or backups; `.well-known` holds the app-link files.
+- The service worker caches public data only (Phase 4).
+- Auth alerting: `.github/workflows/auth-alerts.yml` checks the Auth logs hourly (counts only).
+
+### Behaviour changes (Phases 5–7)
+
+- Signed-out visitors can no longer read the legacy `ads` table, `service_popularity`, or providers'
+  rejection reasons and CV paths (the app never showed them).
+- A job posting can only be linked to a company its poster owns.
+- The categories of providers who are not approved are hidden from the public.
+- ID files and documents: JPEG, PNG or PDF only (photos are already converted to JPEG on the device).
+- New passwords: 8+ characters with upper case, lower case and a digit. Existing passwords keep working.
+- A wrong e-mail and a wrong password give the same message.
+- **For later migrations:** the helpers are now `private.is_admin()`, `private.is_regular_member()`, etc.,
+  and new functions are not executable by `anon` unless granted explicitly.
+
 ## Manual actions
 
 Do these in this order. The client changes for findings 2 and 3 fall back gracefully if they reach
@@ -307,18 +373,46 @@ production first; finding 1's admin ID view does not, so apply the migrations be
 - [x] **Apply the Phase 1 migrations on production** (`20261221000000`–`20261221030000`): done and
       verified 2026-12-21 (anon gets 401 on `id_card_number`, `phone` and `role`).
 - [x] **Merge** `security/hardening-2026-12-20` into `main`: done (PR #1), redeployed and checked live.
-- [ ] **Apply `20261221040000_integrity_and_abuse_limits.sql` on production** (SQL Editor) **before**
-      merging `security/hardening-2026-12-21`. The client's referral change needs the
-      `guard_profile_update` trigger and `/api/referrals` to be live together.
-- [ ] **Then merge** `security/hardening-2026-12-21` into `main` (one push, given the Vercel build limit).
-- [ ] **Supabase Auth alerting:** Dashboard → Logs → Auth: save a query for failed sign-ins and failed MFA
-      challenges, and turn on email alerts (Project Settings → Notifications) if your plan has them.
-- [ ] **Optional:** add a gitleaks step to CI (`gitleaks/gitleaks-action`, pinned by SHA).
+- [x] **Phases 2–4:** `20261221040000` applied on production and `security/hardening-2026-12-21` merged (PR #2).
+- [x] **gitleaks in CI:** `.github/workflows/gitleaks.yml` (PR #9).
+- [ ] **Apply `20261221050000_least_privilege_rls.sql` on production**, then merge
+      `security/hardening-phase5-7-2026-12-21`.
+- [ ] **Auth alerts:** Supabase → Account → Access Tokens → *Generate new token* (for example "auth-alerts");
+      GitHub → repository → Settings → Secrets and variables → Actions → *New repository secret* named
+      `SUPABASE_ACCESS_TOKEN` with that value. Then Actions → *Auth alerts* → *Run workflow* once to check.
+      Failed runs e-mail you when GitHub → Settings → Notifications → Actions is set to e-mail.
+- [ ] **Supabase → Authentication → URL Configuration:** Site URL `https://www.onevillage.site` (today
+      `http://localhost:3000`, which e-mail links fall back to). Redirect URLs: only
+      `https://www.onevillage.site/**` and `https://onevillage.site/**` (plus `http://localhost:3000/**` only
+      while developing locally). No `*.vercel.app` wildcard.
+- [ ] **Supabase → Authentication → Sign In / Providers → Email:** Confirm email ON (already on);
+      Secure email change ON (confirms both addresses); Secure password change ON; minimum password length 8;
+      password requirements "lowercase, uppercase letters and digits"; email OTP expiry 3600 s or less.
+- [ ] **Supabase → Authentication → Attack Protection:** Leaked password protection ON (HaveIBeenPwned; Pro plan).
+      **Do not turn on CAPTCHA yet:** the sign-in, sign-up and claim screens don't send a CAPTCHA token, so every
+      sign-in would fail. Ask me to add Cloudflare Turnstile first.
+- [ ] **Supabase → Authentication → Rate Limits:** review e-mails (30/h today), sign-ups and sign-ins
+      (30 per 5 min per IP) and token verifications (30 per 5 min per IP).
+- [ ] **Supabase → Authentication → Sessions:** access-token expiry 3600 s; refresh-token rotation ON with a
+      10 s reuse interval (the defaults; confirm). MFA → TOTP stays ON.
+- [ ] **Google Cloud Console → APIs & Services → Credentials → the OAuth client:** Authorized JavaScript origins
+      only `https://www.onevillage.site` and `https://onevillage.site`; Authorized redirect URI only
+      `https://meqegazofwxrzvviixhl.supabase.co/auth/v1/callback`. Keep the client secret only in Supabase.
+- [ ] **Vercel → Settings → Environment Variables:** `SUPABASE_SERVICE_ROLE_KEY`, `CRON_SECRET`, the VAPID private
+      key, AI keys and SMTP keys set for Production only. Previews must not get production secrets (a preview runs
+      any branch, including Dependabot's); if previews need a database, use a Supabase branch or a staging project.
+- [ ] **Vercel → Settings → Deployment Protection:** Vercel Authentication ON for preview deployments.
+- [ ] **Vercel → Firewall:** keep Attack Challenge Mode for incidents; add rate-limit rules (for example 20 requests
+      per minute per IP) for paths starting `/api/claim`, `/api/ai-` and `/api/push/`.
+- [ ] **Vercel → Team → Members:** 2FA on for every member; remove anyone who no longer needs access.
+- [ ] **Vercel → Settings → Domains:** `onevillage.site` redirects (308) to `www.onevillage.site`; remove unused domains.
+- [ ] **Confirm:** CVs attached to a published professional profile (headline and bio filled in) are readable by
+      anyone, and professional profiles and companies are public. The private-by-default alternative is members only.
 - [x] **Data decisions (confirmed 2026-12-21):** signed-in members see every member's phone / WhatsApp;
       admin identities are never shown to non-admins (`20261221030000`). Still open: approved providers'
       latitude / longitude / address_text stay public for the map.
-- [ ] **HSTS preload:** only if every subdomain of onevillage.site serves HTTPS, add `; preload` to the
-      Strict-Transport-Security value in `vercel.json` and submit the domain at hstspreload.org. It is hard to undo.
+- [ ] **HSTS preload:** the header now carries `preload`. Submit the domain at hstspreload.org only if every
+      subdomain of onevillage.site serves HTTPS: removal from the browsers' lists takes months.
 - [ ] **CRON_SECRET (optional):** to schedule the popularity job, add a random `CRON_SECRET` in Vercel →
       Project → Settings → Environment Variables (Production) and a `crons` entry in `vercel.json`.
 - [ ] **Shared rate limiting (optional):** to make the limits hold across serverless instances, add
