@@ -963,7 +963,7 @@ ${buildJobContextBlock(jobSample)}` : ""}`;
     if (error?.code === "TIMEOUT") {
       return res.status(504).json({ error: "L'assistant met trop de temps à répondre. Réessayez dans un instant." });
     }
-    res.status(500).json({ error: "L'appel à l'IA a échoué. Veuillez réessayer.", details: error.message });
+    res.status(500).json({ error: "L'appel à l'IA a échoué. Veuillez réessayer." });
   }
 });
 
@@ -972,11 +972,10 @@ ${buildJobContextBlock(jobSample)}` : ""}`;
 // translate/polish/pricing tabs), /api/chat maintains an ongoing conversation so the assistant
 // remembers prior turns ("memory and continuity like a normal chatbot").
 //
-// Memory model: the CLIENT is the source of truth for the transcript (it keeps the message
-// array and localStorage), and sends the full history with each request. The server ALSO keeps
-// a best-effort in-memory copy keyed by sessionId — useful on warm instances and for a
-// server-authoritative reset — but never depends on it, so it works correctly on Vercel's
-// serverless (cold) invocations where in-memory state doesn't persist.
+// Memory model: the CLIENT is the only holder of the transcript (it keeps the message
+// array and localStorage), and sends the full history with each request. The server keeps no
+// copy (data minimisation: transcripts can hold personal details), which also suits Vercel's stateless
+// serverless invocations.
 //
 // Provider strategy ("working together"): Gemini is the PRIMARY reasoner. If Gemini is
 // unavailable (no key / quota / timeout / error), the endpoint transparently FALLS BACK to
@@ -984,8 +983,6 @@ ${buildJobContextBlock(jobSample)}` : ""}`;
 // response includes `provider` so the client can show which engine answered.
 
 interface ChatTurn { role: "user" | "assistant"; content: string }
-const chatMemory = new Map<string, { turns: ChatTurn[]; updatedAt: number }>();
-const CHAT_MEMORY_TTL_MS = 1000 * 60 * 60 * 6; // 6h
 const CHAT_MAX_TURNS = 30; // cap history sent to the model to bound tokens
 
 const CHAT_MAX_CHARS = 4000; // per message
@@ -998,12 +995,6 @@ function cleanTurns(messages: any[]): ChatTurn[] {
     .map((m: any) => ({ role: m.role, content: String(m.content).slice(0, CHAT_MAX_CHARS) }));
 }
 
-function pruneChatMemory() {
-  const now = Date.now();
-  for (const [id, entry] of chatMemory) {
-    if (now - entry.updatedAt > CHAT_MEMORY_TTL_MS) chatMemory.delete(id);
-  }
-}
 
 // --- Knowledge integration / real-time app context --------------------------------------
 // Builds a live snapshot of the whole app ecosystem (provider directory, professional profiles,
@@ -1129,9 +1120,6 @@ app.post("/api/chat", async (req, res) => {
   const sid = (sessionId || "").toString().slice(0, 64) || `sess_${Date.now()}`;
   const effectiveLang: "fr" | "en" = lang === "en" ? "en" : "fr";
 
-  // Persist to the best-effort memory store (client history remains source of truth).
-  pruneChatMemory();
-  chatMemory.set(sid, { turns, updatedAt: Date.now() });
 
   const lastUser = turns[turns.length - 1].content;
   const jobSample = isJobRelatedQuery(lastUser) ? await fetchOpenJobSample(5) : [];
@@ -1402,10 +1390,8 @@ app.post("/api/ai-vision", async (req, res) => {
   return res.status(502).json({ error: effectiveLang === "en" ? "Image analysis failed." : "L'analyse de l'image a échoué." });
 });
 
-// Clears a session's stored history (client also clears its local transcript).
-app.post("/api/chat/reset", (req, res) => {
-  const { sessionId } = req.body || {};
-  if (sessionId) chatMemory.delete(String(sessionId).slice(0, 64));
+// Kept for older clients: transcripts are never stored server-side, so there is nothing to clear.
+app.post("/api/chat/reset", (_req, res) => {
   res.json({ ok: true });
 });
 
@@ -1897,13 +1883,13 @@ app.post("/api/admin/push/send", async (req, res) => {
     const result: any = await oneSignalRes.json();
     if (!oneSignalRes.ok) {
       console.error("OneSignal send failed:", result);
-      return res.status(502).json({ error: "OneSignal rejected the notification.", details: result });
+      return res.status(502).json({ error: "OneSignal rejected the notification." });
     }
 
     res.json({ success: true, sent: targetIds.length, oneSignalId: result.id });
   } catch (err: any) {
     console.error("Push send error:", err);
-    res.status(500).json({ error: "Failed to send push notification.", details: err.message });
+    res.status(500).json({ error: "Failed to send push notification." });
   }
 });
 
