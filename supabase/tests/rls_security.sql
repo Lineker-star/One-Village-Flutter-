@@ -1,0 +1,417 @@
+-- RLS, storage and privilege tests. Run by scripts/test-rls.sh on a database built from every
+-- migration on top of supabase-shim.sql. Each check runs as the API role a real request would use
+-- (anon, or authenticated with the user's JWT claims) and is rolled back, so checks don't interact.
+-- Ends with an error (non-zero exit) if any check fails.
+\set ON_ERROR_STOP 1
+SET client_min_messages = notice;
+
+-- Harness ----------------------------------------------------------------------------------------
+CREATE SCHEMA rls_test;
+CREATE TABLE rls_test.results (n serial PRIMARY KEY, label text, ok boolean, detail text);
+GRANT USAGE ON SCHEMA rls_test TO anon, authenticated;
+GRANT SELECT, INSERT ON rls_test.results TO anon, authenticated;
+GRANT USAGE ON SEQUENCE rls_test.results_n_seq TO anon, authenticated;
+
+CREATE FUNCTION rls_test.record(p_label text, p_ok boolean, p_detail text) RETURNS void
+LANGUAGE plpgsql AS $$
+BEGIN
+  INSERT INTO rls_test.results (label, ok, detail) VALUES (p_label, p_ok, p_detail);
+  RAISE NOTICE '% [%] % (%)', CASE WHEN p_ok THEN 'PASS' ELSE 'FAIL' END, current_user, p_label, p_detail;
+END $$;
+
+-- SELECT returns exactly `expected` rows.
+CREATE FUNCTION rls_test.rows(p_label text, p_query text, p_expected bigint) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE n bigint;
+BEGIN
+  BEGIN
+    EXECUTE format('SELECT count(*) FROM (%s) q', p_query) INTO n;
+  EXCEPTION WHEN OTHERS THEN
+    PERFORM rls_test.record(p_label, false, 'error: ' || SQLERRM);
+    RETURN;
+  END;
+  PERFORM rls_test.record(p_label, n = p_expected, format('rows=%s, expected %s', n, p_expected));
+END $$;
+
+-- The statement must raise (permission denied, RLS violation, trigger or CHECK).
+CREATE FUNCTION rls_test.denied(p_label text, p_sql text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE err text;
+BEGIN
+  BEGIN
+    EXECUTE p_sql;
+    RAISE EXCEPTION USING ERRCODE = 'TS001';
+  EXCEPTION
+    WHEN SQLSTATE 'TS001' THEN err := NULL;
+    WHEN OTHERS THEN err := SQLERRM;
+  END;
+  PERFORM rls_test.record(p_label, err IS NOT NULL, coalesce('refused: ' || err, 'statement succeeded'));
+END $$;
+
+-- The write must change nothing: refused, or zero rows affected (row hidden by RLS).
+CREATE FUNCTION rls_test.blocked(p_label text, p_sql text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE rc bigint := -1; err text;
+BEGIN
+  BEGIN
+    EXECUTE p_sql;
+    GET DIAGNOSTICS rc = ROW_COUNT;
+    RAISE EXCEPTION USING ERRCODE = 'TS001';
+  EXCEPTION
+    WHEN SQLSTATE 'TS001' THEN NULL;
+    WHEN OTHERS THEN err := SQLERRM;
+  END;
+  PERFORM rls_test.record(p_label, err IS NOT NULL OR rc = 0,
+    coalesce('refused: ' || err, format('rows affected=%s', rc)));
+END $$;
+
+-- A legitimate write succeeds and affects `expected` rows (then is rolled back).
+CREATE FUNCTION rls_test.allowed(p_label text, p_sql text, p_expected bigint DEFAULT 1) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE rc bigint := -1; err text;
+BEGIN
+  BEGIN
+    EXECUTE p_sql;
+    GET DIAGNOSTICS rc = ROW_COUNT;
+    RAISE EXCEPTION USING ERRCODE = 'TS001';
+  EXCEPTION
+    WHEN SQLSTATE 'TS001' THEN NULL;
+    WHEN OTHERS THEN err := SQLERRM;
+  END;
+  PERFORM rls_test.record(p_label, err IS NULL AND rc = p_expected,
+    coalesce('error: ' || err, format('rows affected=%s, expected %s', rc, p_expected)));
+END $$;
+
+-- A single value (query may be a data-modifying WITH), then rolled back.
+CREATE FUNCTION rls_test.value(p_label text, p_sql text, p_expected text) RETURNS void
+LANGUAGE plpgsql AS $$
+DECLARE v text; err text;
+BEGIN
+  BEGIN
+    EXECUTE p_sql INTO v;
+    RAISE EXCEPTION USING ERRCODE = 'TS001';
+  EXCEPTION
+    WHEN SQLSTATE 'TS001' THEN NULL;
+    WHEN OTHERS THEN err := SQLERRM;
+  END;
+  PERFORM rls_test.record(p_label, err IS NULL AND v IS NOT DISTINCT FROM p_expected,
+    coalesce('error: ' || err, format('value=%s, expected %s', v, p_expected)));
+END $$;
+
+-- Sets the JWT claims of the next requests (called as the superuser, before SET ROLE).
+CREATE FUNCTION rls_test.login(p_user uuid, p_aal text DEFAULT 'aal1') RETURNS void
+LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claims',
+    CASE WHEN p_user IS NULL THEN '{}'
+         ELSE json_build_object('sub', p_user, 'role', 'authenticated', 'aal', p_aal)::text END, false);
+$$;
+
+GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA rls_test TO anon, authenticated;
+
+-- Fixtures (as the superuser, no JWT) ------------------------------------------------------------
+-- A: approved provider   B: client   C: client (outsider)   P: pending provider   ADM: admin
+\set A   '''aaaaaaaa-0000-4000-8000-00000000000a'''
+\set B   '''aaaaaaaa-0000-4000-8000-00000000000b'''
+\set C   '''aaaaaaaa-0000-4000-8000-00000000000c'''
+\set P   '''aaaaaaaa-0000-4000-8000-00000000000d'''
+\set ADM '''aaaaaaaa-0000-4000-8000-00000000000e'''
+\set CHAT '''cccccccc-0000-4000-8000-000000000001'''
+\set BK_REQ  '''bbbbbbbb-0000-4000-8000-000000000001'''
+\set BK_DONE '''bbbbbbbb-0000-4000-8000-000000000002'''
+\set BK_RATED '''bbbbbbbb-0000-4000-8000-000000000003'''
+\set CO_B '''dddddddd-0000-4000-8000-00000000000b'''
+\set CO_C '''dddddddd-0000-4000-8000-00000000000c'''
+\set JOB_OPEN '''eeeeeeee-0000-4000-8000-000000000001'''
+\set JOB_CLOSED '''eeeeeeee-0000-4000-8000-000000000002'''
+
+SELECT rls_test.login(NULL);
+INSERT INTO auth.users (id, email, raw_user_meta_data) VALUES
+  (:A,   'a@example.test', '{"role":"provider","full_name":"Alice"}'),
+  (:B,   'b@example.test', '{"role":"client","full_name":"Bob"}'),
+  (:C,   'c@example.test', '{"role":"client","full_name":"Carol"}'),
+  (:P,   'p@example.test', '{"role":"provider","full_name":"Pat"}'),
+  (:ADM, 'admin@example.test', '{"role":"client","full_name":"Admin"}');
+UPDATE public.profiles SET role = 'admin' WHERE id = :ADM;
+UPDATE public.profiles SET phone = '+237 600 00 00 01', whatsapp_number = '+237600000001' WHERE id = :A;
+
+INSERT INTO public.service_categories (name_fr, name_en, slug) VALUES ('Plomberie', 'Plumbing', 'TEST_PLUMBING');
+INSERT INTO public.service_providers (user_id, business_name, description_fr, description_en, address_text,
+  verification_status, is_verified, id_card_number, latitude, longitude)
+VALUES
+  (:A, 'Alice Plomberie', 'fr', 'en', 'Bertoua', 'approved', true, 'ID-A-123', 4.58, 13.68),
+  (:P, 'Pat Services', 'fr', 'en', 'Bertoua', 'pending', false, 'ID-P-456', NULL, NULL);
+INSERT INTO public.provider_services (provider_id, category_id)
+SELECT u, (SELECT id FROM public.service_categories WHERE slug = 'TEST_PLUMBING') FROM unnest(ARRAY[:A, :P]::uuid[]) u;
+
+INSERT INTO public.bookings (id, client_id, provider_id, agreed_price, scheduled_at, status) VALUES
+  (:BK_REQ,   :B, :A, 5000, now() + interval '1 day', 'requested'),
+  (:BK_DONE,  :B, :A, 5000, now() - interval '2 day', 'completed'),
+  (:BK_RATED, :B, :A, 5000, now() - interval '3 day', 'completed');
+INSERT INTO public.ratings (booking_id, client_id, provider_id, stars, comment) VALUES (:BK_RATED, :B, :A, 4, 'Bien');
+INSERT INTO public.transactions (booking_id, provider_id, amount, status) VALUES (:BK_DONE, :A, 5000, 'paid');
+
+INSERT INTO public.chats (id, participant_one_id, participant_two_id) VALUES (:CHAT, :A, :B);
+INSERT INTO public.chat_messages (chat_id, sender_id, content) VALUES (:CHAT, :B, 'Bonjour');
+
+INSERT INTO public.companies (id, owner_id, name) VALUES (:CO_B, :B, 'Bob SARL'), (:CO_C, :C, 'Carol SA');
+INSERT INTO public.job_postings (id, posted_by, company_id, title, description, status) VALUES
+  (:JOB_OPEN, :B, :CO_B, 'Plombier', 'CDI', 'open'),
+  (:JOB_CLOSED, :B, :CO_B, 'Ancien poste', 'Fermé', 'closed');
+INSERT INTO public.job_applications (job_id, applicant_id, cover_note) VALUES (:JOB_OPEN, :C, 'Motivée');
+
+INSERT INTO public.community_ads (poster_id, title, description, status) VALUES
+  (:C, 'Cherche maçon', 'Mur', 'open'), (:C, 'Ancienne annonce', 'Fini', 'closed');
+INSERT INTO public.category_suggestions (category_name, submitted_by) VALUES ('Couture', :C);
+INSERT INTO public.professional_profiles (user_id, headline, bio, cv_url)
+VALUES (:C, 'Comptable', 'Dix ans d''expérience', 'aaaaaaaa-0000-4000-8000-00000000000c/cv.pdf');
+INSERT INTO public.push_subscribers (user_id) VALUES (:A);
+INSERT INTO public.push_subscriptions (endpoint, p256dh, auth, user_id) VALUES ('https://push.example/1', 'k', 's', :A);
+INSERT INTO public.promoted_ads (provider_id, media_url, budget_fcfa, start_date, end_date)
+VALUES (:A, 'https://example.test/ad.jpg', 10000, current_date, current_date + 7);
+INSERT INTO public.referrals (referrer_id, referred_id) VALUES (:B, :C);
+INSERT INTO public.admin_audit_log (admin_id, action, target) VALUES (:ADM, 'test', 'fixture');
+
+INSERT INTO storage.objects (bucket_id, name) VALUES
+  ('provider-media', 'aaaaaaaa-0000-4000-8000-00000000000a/avatar.jpg'),
+  ('provider-media', 'aaaaaaaa-0000-4000-8000-00000000000c/avatar.jpg'),
+  ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000a/id-front.jpg'),
+  ('provider-documents', 'aaaaaaaa-0000-4000-8000-00000000000c/cv.pdf'),
+  ('provider-documents', 'aaaaaaaa-0000-4000-8000-00000000000d/cv-private.pdf'),
+  ('chat-images', 'cccccccc-0000-4000-8000-000000000001/photo.jpg');
+
+-- Structure (as the superuser) -------------------------------------------------------------------
+SELECT rls_test.rows('every public table has RLS enabled and forced',
+  $q$SELECT 1 FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'r'
+       AND pg_get_userbyid(c.relowner) <> 'supabase_admin'
+       AND NOT (c.relrowsecurity AND c.relforcerowsecurity)$q$, 0);
+SELECT rls_test.rows('every public view runs with the caller''s rights (security_invoker)',
+  $q$SELECT 1 FROM pg_class c WHERE c.relnamespace = 'public'::regnamespace AND c.relkind = 'v'
+       AND pg_get_userbyid(c.relowner) <> 'supabase_admin'
+       AND NOT coalesce('security_invoker=true' = ANY (c.reloptions), false)$q$, 0);
+SELECT rls_test.rows('anon can execute no function in the exposed schema',
+  $q$SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname NOT LIKE 'st\_%' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+       AND has_function_privilege('anon', p.oid, 'EXECUTE')$q$, 0);
+SELECT rls_test.rows('only the two app RPCs are executable by members in the exposed schema',
+  $q$SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname NOT LIKE 'st\_%' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
+       AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
+       AND p.proname NOT IN ('get_my_profile', 'get_provider_id_documents')$q$, 0);
+SELECT rls_test.rows('every function pins search_path',
+  $q$SELECT 1 FROM pg_proc p WHERE p.pronamespace IN ('public'::regnamespace, 'private'::regnamespace)
+       AND p.proname NOT LIKE 'st\_%' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') AND p.prokind = 'f'
+       AND NOT EXISTS (SELECT 1 FROM unnest(coalesce(p.proconfig, '{}')) c WHERE c LIKE 'search_path=%')$q$, 0);
+SELECT rls_test.rows('no API role holds TRUNCATE/TRIGGER/REFERENCES on app tables',
+  $q$SELECT 1 FROM pg_class c, unnest(ARRAY['anon', 'authenticated']) r, unnest(ARRAY['TRUNCATE', 'TRIGGER', 'REFERENCES']) pr
+       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v', 'm')
+         AND pg_get_userbyid(c.relowner) <> 'supabase_admin' AND has_table_privilege(r, c.oid, pr)$q$, 0);
+SELECT rls_test.rows('anon holds no write privilege on app tables',
+  $q$SELECT 1 FROM pg_class c, unnest(ARRAY['INSERT', 'UPDATE', 'DELETE']) pr
+       WHERE c.relnamespace = 'public'::regnamespace AND c.relkind IN ('r', 'v', 'm')
+         AND pg_get_userbyid(c.relowner) <> 'supabase_admin' AND has_table_privilege('anon', c.oid, pr)$q$, 0);
+SELECT rls_test.rows('UPDATE policies all have a WITH CHECK',
+  $q$SELECT 1 FROM pg_policies WHERE schemaname IN ('public', 'storage') AND permissive = 'PERMISSIVE'
+       AND cmd IN ('UPDATE', 'ALL') AND with_check IS NULL$q$, 0);
+SELECT rls_test.rows('private buckets: id-verification, provider-documents, chat-images',
+  $q$SELECT 1 FROM storage.buckets WHERE public AND id <> 'provider-media'$q$, 0);
+SELECT rls_test.rows('every bucket has a size limit and a MIME allow-list',
+  $q$SELECT 1 FROM storage.buckets WHERE file_size_limit IS NULL OR allowed_mime_types IS NULL$q$, 0);
+
+-- Anonymous visitor ------------------------------------------------------------------------------
+SELECT rls_test.login(NULL);
+SET ROLE anon;
+SELECT rls_test.rows('anon: sees approved providers only', 'SELECT user_id FROM public.service_providers', 1);
+SELECT rls_test.denied('anon: cannot read ID card numbers', 'SELECT id_card_number FROM public.service_providers');
+SELECT rls_test.denied('anon: cannot read rejection reasons', 'SELECT rejection_reason FROM public.service_providers');
+SELECT rls_test.denied('anon: cannot read phone numbers', 'SELECT phone FROM public.profiles');
+SELECT rls_test.denied('anon: cannot read roles', 'SELECT role FROM public.profiles');
+SELECT rls_test.rows('anon: sees member names, never the admin account', 'SELECT id FROM public.profiles', 4);
+SELECT rls_test.rows('anon: provider cards list the approved provider', 'SELECT * FROM public.public_provider_cards', 1);
+SELECT rls_test.rows('anon: categories of approved providers only', 'SELECT * FROM public.provider_services', 1);
+SELECT rls_test.rows('anon: open job postings only', 'SELECT id FROM public.job_postings', 1);
+SELECT rls_test.rows('anon: open community ads only', 'SELECT id FROM public.community_ads', 1);
+SELECT rls_test.rows('anon: reviews are public', 'SELECT id FROM public.ratings', 1);
+SELECT rls_test.denied('anon: no bookings', 'SELECT 1 FROM public.bookings');
+SELECT rls_test.denied('anon: no chats', 'SELECT 1 FROM public.chats');
+SELECT rls_test.denied('anon: no chat messages', 'SELECT 1 FROM public.chat_messages');
+SELECT rls_test.denied('anon: no job applications', 'SELECT 1 FROM public.job_applications');
+SELECT rls_test.denied('anon: no category suggestions', 'SELECT 1 FROM public.category_suggestions');
+SELECT rls_test.denied('anon: no push subscribers', 'SELECT 1 FROM public.push_subscribers');
+SELECT rls_test.denied('anon: no push endpoints/keys', 'SELECT 1 FROM public.push_subscriptions');
+SELECT rls_test.denied('anon: no promoted-ad payments', 'SELECT 1 FROM public.promoted_ads');
+SELECT rls_test.denied('anon: no referrals', 'SELECT 1 FROM public.referrals');
+SELECT rls_test.denied('anon: no transactions', 'SELECT 1 FROM public.transactions');
+SELECT rls_test.denied('anon: no audit log', 'SELECT 1 FROM public.admin_audit_log');
+SELECT rls_test.denied('anon: cannot post a community ad',
+  $q$INSERT INTO public.community_ads (poster_id, title, description) VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'x', 'y')$q$);
+SELECT rls_test.denied('anon: cannot edit a provider', $q$UPDATE public.service_providers SET business_name = 'x'$q$);
+SELECT rls_test.denied('anon: cannot delete companies', 'DELETE FROM public.companies');
+SELECT rls_test.denied('anon: cannot call get_my_profile', 'SELECT * FROM public.get_my_profile()');
+SELECT rls_test.denied('anon: cannot resolve referral codes', $q$SELECT public.resolve_referral_code('ABC')$q$);
+SELECT rls_test.denied('anon: cannot write PostGIS spatial_ref_sys', 'DELETE FROM public.spatial_ref_sys WHERE srid > 0');
+SELECT rls_test.rows('anon storage: provider media is public', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'provider-media'$q$, 2);
+SELECT rls_test.rows('anon storage: no ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 0);
+SELECT rls_test.rows('anon storage: only CVs of published profiles', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'provider-documents'$q$, 1);
+SELECT rls_test.rows('anon storage: no chat photos', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'chat-images'$q$, 0);
+SELECT rls_test.denied('anon storage: cannot upload',
+  $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('provider-media', 'aaaaaaaa-0000-4000-8000-00000000000a/x.jpg')$q$);
+RESET ROLE;
+
+-- C: a signed-in member with no relation to A and B ----------------------------------------------
+SELECT rls_test.login(:C);
+SET ROLE authenticated;
+SELECT rls_test.rows('member: sees other members'' phone/WhatsApp',
+  $q$SELECT phone FROM public.profiles WHERE id = 'aaaaaaaa-0000-4000-8000-00000000000a' AND phone IS NOT NULL$q$, 1);
+SELECT rls_test.rows('member: never sees the admin account', 'SELECT id FROM public.profiles', 4);
+SELECT rls_test.denied('member: cannot read others'' ID card numbers', 'SELECT id_card_number FROM public.service_providers');
+SELECT rls_test.rows('member: get_my_profile returns only their own row', 'SELECT * FROM public.get_my_profile()', 1);
+SELECT rls_test.rows('member: get_provider_id_documents gives nothing for someone else',
+  $q$SELECT * FROM public.get_provider_id_documents(ARRAY['aaaaaaaa-0000-4000-8000-00000000000a']::uuid[])$q$, 0);
+SELECT rls_test.rows('member: does not see a pending provider', $q$SELECT 1 FROM public.service_providers WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$, 0);
+SELECT rls_test.rows('member: cannot read other people''s chats', 'SELECT 1 FROM public.chats', 0);
+SELECT rls_test.rows('member: cannot read other people''s messages', 'SELECT 1 FROM public.chat_messages', 0);
+SELECT rls_test.denied('member: cannot post into someone else''s chat',
+  $q$INSERT INTO public.chat_messages (chat_id, sender_id, content) VALUES ('cccccccc-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-00000000000c', 'spam')$q$);
+SELECT rls_test.rows('member: cannot read other people''s bookings', 'SELECT 1 FROM public.bookings', 0);
+SELECT rls_test.blocked('member: cannot update someone else''s booking', $q$UPDATE public.bookings SET description = 'x'$q$);
+SELECT rls_test.rows('member: cannot read other people''s transactions', 'SELECT 1 FROM public.transactions', 0);
+SELECT rls_test.rows('member: sees referrals they are part of', 'SELECT 1 FROM public.referrals', 1);
+SELECT rls_test.denied('member: cannot rate a booking that is not theirs',
+  $q$INSERT INTO public.ratings (booking_id, client_id, provider_id, stars) VALUES ('bbbbbbbb-0000-4000-8000-000000000002', 'aaaaaaaa-0000-4000-8000-00000000000c', 'aaaaaaaa-0000-4000-8000-00000000000a', 1)$q$);
+SELECT rls_test.blocked('member: cannot edit another provider', $q$UPDATE public.service_providers SET business_name = 'Hacked'$q$);
+SELECT rls_test.blocked('member: cannot edit another member''s profile',
+  $q$UPDATE public.profiles SET full_name = 'Hacked' WHERE id = 'aaaaaaaa-0000-4000-8000-00000000000b'$q$);
+SELECT rls_test.denied('member: cannot make themselves admin',
+  $q$UPDATE public.profiles SET role = 'admin' WHERE id = 'aaaaaaaa-0000-4000-8000-00000000000c'$q$);
+SELECT rls_test.denied('member: cannot set their own referrer',
+  $q$UPDATE public.profiles SET referred_by = 'aaaaaaaa-0000-4000-8000-00000000000b' WHERE id = 'aaaaaaaa-0000-4000-8000-00000000000c'$q$);
+SELECT rls_test.allowed('member: can edit their own profile',
+  $q$UPDATE public.profiles SET full_name = 'Carol B.' WHERE id = 'aaaaaaaa-0000-4000-8000-00000000000c'$q$);
+SELECT rls_test.value('member: a self-registered provider always starts pending',
+  $q$WITH i AS (INSERT INTO public.service_providers (user_id, business_name, description_fr, description_en, address_text, verification_status, is_verified)
+               VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'Carol', 'fr', 'en', 'Bertoua', 'approved', true)
+               RETURNING verification_status::text || '/' || is_verified::text)
+     SELECT * FROM i$q$, 'pending/false');
+SELECT rls_test.blocked('member: cannot edit someone else''s company', $q$UPDATE public.companies SET name = 'x' WHERE owner_id <> 'aaaaaaaa-0000-4000-8000-00000000000c'$q$);
+SELECT rls_test.blocked('member: cannot delete someone else''s job posting', 'DELETE FROM public.job_postings');
+SELECT rls_test.denied('member: cannot post a job under someone else''s company',
+  $q$INSERT INTO public.job_postings (posted_by, company_id, title, description) VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'dddddddd-0000-4000-8000-00000000000b', 'Fake', 'Fake')$q$);
+SELECT rls_test.allowed('member: can post a job under their own company',
+  $q$INSERT INTO public.job_postings (posted_by, company_id, title, description) VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'dddddddd-0000-4000-8000-00000000000c', 'Comptable', 'CDD')$q$);
+SELECT rls_test.rows('member: sees their own job application', 'SELECT 1 FROM public.job_applications', 1);
+SELECT rls_test.blocked('member: cannot change their application status',
+  $q$UPDATE public.job_applications SET status = 'accepted'$q$);
+SELECT rls_test.rows('member: sees their own category suggestion', 'SELECT 1 FROM public.category_suggestions', 1);
+SELECT rls_test.blocked('member: cannot approve their own category suggestion', $q$UPDATE public.category_suggestions SET status = 'approved'$q$);
+SELECT rls_test.rows('member: no access to others'' push subscriptions', 'SELECT 1 FROM public.push_subscribers', 0);
+SELECT rls_test.denied('member: no access to push endpoints/keys', 'SELECT 1 FROM public.push_subscriptions');
+SELECT rls_test.denied('member: no access to the audit log', 'SELECT 1 FROM public.admin_audit_log');
+SELECT rls_test.denied('member: cannot write spatial_ref_sys', $q$UPDATE public.spatial_ref_sys SET srtext = 'x'$q$);
+SELECT rls_test.rows('member storage: cannot read others'' ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 0);
+SELECT rls_test.rows('member storage: cannot read others'' chat photos', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'chat-images'$q$, 0);
+SELECT rls_test.rows('member storage: cannot read a private CV', $q$SELECT 1 FROM storage.objects WHERE name LIKE '%cv-private.pdf'$q$, 0);
+SELECT rls_test.denied('member storage: cannot upload into someone else''s folder',
+  $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000a/fake.jpg')$q$);
+SELECT rls_test.denied('member storage: cannot upload into a chat they are not in',
+  $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('chat-images', 'cccccccc-0000-4000-8000-000000000001/x.jpg')$q$);
+SELECT rls_test.denied('member storage: cannot move a file into someone else''s folder',
+  $q$UPDATE storage.objects SET name = 'aaaaaaaa-0000-4000-8000-00000000000a/evil.jpg' WHERE name = 'aaaaaaaa-0000-4000-8000-00000000000c/avatar.jpg'$q$);
+SELECT rls_test.blocked('member storage: cannot delete someone else''s file',
+  $q$DELETE FROM storage.objects WHERE name = 'aaaaaaaa-0000-4000-8000-00000000000a/avatar.jpg'$q$);
+SELECT rls_test.allowed('member storage: can upload into their own folder',
+  $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('id-verification', 'aaaaaaaa-0000-4000-8000-00000000000c/id-front.jpg')$q$);
+RESET ROLE;
+
+-- B: client of A ---------------------------------------------------------------------------------
+SELECT rls_test.login(:B);
+SET ROLE authenticated;
+SELECT rls_test.rows('client: sees their bookings', 'SELECT 1 FROM public.bookings', 3);
+SELECT rls_test.rows('client: sees the transaction of their booking', 'SELECT 1 FROM public.transactions', 1);
+SELECT rls_test.value('client: a new booking always starts as requested',
+  $q$WITH i AS (INSERT INTO public.bookings (client_id, provider_id, agreed_price, scheduled_at, status)
+               VALUES ('aaaaaaaa-0000-4000-8000-00000000000b', 'aaaaaaaa-0000-4000-8000-00000000000a', 1000, now() + interval '2 day', 'completed')
+               RETURNING status::text) SELECT * FROM i$q$, 'requested');
+SELECT rls_test.denied('client: cannot book a provider who is not approved',
+  $q$INSERT INTO public.bookings (client_id, provider_id, agreed_price, scheduled_at) VALUES ('aaaaaaaa-0000-4000-8000-00000000000b', 'aaaaaaaa-0000-4000-8000-00000000000d', 1000, now())$q$);
+SELECT rls_test.denied('client: cannot mark a booking completed directly',
+  $q$UPDATE public.bookings SET status = 'completed' WHERE id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$);
+SELECT rls_test.denied('client: cannot change the agreed price',
+  $q$UPDATE public.bookings SET agreed_price = 1 WHERE id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$);
+SELECT rls_test.allowed('client: can rate a completed booking',
+  $q$INSERT INTO public.ratings (booking_id, client_id, provider_id, stars, comment) VALUES ('bbbbbbbb-0000-4000-8000-000000000002', 'aaaaaaaa-0000-4000-8000-00000000000b', 'aaaaaaaa-0000-4000-8000-00000000000a', 5, 'Parfait')$q$);
+SELECT rls_test.denied('client: cannot rate the same booking twice',
+  $q$INSERT INTO public.ratings (booking_id, client_id, provider_id, stars) VALUES ('bbbbbbbb-0000-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-00000000000b', 'aaaaaaaa-0000-4000-8000-00000000000a', 1)$q$);
+SELECT rls_test.denied('client: cannot rate a booking that is not completed',
+  $q$INSERT INTO public.ratings (booking_id, client_id, provider_id, stars) VALUES ('bbbbbbbb-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-00000000000b', 'aaaaaaaa-0000-4000-8000-00000000000a', 5)$q$);
+SELECT rls_test.allowed('client: can message in their chat',
+  $q$INSERT INTO public.chat_messages (chat_id, sender_id, content) VALUES ('cccccccc-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-00000000000b', 'Merci')$q$);
+SELECT rls_test.denied('client: cannot send a message as the other participant',
+  $q$INSERT INTO public.chat_messages (chat_id, sender_id, content) VALUES ('cccccccc-0000-4000-8000-000000000001', 'aaaaaaaa-0000-4000-8000-00000000000a', 'fake')$q$);
+SELECT rls_test.rows('client: sees the photos of their chat', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'chat-images'$q$, 1);
+SELECT rls_test.allowed('client: can upload a photo into their chat',
+  $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('chat-images', 'cccccccc-0000-4000-8000-000000000001/new.jpg')$q$);
+SELECT rls_test.rows('job poster: sees applications to their posting', 'SELECT 1 FROM public.job_applications', 1);
+SELECT rls_test.allowed('job poster: can update an application status',
+  $q$UPDATE public.job_applications SET status = 'reviewed'$q$);
+SELECT rls_test.denied('job poster: cannot rewrite an applicant''s cover note',
+  $q$UPDATE public.job_applications SET cover_note = 'x'$q$);
+SELECT rls_test.rows('job poster: sees their closed posting too', 'SELECT 1 FROM public.job_postings', 2);
+RESET ROLE;
+
+-- A: approved provider ---------------------------------------------------------------------------
+SELECT rls_test.login(:A);
+SET ROLE authenticated;
+SELECT rls_test.allowed('provider: can edit their own listing',
+  $q$UPDATE public.service_providers SET description_fr = 'Nouvelle description' WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
+SELECT rls_test.denied('provider: cannot set their own rating',
+  $q$UPDATE public.service_providers SET average_rating = 5, review_count = 99 WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
+SELECT rls_test.allowed('provider: can accept a requested booking',
+  $q$UPDATE public.bookings SET status = 'accepted' WHERE id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$);
+SELECT rls_test.allowed('provider: can answer a review',
+  $q$UPDATE public.ratings SET response = 'Merci !' WHERE booking_id = 'bbbbbbbb-0000-4000-8000-000000000003'$q$);
+SELECT rls_test.denied('provider: cannot change the stars of a review',
+  $q$UPDATE public.ratings SET stars = 5 WHERE booking_id = 'bbbbbbbb-0000-4000-8000-000000000003'$q$);
+SELECT rls_test.rows('provider: reads their own ID document', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 1);
+SELECT rls_test.rows('provider: get_provider_id_documents returns their own row',
+  $q$SELECT * FROM public.get_provider_id_documents(ARRAY['aaaaaaaa-0000-4000-8000-00000000000a']::uuid[])$q$, 1);
+SELECT rls_test.rows('provider: sees their push subscription', 'SELECT 1 FROM public.push_subscribers', 1);
+RESET ROLE;
+
+-- P: pending provider ----------------------------------------------------------------------------
+SELECT rls_test.login(:P);
+SET ROLE authenticated;
+SELECT rls_test.rows('pending provider: sees their own listing', $q$SELECT 1 FROM public.service_providers WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$, 1);
+SELECT rls_test.denied('pending provider: cannot approve themselves',
+  $q$UPDATE public.service_providers SET verification_status = 'approved', is_verified = true WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$);
+SELECT rls_test.rows('pending provider: reads their own private CV', $q$SELECT 1 FROM storage.objects WHERE name LIKE '%cv-private.pdf'$q$, 1);
+RESET ROLE;
+
+-- Admin ------------------------------------------------------------------------------------------
+SELECT rls_test.login(:ADM, 'aal1');
+SET ROLE authenticated;
+SELECT rls_test.rows('admin without 2FA: no ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 0);
+SELECT rls_test.rows('admin without 2FA: no bookings', 'SELECT 1 FROM public.bookings', 0);
+SELECT rls_test.blocked('admin without 2FA: cannot approve a provider',
+  $q$UPDATE public.service_providers SET verification_status = 'approved' WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$);
+RESET ROLE;
+SELECT rls_test.login(:ADM, 'aal2');
+SET ROLE authenticated;
+SELECT rls_test.rows('admin with 2FA: sees pending providers', 'SELECT 1 FROM public.service_providers', 2);
+SELECT rls_test.rows('admin with 2FA: sees all bookings', 'SELECT 1 FROM public.bookings', 3);
+SELECT rls_test.rows('admin with 2FA: reads ID documents', $q$SELECT 1 FROM storage.objects WHERE bucket_id = 'id-verification'$q$, 1);
+SELECT rls_test.rows('admin with 2FA: reads ID numbers through the RPC',
+  $q$SELECT * FROM public.get_provider_id_documents(ARRAY['aaaaaaaa-0000-4000-8000-00000000000d']::uuid[])$q$, 1);
+SELECT rls_test.allowed('admin with 2FA: can approve a provider',
+  $q$UPDATE public.service_providers SET verification_status = 'approved', is_verified = true WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$);
+SELECT rls_test.rows('admin with 2FA: sees category suggestions', 'SELECT 1 FROM public.category_suggestions', 1);
+RESET ROLE;
+
+-- Summary ----------------------------------------------------------------------------------------
+SELECT rls_test.login(NULL);
+DO $$
+DECLARE total int; failed int;
+BEGIN
+  SELECT count(*), count(*) FILTER (WHERE NOT ok) INTO total, failed FROM rls_test.results;
+  IF failed > 0 THEN
+    RAISE EXCEPTION 'RLS tests: % of % checks FAILED', failed, total;
+  END IF;
+  RAISE NOTICE 'RLS tests: all % checks passed', total;
+END $$;
