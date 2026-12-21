@@ -18,3 +18,12 @@ test("the reminder lists exactly what is missing, in the member's language", () 
   assert.match(en.body, /missing a photo of the back of your ID card\./);
   assert.doesNotMatch(en.body, /cannot be approved/);
 });
+
+test("reminder e-mails escape every value placed in the HTML", async () => {
+  const { reminderEmailHtml } = await import("../../server/email.ts");
+  const html = reminderEmailHtml({ title: "<b>x</b>", body: "a & \"b\" <script>", cta: "Go" }, "https://x.test/?a=1&b=\"2\"", "fr");
+  assert.ok(!html.includes("<script>"));
+  assert.ok(html.includes("&lt;b&gt;x&lt;/b&gt;"));
+  assert.ok(html.includes("a &amp; &quot;b&quot; &lt;script&gt;"));
+  assert.ok(html.includes('href="https://x.test/?a=1&amp;b=&quot;2&quot;"'));
+});
