@@ -59,9 +59,38 @@ export const KYC_LABELS: Record<string, { fr: string; en: string }> = {
   gps: { fr: "Position GPS", en: "GPS location" },
 };
 
+// The preview is a small thumbnail redrawn on a canvas and re-encoded as JPEG, never the picked
+// file itself: lighter on memory, and the page only ever displays pixels it produced. Formats the
+// browser cannot decode (HEIC on some phones) simply show a check mark instead.
 function usePreview(file: File | null): string | null {
-  const url = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
-  useEffect(() => () => { if (url) URL.revokeObjectURL(url); }, [url]);
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => {
+    setUrl(null);
+    if (!file) return;
+    let made: string | null = null;
+    let cancelled = false;
+    (async () => {
+      try {
+        const bmp = await createImageBitmap(file);
+        const scale = Math.min(1, 320 / Math.max(bmp.width, bmp.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(bmp.width * scale));
+        canvas.height = Math.max(1, Math.round(bmp.height * scale));
+        canvas.getContext("2d")?.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+        bmp.close?.();
+        const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.75));
+        if (!blob || cancelled) return;
+        made = URL.createObjectURL(blob);
+        setUrl(made);
+      } catch {
+        /* undecodable here: the check mark stands in */
+      }
+    })();
+    return () => {
+      cancelled = true;
+      if (made) URL.revokeObjectURL(made);
+    };
+  }, [file]);
   return url;
 }
 
@@ -82,8 +111,8 @@ export function PhotoSlot({ lang, label, file, onFile, selfie = false, done = fa
       <div className="h-28 bg-amber-50 border border-amber-200/50 rounded-xl flex items-center justify-center overflow-hidden">
         {preview ? (
           <img src={preview} alt="" className={`w-full h-full ${selfie ? "object-cover" : "object-contain"}`} />
-        ) : done ? (
-          <CheckCircle2 className="w-8 h-8 text-emerald-700" aria-label={fr ? "Déjà fourni" : "Already provided"} />
+        ) : file || done ? (
+          <CheckCircle2 className="w-8 h-8 text-emerald-700" aria-label={file ? (fr ? "Photo choisie" : "Photo selected") : fr ? "Déjà fourni" : "Already provided"} />
         ) : selfie ? (
           <Camera className="w-8 h-8 text-amber-800/40" />
         ) : (
