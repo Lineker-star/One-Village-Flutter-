@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef } from "react";
 import { ServiceCategory } from "../types.ts";
 import { CATEGORY_DETAILS, SUB_CATEGORIES } from "../data/bertouaData.ts";
 import { supabaseService } from "../lib/supabase.ts";
+import { PhotoSlot, GpsCaptureField, type GpsFix } from "./IdentityCapture.tsx";
 import { toTitleCase } from "../lib/textFormat.ts";
 // Leaflet and jsPDF are only needed on the location step and for the receipt download.
 const BertouaMap = React.lazy(() => import("./BertouaMap.tsx"));
@@ -124,6 +125,9 @@ export default function ProviderWizard({
   const [idFrontUrl, setIdFrontUrl] = useState("");
   const [idBackFile, setIdBackFile] = useState<File | null>(null);
   const [idBackUrl, setIdBackUrl] = useState("");
+  const [selfieFile, setSelfieFile] = useState<File | null>(null);
+  const [selfieUrl, setSelfieUrl] = useState("");
+  const [kycGps, setKycGps] = useState<GpsFix | null>(null);
 
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
@@ -277,17 +281,34 @@ export default function ProviderWizard({
         showStepError(lang === "fr" ? "La photo de face de la CNI est requise." : "Front photo of ID card is required.");
         return;
       }
-      // Upload ID files
+      if (!idBackFile && !idBackUrl) {
+        showStepError(lang === "fr" ? "La photo du verso (dos) de la CNI est requise." : "Back photo of ID card is required.");
+        return;
+      }
+      if (!selfieFile && !selfieUrl) {
+        showStepError(lang === "fr" ? "Un selfie est requis pour confirmer que la CNI vous appartient." : "A selfie is required to confirm the ID card is yours.");
+        return;
+      }
+      if (!kycGps) {
+        showStepError(lang === "fr" ? "Capturez votre position GPS pour terminer la vérification." : "Capture your GPS location to complete verification.");
+        return;
+      }
+      // Upload the identity files. Every upload must succeed: the database refuses a registration
+      // whose documents are not really in storage.
       setUploadingMedia(true);
       try {
-        if (idFrontFile && !idFrontUrl) {
-          await handleFileUpload(idFrontFile, "id-verification", "id-front.jpg", setIdFrontUrl);
-        }
-        if (idBackFile && !idBackUrl) {
-          await handleFileUpload(idBackFile, "id-verification", "id-back.jpg", setIdBackUrl);
-        }
-      } catch (e) {
+        const upload = async (file: File | null, current: string, name: string, set: (v: string) => void) => {
+          if (!file || current) return;
+          const path = await supabaseService.uploadProviderMedia("id-verification", userId, file, name);
+          set(path);
+        };
+        await upload(idFrontFile, idFrontUrl, "id-front.jpg", setIdFrontUrl);
+        await upload(idBackFile, idBackUrl, "id-back.jpg", setIdBackUrl);
+        await upload(selfieFile, selfieUrl, "selfie.jpg", setSelfieUrl);
+      } catch (e: any) {
         console.error("ID upload failed", e);
+        showStepError(e?.message || (lang === "fr" ? "Échec de l'envoi des documents. Vérifiez votre connexion et réessayez." : "Could not upload your documents. Check your connection and try again."));
+        return;
       } finally {
         setUploadingMedia(false);
       }
@@ -332,6 +353,8 @@ export default function ProviderWizard({
         idCardNumber: idNumber,
         idCardFrontPath: idFrontUrl || undefined,
         idCardBackPath: idBackUrl || undefined,
+        selfiePath: selfieUrl || undefined,
+        kycGps: kycGps || undefined,
         facebook: facebook || undefined,
         linkedin: linkedin || undefined,
         mainCategorySlug: isOtherCategory ? undefined : mainCategory,
@@ -1176,69 +1199,37 @@ export default function ProviderWizard({
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div className="border border-amber-100 p-4 rounded-xl bg-[#F7F4EC] text-center space-y-3">
-              <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
-                {lang === "fr" ? "CNI Recto (Face)" : "ID Card (Front)"}
-              </span>
-              <div className="h-28 bg-amber-50 border border-amber-200/50 rounded-xl flex items-center justify-center overflow-hidden">
-                {idFrontFile ? (
-                  <img
-                    src={URL.createObjectURL(idFrontFile)}
-                    alt="id-front"
-                    className="w-full h-full object-contain"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <FileText className="w-8 h-8 text-amber-800/40" />
-                )}
-              </div>
-              <label className="px-3.5 py-1.5 border border-amber-300 hover:bg-amber-100 text-[10px] font-bold rounded-lg cursor-pointer transition-all inline-block">
-                {lang === "fr" ? "Télécharger Face" : "Upload Front"}
-                <input
-                  type="file"
-                  accept={IMAGE_ACCEPT}
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files && e.target.files[0]) {
-                      setIdFrontFile(e.target.files[0]);
-                    }
-                  }}
-                />
-              </label>
-            </div>
-
-            <div className="border border-amber-100 p-4 rounded-xl bg-[#F7F4EC] text-center space-y-3">
-              <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
-                {lang === "fr" ? "CNI Verso (Dos)" : "ID Card (Back)"}
-              </span>
-              <div className="h-28 bg-amber-50 border border-amber-200/50 rounded-xl flex items-center justify-center overflow-hidden">
-                {idBackFile ? (
-                  <img
-                    src={URL.createObjectURL(idBackFile)}
-                    alt="id-back"
-                    className="w-full h-full object-contain"
-                    referrerPolicy="no-referrer"
-                  />
-                ) : (
-                  <FileText className="w-8 h-8 text-amber-800/40" />
-                )}
-              </div>
-              <label className="px-3.5 py-1.5 border border-amber-300 hover:bg-amber-100 text-[10px] font-bold rounded-lg cursor-pointer transition-all inline-block">
-                {lang === "fr" ? "Télécharger Dos" : "Upload Back"}
-                <input
-                  type="file"
-                  accept={IMAGE_ACCEPT}
-                  className="hidden"
-                  onChange={(e) => {
-                    if (e.target.files && e.target.files[0]) {
-                      setIdBackFile(e.target.files[0]);
-                    }
-                  }}
-                />
-              </label>
-            </div>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <PhotoSlot
+              lang={lang}
+              label={lang === "fr" ? "CNI Recto (Face)" : "ID Card (Front)"}
+              file={idFrontFile}
+              done={!!idFrontUrl}
+              onFile={(f) => { setIdFrontFile(f); setIdFrontUrl(""); }}
+            />
+            <PhotoSlot
+              lang={lang}
+              label={lang === "fr" ? "CNI Verso (Dos)" : "ID Card (Back)"}
+              file={idBackFile}
+              done={!!idBackUrl}
+              onFile={(f) => { setIdBackFile(f); setIdBackUrl(""); }}
+            />
+            <PhotoSlot
+              lang={lang}
+              label={lang === "fr" ? "Selfie (votre visage)" : "Selfie (your face)"}
+              file={selfieFile}
+              done={!!selfieUrl}
+              selfie
+              onFile={(f) => { setSelfieFile(f); setSelfieUrl(""); }}
+            />
           </div>
+          <p className="text-[11px] text-amber-900/70 leading-relaxed">
+            {lang === "fr"
+              ? "Selfie : visage bien éclairé, sans lunettes de soleil ni chapeau, de face. Les administrateurs le comparent à la photo de votre CNI."
+              : "Selfie: well-lit face, no sunglasses or hat, facing the camera. Administrators compare it with your ID card photo."}
+          </p>
+
+          <GpsCaptureField lang={lang} value={kycGps} onChange={setKycGps} />
         </div>
       )}
 

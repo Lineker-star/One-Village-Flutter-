@@ -1,3 +1,4 @@
+import { KYC_LABELS, distanceKm } from "./IdentityCapture.tsx";
 import React, { useState, useEffect, useMemo } from "react";
 import { motion } from "motion/react";
 import {
@@ -1432,44 +1433,95 @@ export default function AdminDashboard({
 
                     <div className="border-t border-amber-100 pt-3 space-y-2">
                       <span className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
-                        {lang === "fr" ? "Photos de la CNI Soumise :" : "National ID Image Validation :"}
+                        {lang === "fr" ? "CNI, selfie et position :" : "ID card, selfie and location:"}
                       </span>
                       
-                      <div className="grid grid-cols-2 gap-3">
+                      <div className="grid grid-cols-3 gap-3">
                         {p.idCardFrontUrl ? (
-                          <div className="space-y-1">
+                          <a href={p.idCardFrontUrl!} target="_blank" rel="noopener noreferrer" className="space-y-1 block">
                             <span className="text-[9px] text-amber-800 font-serif font-semibold">Recto (Devant)</span>
                             <img
-                              src={p.idCardFrontUrl}
+                              src={p.idCardFrontUrl!}
                               alt="ID Front"
-                              className="w-full h-24 object-cover rounded-xl border border-amber-200 shadow-inner bg-white hover:scale-[1.02] transition-transform cursor-pointer"
+                              className="w-full h-24 object-cover rounded-xl border border-amber-200 shadow-inner bg-white hover:scale-[1.02] transition-transform cursor-zoom-in"
                               referrerPolicy="no-referrer"
                             />
-                          </div>
+                          </a>
                         ) : (
-                          <div className="h-24 bg-amber-100/40 rounded-xl flex items-center justify-center text-[10px] font-medium text-amber-800 italic">No Front Image</div>
+                          <div className="h-24 bg-red-50 border border-red-100 rounded-xl flex items-center justify-center text-[10px] font-bold text-red-800 text-center px-1">Recto manquant</div>
                         )}
-
                         {p.idCardBackUrl ? (
-                          <div className="space-y-1">
+                          <a href={p.idCardBackUrl!} target="_blank" rel="noopener noreferrer" className="space-y-1 block">
                             <span className="text-[9px] text-amber-800 font-serif font-semibold">Verso (Derrière)</span>
                             <img
-                              src={p.idCardBackUrl}
+                              src={p.idCardBackUrl!}
                               alt="ID Back"
-                              className="w-full h-24 object-cover rounded-xl border border-amber-200 shadow-inner bg-white hover:scale-[1.02] transition-transform cursor-pointer"
+                              className="w-full h-24 object-cover rounded-xl border border-amber-200 shadow-inner bg-white hover:scale-[1.02] transition-transform cursor-zoom-in"
                               referrerPolicy="no-referrer"
                             />
-                          </div>
+                          </a>
                         ) : (
-                          <div className="h-24 bg-amber-100/40 rounded-xl flex items-center justify-center text-[10px] font-medium text-amber-800 italic">No Back Image</div>
+                          <div className="h-24 bg-red-50 border border-red-100 rounded-xl flex items-center justify-center text-[10px] font-bold text-red-800 text-center px-1">Verso manquant</div>
+                        )}
+                        {p.selfieUrl ? (
+                          <a href={p.selfieUrl!} target="_blank" rel="noopener noreferrer" className="space-y-1 block">
+                            <span className="text-[9px] text-amber-800 font-serif font-semibold">Selfie</span>
+                            <img
+                              src={p.selfieUrl!}
+                              alt="Selfie"
+                              className="w-full h-24 object-cover rounded-xl border border-amber-200 shadow-inner bg-white hover:scale-[1.02] transition-transform cursor-zoom-in"
+                              referrerPolicy="no-referrer"
+                            />
+                          </a>
+                        ) : (
+                          <div className="h-24 bg-red-50 border border-red-100 rounded-xl flex items-center justify-center text-[10px] font-bold text-red-800 text-center px-1">Selfie manquant</div>
                         )}
                       </div>
+                      {p.gps ? (
+                        <div className="text-[11px] text-amber-900 bg-white border border-amber-100 rounded-xl px-3 py-2 space-y-0.5">
+                          <p>
+                            <strong>GPS :</strong>{" "}
+                            <a
+                              className="underline font-mono"
+                              href={`https://www.openstreetmap.org/?mlat=${p.gps.lat}&mlon=${p.gps.lng}#map=17/${p.gps.lat}/${p.gps.lng}`}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                            >
+                              {p.gps.lat.toFixed(5)}, {p.gps.lng.toFixed(5)}
+                            </a>
+                            {p.gps.accuracy != null && <> · ±{p.gps.accuracy} m</>}
+                            {p.gps.capturedAt && <> · {new Date(p.gps.capturedAt).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short" })}</>}
+                          </p>
+                          {p.listed && (() => {
+                            const km = distanceKm(p.gps!, p.listed!);
+                            return (
+                              <p className={km > 5 ? "text-red-800 font-bold" : "text-emerald-800"}>
+                                {lang === "fr" ? "Distance avec l'adresse déclarée" : "Distance from the listed address"} : {km < 1 ? `${Math.round(km * 1000)} m` : `${km.toFixed(1)} km`}
+                                {km > 5 && (lang === "fr" ? " — à vérifier" : " — check this")}
+                              </p>
+                            );
+                          })()}
+                        </div>
+                      ) : (
+                        <p className="text-[11px] font-bold text-red-800 bg-red-50 border border-red-100 rounded-xl px-3 py-2">
+                          {lang === "fr" ? "Position GPS manquante" : "GPS location missing"}
+                        </p>
+                      )}
+                      {p.missing.length > 0 && (
+                        <p className="text-[11px] text-amber-900 bg-amber-100/60 border border-amber-200 rounded-xl px-3 py-2">
+                          {lang === "fr" ? "Dossier incomplet, approbation impossible. Manquant : " : "Incomplete, cannot be approved. Missing: "}
+                          <strong>{p.missing.map((m) => (lang === "fr" ? KYC_LABELS[m]?.fr : KYC_LABELS[m]?.en) || m).join(", ")}</strong>
+                          {lang === "fr" ? ". Le prestataire voit la liste dans son tableau de bord." : ". The provider sees the list on their dashboard."}
+                        </p>
+                      )}
                     </div>
 
                     <div className="flex gap-2.5 pt-2">
                       <button
                         onClick={() => handleAdminApprove(p.id)}
-                        className="flex-1 bg-emerald-700 hover:bg-emerald-800 text-white font-black text-xs py-2.5 rounded-xl transition-all cursor-pointer shadow-sm text-center"
+                        disabled={p.missing.length > 0}
+                        title={p.missing.length > 0 ? (lang === "fr" ? "Vérification incomplète" : "Verification incomplete") : undefined}
+                        className="flex-1 bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-700/40 disabled:cursor-not-allowed text-white font-black text-xs py-2.5 rounded-xl transition-all cursor-pointer shadow-sm text-center"
                       >
                         {lang === "fr" ? "Approuver (Rendre Public)" : "Approve & Verify Merchant"}
                       </button>

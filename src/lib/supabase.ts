@@ -407,6 +407,19 @@ function writableCity(): string {
 // Unified service API matching the real / mock capabilities seamlessly
 // ─── ADMIN CONSOLE AUTH ─── password + mandatory TOTP (Supabase MFA). Used only by AdminConsole and
 // its tabs; server.ts and the RLS policies enforce the same aal2 requirement independently.
+// Identity verification record (migration 20261221080000), from get_provider_kyc(): the owner's own,
+// or any provider's for an admin whose session passed 2FA. Paths are private storage paths.
+export type ProviderKyc = {
+  userId: string;
+  idCardNumber: string | null;
+  idCardFrontPath: string | null;
+  idCardBackPath: string | null;
+  selfiePath: string | null;
+  gps: { lat: number; lng: number; accuracy: number | null; capturedAt: string | null } | null;
+  listed: { lat: number; lng: number } | null;
+  missing: string[];
+};
+
 export type AdminAuthState =
   | { step: "signin" }
   | { step: "enroll" }
@@ -865,6 +878,10 @@ export const supabaseService = {
     idNumber: string;
     idCardFrontUrl: string | null;
     idCardBackUrl: string | null;
+    selfieUrl: string | null;
+    gps: ProviderKyc["gps"];
+    listed: ProviderKyc["listed"];
+    missing: string[];
     category: string;
     rateFCFA: number;
     rateUnit: string;
@@ -886,14 +903,15 @@ export const supabaseService = {
       return [];
     }
 
-    const docs = await supabaseService.getProviderIdDocuments((data || []).map((row: any) => row.user_id));
+    const kycs = await supabaseService.getProviderKyc((data || []).map((row: any) => row.user_id));
     return Promise.all(
       (data || []).map(async (row: any) => {
         const profile = Array.isArray(row.profiles) ? row.profiles[0] : row.profiles;
-        Object.assign(row, docs.get(row.user_id) || {});
-        const [frontUrl, backUrl] = await Promise.all([
-          row.id_card_front_url ? supabaseService.getIdVerificationSignedUrl(row.id_card_front_url) : null,
-          row.id_card_back_url ? supabaseService.getIdVerificationSignedUrl(row.id_card_back_url) : null,
+        const kyc = kycs.get(row.user_id);
+        const [frontUrl, backUrl, selfieUrl] = await Promise.all([
+          kyc?.idCardFrontPath ? supabaseService.getIdVerificationSignedUrl(kyc.idCardFrontPath) : null,
+          kyc?.idCardBackPath ? supabaseService.getIdVerificationSignedUrl(kyc.idCardBackPath) : null,
+          kyc?.selfiePath ? supabaseService.getIdVerificationSignedUrl(kyc.selfiePath) : null,
         ]);
         return {
           id: row.user_id,
@@ -901,9 +919,13 @@ export const supabaseService = {
           phone: profile?.phone || "",
           businessName: row.business_name || undefined,
           neighborhoodId: row.neighborhood_id || "",
-          idNumber: row.id_card_number || "",
+          idNumber: kyc?.idCardNumber || "",
           idCardFrontUrl: frontUrl,
           idCardBackUrl: backUrl,
+          selfieUrl,
+          gps: kyc?.gps || null,
+          listed: kyc?.listed || null,
+          missing: kyc?.missing || ["id_number", "id_front", "id_back", "selfie", "gps"],
           category: row.provider_services?.[0]?.service_categories?.slug || "",
           rateFCFA: row.has_fixed_pricing ? Number(row.base_price) || 0 : 0,
           rateUnit: "jour",
@@ -929,6 +951,58 @@ export const supabaseService = {
     }
     for (const row of (data || []) as any[]) out.set(row.user_id, row);
     return out;
+  },
+
+  // Full identity-verification records (ID, selfie, GPS, what is missing): the caller's own, or
+  // anyone's for an admin whose session passed 2FA. Other rows are simply not returned.
+  async getProviderKyc(userIds: string[]): Promise<Map<string, ProviderKyc>> {
+    const out = new Map<string, ProviderKyc>();
+    if (!supabaseClient || userIds.length === 0) return out;
+    const { data, error } = await supabaseClient.rpc("get_provider_kyc", { p_user_ids: userIds });
+    if (error) {
+      console.error("Failed to load identity verification:", error);
+      return out;
+    }
+    for (const r of (data || []) as any[]) {
+      out.set(r.user_id, {
+        userId: r.user_id,
+        idCardNumber: r.id_card_number,
+        idCardFrontPath: r.id_card_front_url,
+        idCardBackPath: r.id_card_back_url,
+        selfiePath: r.selfie_url,
+        gps: r.kyc_latitude != null && r.kyc_longitude != null
+          ? { lat: Number(r.kyc_latitude), lng: Number(r.kyc_longitude), accuracy: r.kyc_accuracy_m != null ? Number(r.kyc_accuracy_m) : null, capturedAt: r.kyc_captured_at }
+          : null,
+        listed: r.listed_latitude != null && r.listed_longitude != null ? { lat: Number(r.listed_latitude), lng: Number(r.listed_longitude) } : null,
+        missing: Array.isArray(r.missing) ? r.missing : [],
+      });
+    }
+    return out;
+  },
+
+  // Fills in missing verification items on the provider's own row. The database refuses to clear
+  // an item, or to replace one once the provider is approved.
+  async completeProviderKyc(userId: string, patch: {
+    idCardNumber?: string;
+    idCardFrontPath?: string;
+    idCardBackPath?: string;
+    selfiePath?: string;
+    gps?: { lat: number; lng: number; accuracy: number };
+  }): Promise<void> {
+    if (!supabaseClient) return;
+    const row: Record<string, any> = {};
+    if (patch.idCardNumber) row.id_card_number = patch.idCardNumber;
+    if (patch.idCardFrontPath) row.id_card_front_url = patch.idCardFrontPath;
+    if (patch.idCardBackPath) row.id_card_back_url = patch.idCardBackPath;
+    if (patch.selfiePath) row.selfie_url = patch.selfiePath;
+    if (patch.gps) {
+      row.kyc_latitude = patch.gps.lat;
+      row.kyc_longitude = patch.gps.lng;
+      row.kyc_accuracy_m = patch.gps.accuracy;
+    }
+    if (Object.keys(row).length === 0) return;
+    const { error } = await supabaseClient.from("service_providers").update(row).eq("user_id", userId);
+    if (error) throw error;
   },
 
   // Resolves a private id-verification storage path into a short-lived signed URL for display.
@@ -2500,6 +2574,8 @@ export const supabaseService = {
     idCardNumber: string;
     idCardFrontPath?: string;
     idCardBackPath?: string;
+    selfiePath?: string;
+    kycGps?: { lat: number; lng: number; accuracy: number };
     facebook?: string;
     linkedin?: string;
     // Exactly one of mainCategorySlug / pendingCategorySuggestion is set: a real category picked
@@ -2552,6 +2628,11 @@ export const supabaseService = {
       id_card_front_url: payload.idCardFrontPath || null,
       id_card_back_url: payload.idCardBackPath || null,
       id_card_number: payload.idCardNumber,
+      // Identity verification (required by the database for a member's registration).
+      selfie_url: payload.selfiePath || null,
+      kyc_latitude: payload.kycGps?.lat ?? null,
+      kyc_longitude: payload.kycGps?.lng ?? null,
+      kyc_accuracy_m: payload.kycGps?.accuracy ?? null,
       social_links: { facebook: safeExternalUrl(payload.facebook) || null, linkedin: safeExternalUrl(payload.linkedin) || null },
       has_fixed_pricing: payload.hasFixedPricing,
       base_price: payload.hasFixedPricing ? payload.basePrice : null,

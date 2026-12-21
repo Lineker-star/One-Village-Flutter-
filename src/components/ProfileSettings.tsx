@@ -129,22 +129,8 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
       });
 
       if (isProvider) {
-        let newIdFrontPath: string | null | undefined;
-        if (removeIdFront && !idFrontFile) {
-          if (idFrontPath) await supabaseService.removeStorageFile("id-verification", idFrontPath);
-          newIdFrontPath = null;
-        } else if (idFrontFile) {
-          newIdFrontPath = await supabaseService.uploadProviderMedia("id-verification", currentUser.id, idFrontFile, "id-front.jpg");
-        }
-
-        let newIdBackPath: string | null | undefined;
-        if (removeIdBack && !idBackFile) {
-          if (idBackPath) await supabaseService.removeStorageFile("id-verification", idBackPath);
-          newIdBackPath = null;
-        } else if (idBackFile) {
-          newIdBackPath = await supabaseService.uploadProviderMedia("id-verification", currentUser.id, idBackFile, "id-back.jpg");
-        }
-
+        // ID documents are not edited here: they are part of the identity verification (see
+        // ProviderVerificationCard on the dashboard; a verified identity is changed through support).
         let newCvPath: string | null | undefined;
         if (removeCv && !cvFile) {
           if (cvPath) await supabaseService.removeStorageFile("provider-documents", cvPath);
@@ -161,8 +147,6 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
           rateUnit,
           basePrice: Number(rateFCFA) || 0,
           languages: providerLanguages,
-          idCardFrontPath: newIdFrontPath,
-          idCardBackPath: newIdBackPath,
           cvUrl: newCvPath,
         });
       }
@@ -446,93 +430,35 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                     </div>
                   </div>
 
-                  {/* ID Card management */}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-3 border-t border-amber-50">
+                  {/* ID card: read-only here (identity verification) */}
+                  <div className="pt-3 border-t border-amber-50 space-y-2">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div className="border border-amber-100 p-4 rounded-xl bg-[#F7F4EC] text-center space-y-2.5">
-                      <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
-                        {lang === "fr" ? "CNI Recto" : "ID Card (Front)"}
-                      </span>
+                      <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">{lang === "fr" ? "CNI Recto" : "ID Card (Front)"}</span>
                       <div className="h-24 bg-white border border-amber-200/50 rounded-xl flex items-center justify-center overflow-hidden">
-                        {idFrontFile ? (
-                          <img src={URL.createObjectURL(idFrontFile)} alt="id-front" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
-                        ) : idFrontSignedUrl && !removeIdFront ? (
-                          <img src={idFrontSignedUrl} alt="id-front" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
+                        {idFrontSignedUrl ? (
+                          <img src={idFrontSignedUrl} alt="" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
                         ) : (
                           <FileText className="w-7 h-7 text-amber-800/40" />
                         )}
                       </div>
-                      <div className="flex items-center justify-center gap-2 flex-wrap">
-                        <label className="px-3 py-2 border border-amber-300 hover:bg-amber-100 text-[10px] font-bold rounded-lg cursor-pointer transition-all inline-block">
-                          {lang === "fr" ? "Changer" : "Change"}
-                          <input
-                            type="file"
-                            accept={IMAGE_ACCEPT}
-                            className="hidden"
-                            onChange={(e) => {
-                              if (e.target.files?.[0]) {
-                                setIdFrontFile(e.target.files[0]);
-                                setRemoveIdFront(false);
-                              }
-                            }}
-                          />
-                        </label>
-                        {(idFrontSignedUrl || idFrontFile) && !removeIdFront && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRemoveIdFront(true);
-                              setIdFrontFile(null);
-                            }}
-                            className="px-3 py-2 border border-red-200 text-red-800 hover:bg-red-50 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
-                          >
-                            {lang === "fr" ? "Retirer" : "Remove"}
-                          </button>
-                        )}
-                      </div>
                     </div>
-
                     <div className="border border-amber-100 p-4 rounded-xl bg-[#F7F4EC] text-center space-y-2.5">
-                      <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">
-                        {lang === "fr" ? "CNI Verso" : "ID Card (Back)"}
-                      </span>
+                      <span className="text-[10px] font-black text-amber-900 uppercase tracking-wider block">{lang === "fr" ? "CNI Verso" : "ID Card (Back)"}</span>
                       <div className="h-24 bg-white border border-amber-200/50 rounded-xl flex items-center justify-center overflow-hidden">
-                        {idBackFile ? (
-                          <img src={URL.createObjectURL(idBackFile)} alt="id-back" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
-                        ) : idBackSignedUrl && !removeIdBack ? (
-                          <img src={idBackSignedUrl} alt="id-back" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
+                        {idBackSignedUrl ? (
+                          <img src={idBackSignedUrl} alt="" className="w-full h-full object-contain" referrerPolicy="no-referrer" />
                         ) : (
                           <FileText className="w-7 h-7 text-amber-800/40" />
                         )}
                       </div>
-                      <div className="flex items-center justify-center gap-2 flex-wrap">
-                        <label className="px-3 py-2 border border-amber-300 hover:bg-amber-100 text-[10px] font-bold rounded-lg cursor-pointer transition-all inline-block">
-                          {lang === "fr" ? "Changer" : "Change"}
-                          <input
-                            type="file"
-                            accept={IMAGE_ACCEPT}
-                            className="hidden"
-                            onChange={(e) => {
-                              if (e.target.files?.[0]) {
-                                setIdBackFile(e.target.files[0]);
-                                setRemoveIdBack(false);
-                              }
-                            }}
-                          />
-                        </label>
-                        {(idBackSignedUrl || idBackFile) && !removeIdBack && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setRemoveIdBack(true);
-                              setIdBackFile(null);
-                            }}
-                            className="px-3 py-2 border border-red-200 text-red-800 hover:bg-red-50 text-[10px] font-bold rounded-lg cursor-pointer transition-all"
-                          >
-                            {lang === "fr" ? "Retirer" : "Remove"}
-                          </button>
-                        )}
-                      </div>
                     </div>
+                    </div>
+                    <p className="text-[11px] text-amber-900/70 leading-relaxed">
+                      {lang === "fr"
+                        ? "Votre CNI fait partie de votre vérification d'identité. Un élément manquant se complète depuis votre tableau de bord ; pour changer une identité déjà vérifiée, contactez le support One Village."
+                        : "Your ID card is part of your identity verification. Add a missing item from your dashboard; to change an identity that is already verified, contact One Village support."}
+                    </p>
                   </div>
 
                   {/* CV / Resume */}
