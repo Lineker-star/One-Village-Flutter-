@@ -29,6 +29,25 @@ if (SUPABASE_URL && SUPABASE_ANON_KEY) {
   }
 }
 
+export type MemberNotice = { id: string; title: string; body: string; view: string | null; createdAt: string; readAt: string | null };
+
+/** Messages from the One Village team to the signed-in member (newest first). */
+export async function getMyNotices(): Promise<MemberNotice[]> {
+  if (!supabaseClient) return [];
+  const { data, error } = await supabaseClient
+    .from("member_notices")
+    .select("id, title, body, view, created_at, read_at")
+    .order("created_at", { ascending: false })
+    .limit(30);
+  if (error) return [];
+  return (data || []).map((n: any) => ({ id: n.id, title: n.title, body: n.body, view: n.view, createdAt: n.created_at, readAt: n.read_at }));
+}
+
+export async function markNoticeRead(id: string): Promise<void> {
+  if (!supabaseClient) return;
+  await supabaseClient.from("member_notices").update({ read_at: new Date().toISOString() }).eq("id", id).is("read_at", null);
+}
+
 /** JSON headers for our own AI endpoints, plus the member's token when signed in so the assistant
  *  can personalise its answers (their bookings, provider status…). Anonymous otherwise. */
 export async function aiHeaders(): Promise<Record<string, string>> {
