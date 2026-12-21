@@ -610,6 +610,27 @@ SELECT rls_test.allowed('ai: the server can store a rating', $q$INSERT INTO publ
 SELECT rls_test.denied('ai: a rating is +1 or -1', $q$INSERT INTO public.ai_feedback (rating) VALUES (5)$q$);
 RESET ROLE;
 
+-- Account inbox (member_notices) -------------------------------------------------------------------
+SELECT rls_test.login(NULL);
+INSERT INTO public.member_notices (user_id, kind, title, body, view) VALUES
+  (:A, 'kyc_reminder', 'Complete your verification', 'Missing: selfie', 'dashboard'),
+  (:C, 'system', 'Hello', 'For C only', NULL);
+SELECT rls_test.login(:A);
+SET ROLE authenticated;
+SELECT rls_test.rows('notices: a member reads their own notices only', 'SELECT 1 FROM public.member_notices', 1);
+SELECT rls_test.allowed('notices: a member can mark their notice read', 'UPDATE public.member_notices SET read_at = now()', 1);
+SELECT rls_test.denied('notices: a member cannot rewrite a notice', $q$UPDATE public.member_notices SET body = 'x'$q$);
+SELECT rls_test.denied('notices: a member cannot send a notice',
+  $q$INSERT INTO public.member_notices (user_id, title, body) VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'x', 'y')$q$);
+SELECT rls_test.blocked('notices: a member cannot touch someone else''s notice',
+  $q$UPDATE public.member_notices SET read_at = now() WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000c'$q$);
+SELECT rls_test.denied('notices: a member cannot delete notices', 'DELETE FROM public.member_notices');
+RESET ROLE;
+SELECT rls_test.login(NULL);
+SET ROLE anon;
+SELECT rls_test.denied('notices: anon reads nothing', 'SELECT 1 FROM public.member_notices');
+RESET ROLE;
+
 -- Summary ----------------------------------------------------------------------------------------
 SELECT rls_test.login(NULL);
 DO $$
