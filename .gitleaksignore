@@ -4,3 +4,7 @@
 e307c732869675ef49911324d8914e9bc110a141:.env.local:generic-api-key:5
 # Fake JWT test fixture in the first version of the scrub unit test (aedd000); now built at runtime.
 aedd00030c0240f7805f7fdf5a79b8240fccb644:tests/unit/security-helpers.test.ts:jwt:61
+# Fake AI keys in the first version of the AI engine tests (ac93667); now built at runtime.
+ac9366725157d000fd85024d807ca41f9796ea8a:tests/unit/ai-engine.test.ts:generic-api-key:48
+ac9366725157d000fd85024d807ca41f9796ea8a:tests/unit/ai-engine.test.ts:generic-api-key:108
+ac9366725157d000fd85024d807ca41f9796ea8a:tests/unit/ai-engine.test.ts:generic-api-key:117
