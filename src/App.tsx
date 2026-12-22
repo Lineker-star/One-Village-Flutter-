@@ -53,6 +53,7 @@ import { useActiveCity, setActiveCity, getActiveCity, setHomeCity } from "./lib/
 import { ALL_CITIES, getNeighborhoodsForCity, sameCity, neighborhoodName, getRegionForCity } from "./data/cameroonCities.ts";
 import { useFavorites } from "./lib/favorites.ts";
 import { trackView, trackVisit } from "./lib/analytics.ts";
+import { getTrendingIds } from "./lib/providerStats.ts";
 import { routeName } from "./lib/scrub.ts";
 
 import {
@@ -108,6 +109,15 @@ const deepLinkedView = (() => {
   try {
     const v = new URLSearchParams(window.location.search).get("view");
     return v && ["browse", "ai", "ads", "jobs", "professionals", "dashboard", "messages"].includes(v) ? v : null;
+  } catch {
+    return null;
+  }
+})();
+
+// ?providerId=<id> (a provider's shared link) opens that provider's profile, even signed out.
+const deepLinkedProvider = (() => {
+  try {
+    return new URLSearchParams(window.location.search).get("providerId");
   } catch {
     return null;
   }
@@ -363,6 +373,16 @@ export default function App() {
   const [profileSettingsInitialTab, setProfileSettingsInitialTab] = useState<"personal" | "professional" | "companies" | "jobs">("personal");
   const [selectedProviderForProfile, setSelectedProviderForProfile] = useState<ServiceProvider | null>(null);
   const [selectedFilterSection, setSelectedFilterSection] = useState<"none" | "most-rated" | "trending-today" | "trending-week" | "trending-month">("none");
+  // Real "Tendances" ranks (server/providerStats.ts): bookings, conversations, contact taps and
+  // profile views over the chosen period. Position in the list = rank; unranked providers come after.
+  const [trendRanks, setTrendRanks] = useState<Map<string, number>>(new Map());
+  useEffect(() => {
+    if (!selectedFilterSection.startsWith("trending-")) return;
+    const period = selectedFilterSection.replace("trending-", "") as "today" | "week" | "month";
+    let live = true;
+    getTrendingIds(period).then((ids) => { if (live) setTrendRanks(new Map(ids.map((id, i) => [id, i]))); });
+    return () => { live = false; };
+  }, [selectedFilterSection]);
 
   // Mobile responsiveness
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -494,7 +514,7 @@ export default function App() {
   // app; the marketing landing page is for first-time web visitors.
   // showLandingPage now drives the full-screen welcome / sign-in screen every signed-out visitor
   // meets first (web and installed app alike), with an "Explore first" way past it.
-  const [showLandingPage, setShowLandingPage] = useState(() => !deepLinkedView && !isGuestSession());
+  const [showLandingPage, setShowLandingPage] = useState(() => !deepLinkedView && !deepLinkedProvider && !isGuestSession());
   // The long marketing page, now only on demand ("About One Village").
   const [showAboutPage, setShowAboutPage] = useState(false);
   const [sessionChecked, setSessionChecked] = useState(false);
@@ -557,7 +577,7 @@ export default function App() {
       // Session-based landing page visibility: signing in dismisses it; signing out brings it
       // back on the website — but never inside the installed app or on a ?view= deep link
       // (manifest shortcuts, notification taps), which should open the app itself.
-      setShowLandingPage(!user && !isGuestSession() && !deepLinkedView);
+      setShowLandingPage(!user && !isGuestSession() && !deepLinkedView && !deepLinkedProvider);
     });
 
     return () => {
@@ -793,6 +813,7 @@ export default function App() {
     const match = realProviders.find((p) => p.id === providerId);
     if (match) {
       setSelectedProviderForProfile(match);
+      setShowLandingPage(false);
       setActiveView("browse");
       consumedProviderIdParam.current = true;
       // Drop the param from the URL so a later refresh/share of the link doesn't re-trigger this.
@@ -1371,24 +1392,9 @@ export default function App() {
     });
   } else if (selectedFilterSection === "most-rated") {
     filteredProviders.sort((a, b) => (b.reviewCount || 0) - (a.reviewCount || 0));
-  } else if (selectedFilterSection === "trending-today") {
-    filteredProviders.sort((a, b) => {
-      const scoreA = (a.popularityBookingsToday || 0) * 10 + (a.popularityChatsToday || 0) * 5 + (a.popularityViewsToday || 0);
-      const scoreB = (b.popularityBookingsToday || 0) * 10 + (b.popularityChatsToday || 0) * 5 + (b.popularityViewsToday || 0);
-      return scoreB - scoreA;
-    });
-  } else if (selectedFilterSection === "trending-week") {
-    filteredProviders.sort((a, b) => {
-      const scoreA = (a.popularityBookingsWeek || 0) * 10 + (a.popularityChatsWeek || 0) * 5 + (a.popularityViewsWeek || 0);
-      const scoreB = (b.popularityBookingsWeek || 0) * 10 + (b.popularityChatsWeek || 0) * 5 + (b.popularityViewsWeek || 0);
-      return scoreB - scoreA;
-    });
-  } else if (selectedFilterSection === "trending-month") {
-    filteredProviders.sort((a, b) => {
-      const scoreA = (a.popularityBookingsMonth || 0) * 10 + (a.popularityChatsMonth || 0) * 5 + (a.popularityViewsMonth || 0);
-      const scoreB = (b.popularityBookingsMonth || 0) * 10 + (b.popularityChatsMonth || 0) * 5 + (b.popularityViewsMonth || 0);
-      return scoreB - scoreA;
-    });
+  } else if (selectedFilterSection.startsWith("trending-")) {
+    const rank = (p: { id: string }) => trendRanks.get(p.id) ?? Number.MAX_SAFE_INTEGER;
+    filteredProviders.sort((a, b) => rank(a) - rank(b) || (b.rating || 0) - (a.rating || 0) || (b.reviewCount || 0) - (a.reviewCount || 0));
   }
 
   // Neighbourhoods offered in the filter: curated list for the city + any free-text ones real
