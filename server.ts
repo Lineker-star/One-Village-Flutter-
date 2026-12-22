@@ -8,7 +8,7 @@ import express from "express";
 import path from "path";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import dotenv from "dotenv";
-import { ServiceProvider, ServiceCategory } from "./src/types.ts";
+import { ServiceCategory } from "./src/types.ts";
 import { createAdminRouter, jwtClaims, mapPromotedAd, withProviderNames } from "./server/adminRoutes.ts";
 import { createClaimRouter } from "./server/claimRoutes.ts";
 import { createAiEngine, NoAiAvailable, parseJsonObject } from "./server/ai/engine.ts";
@@ -16,6 +16,7 @@ import { createKnowledge, PromptContext } from "./server/ai/knowledge.ts";
 import { createAiAdminRouter } from "./server/ai/adminRoutes.ts";
 import { createKycReminderRouter } from "./server/kycReminders.ts";
 import { createAnalytics, createAnalyticsAdminRouter } from "./server/analytics.ts";
+import { createProviderStats } from "./server/providerStats.ts";
 import type { Turn as ChatTurn } from "./server/ai/providers.ts";
 import { schemas, validateBody, imageMagicMatches } from "./server/validation.ts";
 import { scrubText } from "./src/lib/scrub.ts";
@@ -224,146 +225,6 @@ function buildCategoryContextBlock(liveCategories: Array<{ slug: string; nameFr:
     .join("\n");
 }
 
-// In-Memory Database
-const providers: ServiceProvider[] = [
-  {
-    id: "p1",
-    name: "Jean-Pierre Ndouan",
-    businessName: "Agro-Est Services",
-    phone: "+237 677 89 45 12",
-    whatsappNumber: "+237 677 89 45 12",
-    category: ServiceCategory.AGRICULTURE,
-    neighborhoodId: "ndouan",
-    rateFCFA: 5000,
-    rateUnit: "jour",
-    description: "Expert en préparation de sols pour le manioc et le cacao. Je prépare vos champs avec soin pour la saison des pluies.",
-    languages: ["FR", "Gbaya", "Makaa"],
-    rating: 4.8,
-    reviewCount: 24,
-    verified: true,
-    available: true,
-    bannerUrl: "https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=600&q=80",
-    city: "Bertoua",
-    bookingsCount: 38,
-    recencyScore: 0.9,
-  },
-  {
-    id: "p2",
-    name: "Alhadji Bouba",
-    businessName: "Rapide Moto-Kano",
-    phone: "+237 699 12 34 56",
-    whatsappNumber: "+237 699 12 34 56",
-    category: ServiceCategory.TRANSPORT,
-    neighborhoodId: "kano",
-    rateFCFA: 1500,
-    rateUnit: "course",
-    description: "Moto-taxi professionnel à Kano. Disponible pour vos déplacements rapides et la livraison sécurisée de vos marchandises à Bertoua.",
-    languages: ["FR", "Fulfulde", "EN"],
-    rating: 4.9,
-    reviewCount: 52,
-    verified: true,
-    available: true,
-    bannerUrl: "https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=600&q=80",
-    city: "Bertoua",
-    bookingsCount: 84,
-    recencyScore: 0.95,
-  },
-  {
-    id: "p3",
-    name: "Maman Solange",
-    businessName: "Maison de Couture Solange",
-    phone: "+237 655 43 21 09",
-    whatsappNumber: "+237 655 43 21 09",
-    category: ServiceCategory.TAILORING,
-    neighborhoodId: "mokolo",
-    rateFCFA: 8000,
-    rateUnit: "tâche",
-    description: "Couturière de référence au marché de Mokolo. Spécialiste des robes de mariage en pagne et tenues traditionnelles Gbaya et Makaa.",
-    languages: ["FR", "Gbaya", "Makaa", "EN"],
-    rating: 4.7,
-    reviewCount: 37,
-    verified: true,
-    available: true,
-    bannerUrl: "https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=600&q=80",
-    city: "Bertoua",
-    bookingsCount: 57,
-    recencyScore: 0.85,
-  },
-  {
-    id: "p4",
-    name: "Abel Dzang",
-    businessName: "Bâtisseurs Dzang",
-    phone: "+237 675 32 89 43",
-    whatsappNumber: "+237 675 32 89 43",
-    category: ServiceCategory.CONSTRUCTION,
-    neighborhoodId: "tigaza",
-    rateFCFA: 6000,
-    rateUnit: "jour",
-    description: "Maçon qualifié avec 10 ans d'expérience. Construction de maisons, pose de briques de terre stabilisée et rénovations diverses.",
-    languages: ["FR", "Makaa"],
-    rating: 4.6,
-    reviewCount: 18,
-    verified: false,
-    available: true,
-    bannerUrl: "/images/providers/macon-bricklayer.jpg",
-    city: "Bertoua",
-    bookingsCount: 12,
-    recencyScore: 0.5,
-  },
-  {
-    id: "p5",
-    name: "Clarisse Belinga",
-    businessName: "Nounou de Confiance Énia",
-    phone: "+237 691 54 87 23",
-    whatsappNumber: "+237 691 54 87 23",
-    category: ServiceCategory.CHILDCARE,
-    neighborhoodId: "enia",
-    rateFCFA: 1200,
-    rateUnit: "heure",
-    description: "Maman de confiance et garde d'enfants à Enia. Je m'occupe de vos tout-petits avec des activités éducatives après l'école.",
-    languages: ["FR", "EN", "Gbaya"],
-    rating: 4.9,
-    reviewCount: 15,
-    verified: true,
-    available: true,
-    bannerUrl: "https://images.unsplash.com/photo-1502086223501-7ea6ecd79368?auto=format&fit=crop&w=600&q=80",
-    city: "Bertoua",
-    bookingsCount: 19,
-    recencyScore: 0.75,
-  },
-];
-
-const bookings: any[] = [
-  {
-    id: "b1",
-    providerId: "p2",
-    providerName: "Alhadji Bouba",
-    customerName: "Fidèle Ngo",
-    customerPhone: "+237 671 22 33 44",
-    category: "TRANSPORT",
-    serviceDate: "2026-07-10",
-    serviceTime: "09:00",
-    description: "Transport de cartons de poisson depuis le carrefour Kano jusqu'à l'entrée Mokolo.",
-    estimatedFCFA: 3000,
-    status: "PAID",
-    paymentMethod: "MTN_MOMO",
-    paymentPhone: "+237 671 22 33 44",
-    createdAt: "2026-07-09T10:00:00Z",
-  }
-];
-
-const chats: Record<string, any[]> = {
-  "p1": [
-    { id: "m1", sender: "provider", text: "Bonjour ! Est-ce que votre champ à Ndouan est facile d'accès par la route ?", createdAt: "2026-07-09T11:00:00Z" }
-  ],
-  "p2": [
-    { id: "m2", sender: "provider", text: "Bonjour mon frère, je suis prêt pour la course à Kano. Confirmez-moi l'heure !", createdAt: "2026-07-09T11:30:00Z" }
-  ],
-  "p3": [
-    { id: "m3", sender: "provider", text: "Salut ma fille, passe à mon atelier à Mokolo pour que je prenne tes mesures pour le pagne.", createdAt: "2026-07-09T11:45:00Z" }
-  ]
-};
-
 // API Routes
 
 // Health Check
@@ -480,156 +341,13 @@ Return ONLY a JSON object: {"category": "<one exact slug from: ${validSlugs.join
 
 // Providers, bookings and referrals live in Supabase; the old in-memory demo routes are gone.
 
-// In-Memory Database for reviews with response & safety mechanisms
-interface Review {
-  id: string;
-  providerId: string;
-  bookingId: string;
-  rating: number;
-  text?: string;
-  reviewerName: string;
-  createdAt: string;
-  response?: string;
-  responseCreatedAt?: string;
-}
-
-const reviews: Review[] = [
-  {
-    id: "rev1",
-    providerId: "p1",
-    bookingId: "b_old_1",
-    rating: 5,
-    text: "Excellent travail ! Toujours à l'heure et très respectueux de nos consignes au champ de Ndouan. Je recommande vivement !",
-    reviewerName: "Ernestine Ndengue",
-    createdAt: "2026-07-06T10:00:00Z",
-    response: "Merci beaucoup Ernestine, c'est toujours un plaisir de travailler pour vous !"
-  },
-  {
-    id: "rev2",
-    providerId: "p1",
-    bookingId: "b_old_2",
-    rating: 4,
-    text: "Très sérieux et courageux pour le labour de mon champ de manioc. Je recommande Jean-Pierre.",
-    reviewerName: "Abel Dzang",
-    createdAt: "2026-07-01T15:00:00Z"
-  },
-  {
-    id: "rev3",
-    providerId: "p2",
-    bookingId: "b_old_3",
-    rating: 5,
-    text: "Trés poli et efficace. Le tarif est très honnête et les explications en Gbaya ont facilité notre accord immédiatement.",
-    reviewerName: "Fidèle Ngo",
-    createdAt: "2026-07-07T09:30:00Z"
-  },
-  {
-    id: "rev4",
-    providerId: "p3",
-    bookingId: "b_old_4",
-    rating: 5,
-    text: "La confection de mes tenues traditionnelles Gbaya et Makaa est incroyable ! Maman Solange est la meilleure de Mokolo.",
-    reviewerName: "Clarisse Belinga",
-    createdAt: "2026-07-05T14:20:00Z",
-    response: "Merci ma fille ! Reviens quand tu veux pour tes prochains modèles."
-  }
-];
-
-const profileViews: Record<string, { today: number; week: number; month: number }> = {
-  "p1": { today: 8, week: 42, month: 152 },
-  "p2": { today: 15, week: 94, month: 310 },
-  "p3": { today: 6, week: 28, month: 110 },
-  "p4": { today: 2, week: 14, month: 45 },
-  "p5": { today: 4, week: 21, month: 65 },
-};
-
-function getBookingsWindowedCount(providerId: string, daysLimit: number): number {
-  const limitDate = new Date();
-  limitDate.setDate(limitDate.getDate() - daysLimit);
-  return bookings.filter(b => b.providerId === providerId && new Date(b.createdAt) >= limitDate).length;
-}
-
-function recalculatePopularity() {
-  console.log("[Job] Refreshing service_popularity metrics...");
-  providers.forEach(p => {
-    const bookingsToday = (p.id === "p2" ? 3 : p.id === "p1" ? 1 : p.id === "p3" ? 1 : 0) + getBookingsWindowedCount(p.id, 1);
-    const bookingsWeek = (p.id === "p2" ? 18 : p.id === "p1" ? 8 : p.id === "p3" ? 12 : p.id === "p5" ? 4 : 2) + getBookingsWindowedCount(p.id, 7);
-    const bookingsMonth = (p.bookingsCount || 10) + getBookingsWindowedCount(p.id, 30);
-
-    const views = profileViews[p.id] || { today: 2, week: 10, month: 30 };
-
-    const chatsSeed = {
-      p1: { today: 2, week: 12, month: 35 },
-      p2: { today: 5, week: 28, month: 82 },
-      p3: { today: 1, week: 9, month: 24 },
-      p4: { today: 0, week: 3, month: 10 },
-      p5: { today: 1, week: 5, month: 15 },
-    }[p.id] || { today: 1, week: 3, month: 10 };
-
-    const actualChatsCount = chats[p.id] ? chats[p.id].length : 0;
-    const chatsToday = chatsSeed.today + (actualChatsCount > 0 ? 1 : 0);
-    const chatsWeek = chatsSeed.week + actualChatsCount;
-    const chatsMonth = chatsSeed.month + actualChatsCount;
-
-    p.popularityBookingsToday = bookingsToday;
-    p.popularityBookingsWeek = bookingsWeek;
-    p.popularityBookingsMonth = bookingsMonth;
-
-    p.popularityViewsToday = views.today;
-    p.popularityViewsWeek = views.week;
-    p.popularityViewsMonth = views.month;
-
-    p.popularityChatsToday = chatsToday;
-    p.popularityChatsWeek = chatsWeek;
-    p.popularityChatsMonth = chatsMonth;
-
-    p.popularityScore = (bookingsMonth * 10) + (chatsMonth * 5) + p.popularityViewsMonth;
-  });
-  console.log("[Job] service_popularity cached successfully.");
-}
-
-// Initial aggregation run on start
-setTimeout(recalculatePopularity, 1000);
-
-// Emulate daily schedule (refresh daily)
-setInterval(recalculatePopularity, 24 * 60 * 60 * 1000);
-
-// NOTE: the old GET/POST /api/providers/:id/reviews and POST /api/reviews/:reviewId/response
-// routes were removed here — ratings are now wired directly to Supabase (see
-// supabaseService.submitRating/getProviderRatings/respondToRating and the
-// 20260715020000_chat_realtime_and_ratings.sql migration). The mock `reviews` array below is kept:
-// the admin moderation/flagging endpoints further down still operate on it, which wasn't part of
-// this pass.
-
-// Track profile view
-// Public and unauthenticated, so: provider ids only (UUID), a per-IP limit, and a cap on how many
-// distinct ids the in-memory counter holds.
-app.post("/api/providers/:id/view", (req, res) => {
-  const id = String(req.params.id);
-  if (!UUID_RE.test(id)) return res.status(400).json({ error: "Invalid provider id." });
-  if (aiLimited(req, "view", 60)) return res.status(429).json({ error: "Too many requests." });
-  if (!profileViews[id] && Object.keys(profileViews).length >= 20_000) return res.json({ success: true });
-  if (!profileViews[id]) {
-    profileViews[id] = { today: 0, week: 0, month: 0 };
-  }
-  profileViews[id].today += 1;
-  profileViews[id].week += 1;
-  profileViews[id].month += 1;
-  
-  recalculatePopularity();
-  res.json({ success: true });
-});
-
-// Trigger daily popularity job via CRON endpoint. Needs `Authorization: Bearer <CRON_SECRET>`
-// (Vercel Cron sends exactly that when CRON_SECRET is set); without CRON_SECRET it is switched off.
-app.get("/api/cron/refresh-popularity", (req, res) => {
-  const secret = process.env.CRON_SECRET;
-  if (!secret) return res.status(404).json({ error: "Not found." });
-  if (!secretMatches(String(req.headers.authorization || ""), `Bearer ${secret}`)) {
-    return res.status(401).json({ error: "Unauthorized." });
-  }
-  recalculatePopularity();
-  res.json({ success: true, message: "Service popularity statistics aggregated successfully!" });
-});
+// Provider popularity (server/providerStats.ts): real profile views and contact taps (anonymous
+// daily counters), real bookings and conversations. Replaces the old in-memory demo numbers.
+const providerStats = createProviderStats(getSupabaseAdmin, (req) => userIdFromRequest(req));
+app.post("/api/providers/:id/view", perIp("provider-view", 60), providerStats.view);
+app.post("/api/providers/:id/contact", perIp("provider-contact", 30), providerStats.contact);
+app.get("/api/providers/trending", perIp("trending", 60), providerStats.trending);
+app.get("/api/me/provider-stats", perIp("my-stats", 30), providerStats.mine);
 
 // NOTE: the old /api/momo/webhook and POST /api/bookings/:id/pay simulation endpoints were
 // removed here — they only ever served BookingModal's old fake USSD/PIN payment step, which no
@@ -646,9 +364,7 @@ app.get("/api/cron/refresh-popularity", (req, res) => {
 // auto-reply and the chat-auto-booking side effect) were removed here — chat is now wired directly
 // to Supabase Realtime between two real people (see ChatInterface.tsx and
 // supabaseService.getOrCreateChat/getChatMessages/sendChatMessage/subscribeToChatMessages). There's
-// no more artificial "provider" reply since a real provider now types their own responses. The
-// `chats` in-memory object below is kept only because the popularity/trending stats further up
-// still read `chats[p.id].length` as a proxy chat-activity signal — unrelated to this pass.
+// no more artificial "provider" reply since a real provider now types their own responses.
 
 // --- AI assistant endpoints -----------------------------------------------------------------------
 // The client holds the transcript (localStorage) and sends it with each request; the server keeps
