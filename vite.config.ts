@@ -53,7 +53,7 @@ export default defineConfig(({ command }) => {
           navigateFallback: '/index.html',
           // The SPA fallback must never intercept API calls — those should fail as real network
           // errors when offline, not nonsensically resolve to the HTML shell.
-          navigateFallbackDenylist: [/^\/api\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/download\/(android|apk)/],
           // Workbox's generateSW already defaults clientsClaim to true when using the custom
           // register flow this project uses (see usePwaUpdate.ts's updateServiceWorker(true), which
           // posts SKIP_WAITING then reloads once the new worker takes control) — set explicitly

@@ -52,6 +52,8 @@ import CityChip, { CityPickerSheet, CitySelectField } from "./components/CityPic
 import { useActiveCity, setActiveCity, getActiveCity, setHomeCity } from "./lib/city.ts";
 import { ALL_CITIES, getNeighborhoodsForCity, sameCity, neighborhoodName, getRegionForCity } from "./data/cameroonCities.ts";
 import { useFavorites } from "./lib/favorites.ts";
+import { trackView, trackVisit } from "./lib/analytics.ts";
+import { routeName } from "./lib/scrub.ts";
 
 import {
   Search,
@@ -232,6 +234,16 @@ export default function App() {
   // the main body (currentUser is already set), not inside showAuthModal.
   const [roleConfirmSubmitting, setRoleConfirmSubmitting] = useState(false);
   const [roleConfirmError, setRoleConfirmError] = useState("");
+
+  // Anonymous usage counts for the admin console (src/lib/analytics.ts): one visit per session,
+  // and each screen opened. A shared page (/pro/…, /company/…, /job/…) counts as its own screen.
+  useEffect(() => {
+    trackVisit(lang, activeCity);
+    const shared = routeName(window.location.pathname);
+    if (shared !== "app" && shared !== "other") trackView(shared);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => { trackView(activeView); }, [activeView]);
 
   useEffect(() => {
     if (otpResendCooldown <= 0) return;

@@ -8,6 +8,10 @@
       "destination": "/api"
     },
     {
+      "source": "/download/(android|apk)",
+      "destination": "/api"
+    },
+    {
       "source": "/download",
       "destination": "/index.html"
     },
@@ -113,16 +117,6 @@
       "has": [{ "type": "host", "value": "onevillage.site" }],
       "destination": "https://www.onevillage.site/:path*",
       "permanent": true
-    },
-    {
-      "source": "/download/android",
-      "destination": "https://github.com/Lineker-star/One-Village-Flutter-/releases/download/android-latest/OneVillage.apk",
-      "permanent": false
-    },
-    {
-      "source": "/download/apk",
-      "destination": "/download/android",
-      "permanent": false
     }
   ]
 }

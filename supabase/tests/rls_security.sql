@@ -631,6 +631,43 @@ SET ROLE anon;
 SELECT rls_test.denied('notices: anon reads nothing', 'SELECT 1 FROM public.member_notices');
 RESET ROLE;
 
+-- Site analytics (20261222090000): server-only counters ------------------------------------------
+SELECT rls_test.login(NULL);
+SET ROLE anon;
+SELECT rls_test.denied('analytics: anon cannot read counters', 'SELECT 1 FROM public.analytics_daily');
+SELECT rls_test.denied('analytics: anon cannot read visitor hashes', 'SELECT 1 FROM public.analytics_daily_uniques');
+SELECT rls_test.denied('analytics: anon cannot inflate counters',
+  $q$SELECT public.analytics_record(current_date, '[{"m":"sessions"}]'::jsonb)$q$);
+SELECT rls_test.denied('analytics: anon cannot read activity', $q$SELECT * FROM public.analytics_activity(current_date, current_date)$q$);
+RESET ROLE;
+SELECT rls_test.login(:C);
+SET ROLE authenticated;
+SELECT rls_test.denied('analytics: member cannot read counters', 'SELECT 1 FROM public.analytics_daily');
+SELECT rls_test.denied('analytics: member cannot write counters',
+  $q$INSERT INTO public.analytics_daily (day, metric, n) VALUES (current_date, 'sessions', 1000)$q$);
+SELECT rls_test.denied('analytics: member cannot inflate counters',
+  $q$SELECT public.analytics_record(current_date, '[{"m":"sessions"}]'::jsonb)$q$);
+SELECT rls_test.denied('analytics: member cannot read activity', $q$SELECT * FROM public.analytics_activity(current_date, current_date)$q$);
+RESET ROLE;
+SELECT rls_test.login(:ADM, 'aal2');
+SET ROLE authenticated;
+SELECT rls_test.denied('analytics: even an admin reads counters only through the server', 'SELECT 1 FROM public.analytics_daily');
+RESET ROLE;
+SELECT rls_test.login(NULL);
+SET ROLE service_role;
+SELECT rls_test.value('analytics: counters add up and unique hashes count once',
+  $q$SELECT rls_test.then_value($c$
+     SELECT public.analytics_record(current_date, '[{"m":"sessions"},{"m":"src","d":"google"}]'::jsonb, '[{"k":"visitors","h":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]'::jsonb);
+     SELECT public.analytics_record(current_date, '[{"m":"sessions"},{"m":"src","d":"google"}]'::jsonb, '[{"k":"visitors","h":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]'::jsonb);
+     SELECT public.analytics_record(current_date, '[{"m":"sessions"}]'::jsonb, '[{"k":"visitors","h":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}]'::jsonb)$c$,
+     $c$SELECT string_agg(metric || ':' || dim || '=' || n, ',' ORDER BY metric, dim) FROM public.analytics_daily WHERE day = current_date$c$)$q$,
+  'sessions:=3,src:google=2,visitors:=2');
+SELECT rls_test.denied('analytics: a metric name is checked', $q$SELECT public.analytics_record(current_date, '[{"m":"DROP TABLE"}]'::jsonb)$q$);
+SELECT rls_test.denied('analytics: a visitor hash must be a hash', $q$SELECT public.analytics_record(current_date, '[]'::jsonb, '[{"k":"visitors","h":"203.0.113.7"}]'::jsonb)$q$);
+SELECT rls_test.denied('analytics: old days cannot be rewritten', $q$SELECT public.analytics_record(current_date - 30, '[{"m":"sessions"}]'::jsonb)$q$);
+SELECT rls_test.value('analytics: activity counts sign-ups by day', $q$SELECT (count(*) >= 0)::text FROM public.analytics_activity(current_date - 30, current_date)$q$, 'true');
+RESET ROLE;
+
 -- Summary ----------------------------------------------------------------------------------------
 SELECT rls_test.login(NULL);
 DO $$

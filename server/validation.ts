@@ -51,6 +51,19 @@ export const schemas = {
     keys: z.object({ auth: z.string().max(100).optional() }).optional(),
   }),
 
+  // Anonymous analytics event (server/analytics.ts). Unknown values are mapped to "other" there.
+  trackEvent: z.object({
+    e: z.enum(["visit", "view", "pwa_install", "install_prompt"]),
+    v: z.string().max(20).optional(),
+    p: z.string().max(20).optional(),
+    r: z.string().max(500).optional(),
+    s: z.string().max(60).optional(),
+    l: z.string().max(8).optional(),
+    c: z.string().max(60).optional(),
+    n: z.boolean().optional(),
+    o: z.string().max(20).optional(),
+  }),
+
   clientError: z.object({
     kind: z.enum(["error", "rejection", "render"]),
     name: z.string().max(60),
