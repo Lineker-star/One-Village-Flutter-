@@ -4,6 +4,7 @@
  */
 
 import { useEffect, useState, useCallback } from "react";
+import { trackInstallPrompt } from "../lib/analytics.ts";
 
 // Not yet part of TypeScript's standard DOM lib — Chrome/Edge/Samsung Internet-specific.
 interface BeforeInstallPromptEvent extends Event {
@@ -73,6 +74,7 @@ export function usePwaInstall() {
     if (!deferredPrompt) return false;
     await deferredPrompt.prompt();
     const { outcome } = await deferredPrompt.userChoice;
+    trackInstallPrompt(outcome === "accepted" ? "accepted" : "dismissed");
     setDeferredPrompt(null);
     return outcome === "accepted";
   }, [deferredPrompt]);

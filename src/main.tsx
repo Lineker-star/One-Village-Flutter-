@@ -10,6 +10,7 @@ import {installCityHeaderOnFetch} from './lib/city.ts';
 import {adminSecretFromPath, isAdminLink} from './lib/adminLink.ts';
 import {purgePrivateCaches} from './lib/localData.ts';
 import {installErrorReporting} from './lib/errorReport.ts';
+import {disableAnalytics, trackPwaInstall, trackView, trackVisit} from './lib/analytics.ts';
 
 const AdminConsole = lazy(() => import('./components/AdminConsole.tsx'));
 const ClaimAccount = lazy(() => import('./components/ClaimAccount.tsx'));
@@ -232,6 +233,7 @@ if (typeof window !== 'undefined') {
     (window as any).__ovDeferredInstallPrompt = e;
   });
   window.addEventListener('appinstalled', () => {
+    trackPwaInstall();
     (window as any).__ovDeferredInstallPrompt = null;
     try { localStorage.setItem('ov_installed', '1'); } catch {}
   });
@@ -241,6 +243,9 @@ async function mount() {
   const secret = adminSecretFromPath(window.location.pathname);
   const isConsole = secret !== null && (await isAdminLink(secret));
   const isClaim = window.location.pathname.replace(/\/+$/, '') === '/claim';
+  // The console never counts in the site statistics; the claim page counts as its own screen.
+  if (isConsole) disableAnalytics();
+  else if (isClaim) { trackVisit('fr', ''); trackView('claim'); }
   createRoot(document.getElementById('root')!).render(
     <StrictMode>
       {isConsole ? <Suspense fallback={null}><AdminConsole /></Suspense>
