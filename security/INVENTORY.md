@@ -382,15 +382,15 @@ production first; finding 1's admin ID view does not, so apply the migrations be
 - [x] **gitleaks in CI:** `.github/workflows/gitleaks.yml` (PR #9).
 - [x] **Phases 5–7:** `20261221050000` applied on production and PR #17 merged.
 - [x] **Members-only content:** `20261221060000` applied on production and PR #18 merged.
-- [ ] **Phases 8–10:** apply `20261221070000_security_audit_log.sql`, then merge
+- [x] **Phases 8–10:** apply `20261221070000_security_audit_log.sql`, then merge
       `security/hardening-phase8-10-2026-12-21`. The full checklist from here on is in
       `security/SECURITY_REPORT.md` section 4, which replaces this list.
-- [ ] **Auth alerts:** Supabase → Account → Access Tokens → *Generate new token* (for example "auth-alerts");
+- [x] **Auth alerts** (done 2026-12-22): Supabase → Account → Access Tokens → *Generate new token* (for example "auth-alerts");
       GitHub → repository → Settings → Secrets and variables → Actions → *New repository secret* named
       `SUPABASE_ACCESS_TOKEN` with that value (or in a terminal: `gh secret set SUPABASE_ACCESS_TOKEN` and
       paste it at the hidden prompt). Then Actions → *Auth alerts* → *Run workflow* once to check.
       Failed runs e-mail you when GitHub → Settings → Notifications → Actions is set to e-mail.
-- [ ] **Supabase → Authentication → URL Configuration:** Site URL `https://www.onevillage.site` (today
+- [x] **Supabase → Authentication → URL Configuration** (done 2026-12-22): Site URL `https://www.onevillage.site` (was
       `http://localhost:3000`, which e-mail links fall back to). Redirect URLs: only
       `https://www.onevillage.site/**` and `https://onevillage.site/**` (plus `http://localhost:3000/**` only
       while developing locally). No `*.vercel.app` wildcard.
@@ -414,13 +414,14 @@ production first; finding 1's admin ID view does not, so apply the migrations be
 - [ ] **Vercel → Firewall:** keep Attack Challenge Mode for incidents; add rate-limit rules (for example 20 requests
       per minute per IP) for paths starting `/api/claim`, `/api/ai-` and `/api/push/`.
 - [ ] **Vercel → Team → Members:** 2FA on for every member; remove anyone who no longer needs access.
-- [ ] **Vercel → Settings → Domains:** `onevillage.site` redirects (308) to `www.onevillage.site`; remove unused domains.
+- [ ] **Vercel → Settings → Domains:** `onevillage.site` is connected to Production (2026-12-22, for HSTS preload);
+      remove unused domains.
 - [x] **Decided 2026-12-21:** professional profiles, CVs and full company pages are for signed-in members only
       (`20261221060000`). Anonymous visitors keep a company name and logo next to public job postings.
 - [x] **Data decisions (confirmed 2026-12-21):** signed-in members see every member's phone / WhatsApp;
       admin identities are never shown to non-admins (`20261221030000`). Still open: approved providers'
       latitude / longitude / address_text stay public for the map.
-- [ ] **HSTS preload** (requested 2026-12-21; no other subdomain or mail record exists). hstspreload.org rejects the
+- [x] **HSTS preload** (submitted 2026-12-22, status "pending" at hstspreload.org; requested 2026-12-21; no other subdomain or mail record exists). hstspreload.org rejects the
       domain today because the apex redirect is Vercel's domain-level redirect, which sends Vercel's default
       `max-age=63072000` without `includeSubDomains; preload`. `vercel.json` now redirects the apex itself, so:
       1. Vercel → Project → Settings → Domains → `onevillage.site` → *Edit* → choose *Connect to an environment:

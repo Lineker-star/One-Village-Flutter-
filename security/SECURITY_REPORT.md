@@ -84,7 +84,7 @@ A10 Mishandling of Exceptional Conditions.
 | F-32 | `Math.random` for ids and file names | Low | A04 | `src/lib/*` | Predictable identifiers. | `crypto.getRandomValues` / `randomUUID` | 3b58534, 42beb6d | Fixed |
 | F-33 | `service_popularity` revenue data public | Low | A01 | Materialized view `service_popularity` | Booking revenue per category readable by anyone. | Closed to API roles; refresh runs as owner | 402e15a | Fixed |
 | F-34 | No vulnerability disclosure policy or incident plan | Low | A09 | `SECURITY.md` | No safe way to report; no runbook. | Private reporting, testing rules, incident checklist | d8df274 | Fixed (enable private reporting: M-G5) |
-| F-35 | HSTS preload not accepted | Low | A02 | Vercel domain redirect for `onevillage.site` | The apex redirect sends Vercel's default HSTS without `preload`. | `vercel.json` apex redirect | 44f163b | Needs manual action (M-V5) |
+| F-35 | HSTS preload not accepted | Low | A02 | Vercel domain redirect for `onevillage.site` | The apex redirect sends Vercel's default HSTS without `preload`. | `vercel.json` apex redirect; Vercel domain setting | 44f163b | Fixed 2026-12-22: both hosts send the full header; preload submitted (status "pending") |
 | F-36 | Leaked-password protection off, no CAPTCHA | Low | A07 | Supabase → Auth → Attack Protection | Credential stuffing relies on rate limits only. | Checklist M-S4; CAPTCHA needs a Turnstile client change first | — | Needs manual action |
 | F-37 | Rate limiter is per serverless instance | Low | A06 | `server.ts:49` | Limits reset per instance; a distributed attacker can exceed them. | Database-side limits cover writes; Vercel Firewall rules recommended (M-V3) | — | Accepted risk |
 | F-38 | PostGIS and unaccent in `public`; PostGIS SECURITY DEFINER `st_estimatedextent` executable | Low | A02 | Extensions owned by `supabase_admin` | Supabase advisor findings. | Moving needs `DROP EXTENSION` (would drop `service_providers.location`); functions are harmless read-only stats | — | Accepted risk |
@@ -133,12 +133,12 @@ key is known to be exposed, so nothing has to be rotated. As a precaution:
 
 ### Supabase
 
-- [ ] **M-S1** Apply `20261221070000_security_audit_log.sql` (after approval).
+- [x] **M-S1** Apply `20261221070000_security_audit_log.sql` (after approval). Applied 2026-12-21.
 - [ ] **M-S2** Authentication → Sign In / Providers → Email:
   - Secure email change ON; Secure password change ON;
   - Minimum password length 8; Password requirements "Lowercase, uppercase letters and digits";
   - Email OTP expiration ≤ 3600 s.
-- [ ] **M-S3** Authentication → URL Configuration:
+- [x] **M-S3** Authentication → URL Configuration (done 2026-12-22, checked with a read-only `supabase config pull --dry-run`):
   - Site URL `https://www.onevillage.site`;
   - Redirect URLs `https://www.onevillage.site/**` and `https://onevillage.site/**` only.
 - [ ] **M-S4** Authentication → Attack Protection:
@@ -158,7 +158,7 @@ key is known to be exposed, so nothing has to be rotated. As a precaution:
 - [ ] **M-V3** Firewall → Rules → add rate limits, for example 20 requests/min per IP on paths beginning with
       `/api/claim`, `/api/ai-`, `/api/push/` and `/api/client-error`.
 - [ ] **M-V4** Team Settings → Members: 2FA required for everyone; remove unused members.
-- [ ] **M-V5** Settings → Domains → `onevillage.site` → Edit → "Connect to an environment: Production" instead of
+- [x] **M-V5** (done 2026-12-22; `onevillage.site` submitted to hstspreload.org, status "pending") Settings → Domains → `onevillage.site` → Edit → "Connect to an environment: Production" instead of
       "Redirect to www". Then check that `curl -sI https://onevillage.site/` shows a 308 to www with the full HSTS
       header, and submit the domain at https://hstspreload.org.
 - [ ] **M-V6** Settings → Git: production deploys only from `main`. With M-G1, every production deploy then has
@@ -172,13 +172,13 @@ key is known to be exposed, so nothing has to be rotated. As a precaution:
 
 Checked on 2026-12-21. Already on: secret scanning, push protection, read-only default workflow token.
 
-- [ ] **M-G1** Rules → Rulesets → New branch ruleset:
+- [x] **M-G1** (done 2026-12-22: ruleset "Protect main", id 30236912, active, empty bypass list) Rules → Rulesets → New branch ruleset:
   - name "main", enforcement Active, target "Default branch";
   - turn on Restrict deletions and Block force pushes;
   - Require a pull request before merging (0 approvals while you are the only maintainer; 1 once there is a second);
   - Require status checks to pass, up to date: `lint, tests, npm audit`, `gitleaks`, `semgrep`, `codeql`, `rls`, `web`.
 - [ ] **M-G2** Advanced Security (Code security):
-  - Dependabot alerts → Enable; Dependabot security updates → Enable;
+  - [x] Dependabot alerts → Enable; Dependabot security updates → Enable (done 2026-12-22);
   - Secret Protection: also enable "non-provider patterns" and "validity checks";
   - Code scanning: keep CodeQL "default setup" off, because the workflow runs it.
 - [ ] **M-G3** Actions → General:
@@ -190,8 +190,8 @@ Checked on 2026-12-21. Already on: secret scanning, push protection, read-only d
   - Required reviewers: you; Deployment branches: `main` only.
   - Move `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD` and `ANDROID_KEY_ALIAS` into this
     environment's secrets, then delete the repository-level copies.
-- [ ] **M-G5** Advanced Security → Private vulnerability reporting → Enable (`SECURITY.md` relies on it).
-- [ ] **M-G6** Secrets and variables → Actions → `SUPABASE_ACCESS_TOKEN`:
+- [x] **M-G5** (done 2026-12-22) Advanced Security → Private vulnerability reporting → Enable (`SECURITY.md` relies on it).
+- [x] **M-G6** (done 2026-12-22; first manual run passed with "No auth alert in the last hour") Secrets and variables → Actions → `SUPABASE_ACCESS_TOKEN`:
   - create the token at supabase.com → Account → Access Tokens;
   - or, in a terminal, run `gh secret set SUPABASE_ACCESS_TOKEN`;
   - then Actions → Auth alerts → Run workflow once.
