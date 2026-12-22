@@ -15,6 +15,7 @@ import { createAiEngine, NoAiAvailable, parseJsonObject } from "./server/ai/engi
 import { createKnowledge, PromptContext } from "./server/ai/knowledge.ts";
 import { createAiAdminRouter } from "./server/ai/adminRoutes.ts";
 import { createKycReminderRouter } from "./server/kycReminders.ts";
+import { createAnalytics, createAnalyticsAdminRouter } from "./server/analytics.ts";
 import type { Turn as ChatTurn } from "./server/ai/providers.ts";
 import { schemas, validateBody, imageMagicMatches } from "./server/validation.ts";
 import { scrubText } from "./src/lib/scrub.ts";
@@ -66,6 +67,8 @@ function aiLimited(req: express.Request, bucket: string, max: number, windowMs =
 // Route middleware form of the same limiter, for public write endpoints.
 const perIp = (bucket: string, max: number): express.RequestHandler => (req, res, next) =>
   aiLimited(req, bucket, max) ? res.status(429).json({ error: "Too many requests." }) : next();
+
+const GITHUB_REPO = "Lineker-star/One-Village-Flutter-";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -197,6 +200,8 @@ app.use("/api/admin/kyc-reminders", requireAdmin, createKycReminderRouter(
   (userId, payload) => sendPushToUser(userId, payload),
   () => process.env.PUBLIC_SITE_URL || "https://www.onevillage.site",
 ));
+// Site analytics summary (visits, downloads, engagement).
+app.use("/api/admin/analytics", requireAdmin, createAnalyticsAdminRouter(getSupabaseAdmin, GITHUB_REPO));
 app.use("/api/admin", requireAdmin, createAdminRouter(getSupabaseAdmin, supabaseUrl));
 // Public: offline providers claiming the account an admin created for them.
 app.use("/api/claim", createClaimRouter(getSupabaseAdmin, supabaseUrl));
@@ -375,6 +380,15 @@ app.post("/api/client-error", perIp("client-error", 20), validateBody(schemas.cl
   }));
   res.status(204).end();
 });
+
+// Anonymous analytics (server/analytics.ts): no cookies, no IP or user id stored.
+const analytics = createAnalytics(getSupabaseAdmin);
+app.post("/api/ov-event", perIp("ov-event", 60), validateBody(schemas.trackEvent), analytics.track);
+// Android app download: counted, then redirected to the latest APK on GitHub Releases. vercel.json
+// sends /download/android and /download/apk here.
+app.get(["/download/android", "/download/apk", "/api/download/android"], perIp("apk", 20), analytics.download(
+  `https://github.com/${GITHUB_REPO}/releases/download/android-latest/OneVillage.apk`,
+));
 
 app.get("/api/health", async (req, res) => {
   // Reports ONLY generic booleans (never provider/model names or secret values), so the
