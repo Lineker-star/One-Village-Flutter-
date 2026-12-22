@@ -219,9 +219,9 @@ export function createAnalytics(getDb: GetDb) {
 const SERIES = [
   "visitors", "members", "sessions", "views", "new_visitors", "apk_downloads", "pwa_installs",
   "signups", "provider_signups", "messages", "chats", "bookings", "reviews", "requests", "jobs",
-  "applications", "push_subscriptions", "ai_answers",
+  "applications", "push_subscriptions", "ai_answers", "provider_views", "provider_contacts",
 ] as const;
-const BREAKDOWNS = ["src", "country", "geo_city", "app_city", "device", "os", "platform", "lang", "view", "visitor_type", "apk_src", "apk_country", "install_prompt"] as const;
+const BREAKDOWNS = ["src", "country", "geo_city", "app_city", "device", "os", "platform", "lang", "view", "visitor_type", "apk_src", "apk_country", "install_prompt", "provider_contacts"] as const;
 
 export function addDays(day: string, n: number): string {
   const d = new Date(`${day}T00:00:00Z`);
@@ -239,6 +239,7 @@ export function summarise(rows: Row[], activity: Row[], from: string, to: string
   const totals = Object.fromEntries(SERIES.map((s) => [s, 0])) as Record<string, number>;
   const previous = Object.fromEntries(SERIES.map((s) => [s, 0])) as Record<string, number>;
   const breakdowns: Record<string, Map<string, number>> = Object.fromEntries(BREAKDOWNS.map((b) => [b, new Map()]));
+  const providerViews = new Map<string, number>();
 
   const add = (day: string, metric: string, n: number) => {
     if (!(SERIES as readonly string[]).includes(metric)) return;
@@ -252,6 +253,8 @@ export function summarise(rows: Row[], activity: Row[], from: string, to: string
     const day = String(r.day).slice(0, 10);
     if (!r.dim) add(day, r.metric, n);
     if (r.metric === "visitor_type" && r.dim === "new") add(day, "new_visitors", n);
+    if (r.metric === "provider_contacts" && r.dim) add(day, "provider_contacts", n);
+    if (r.metric === "provider_view" && r.dim && day >= from && day <= to) providerViews.set(r.dim, (providerViews.get(r.dim) || 0) + n);
     if (day >= from && day <= to && r.dim && breakdowns[r.metric]) {
       const m = breakdowns[r.metric];
       m.set(r.dim, (m.get(r.dim) || 0) + n);
@@ -262,7 +265,8 @@ export function summarise(rows: Row[], activity: Row[], from: string, to: string
   const top = Object.fromEntries(
     Object.entries(breakdowns).map(([k, m]) => [k, [...m.entries()].sort((a, b) => b[1] - a[1]).slice(0, 12).map(([key, n]) => ({ key, n }))]),
   );
-  return { days: days.map((d) => ({ day: d, ...byDay.get(d)! }) as { day: string } & Record<string, number>), totals, previous, top };
+  const topProviders = [...providerViews.entries()].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([id, n]) => ({ id, n }));
+  return { topProviders, days: days.map((d) => ({ day: d, ...byDay.get(d)! }) as { day: string } & Record<string, number>), totals, previous, top };
 }
 
 let releaseCache: { at: number; data: any } | null = null;
@@ -309,7 +313,15 @@ export function createAnalyticsAdminRouter(getDb: GetDb, repo: string) {
       if (counters.error) throw counters.error;
       if (activity.error) throw activity.error;
       const s = summarise(counters.data as Row[], activity.data as Row[], from, to, prevFrom);
-      res.json({ range: { from, to, days }, ...s, github, privacy: { uniquesHashed: !!analyticsSecret() } });
+      // Names for the most viewed provider pages (public listing data only).
+      const ids = s.topProviders.map((p) => p.id);
+      const names = new Map<string, string>();
+      if (ids.length) {
+        const { data } = await db.from("public_provider_cards").select("provider_id, provider_name, business_name").in("provider_id", ids);
+        for (const r of data || []) names.set(String(r.provider_id), String(r.business_name || r.provider_name || ""));
+      }
+      const topProviders = s.topProviders.map((p) => ({ key: names.get(p.id) || "Prestataire retiré", n: p.n }));
+      res.json({ range: { from, to, days }, ...s, top: { ...s.top, providers: topProviders }, github, privacy: { uniquesHashed: !!analyticsSecret() } });
     } catch (e: any) {
       console.error("admin analytics:", e?.message || e);
       res.status(500).json({ error: "Statistiques indisponibles." });

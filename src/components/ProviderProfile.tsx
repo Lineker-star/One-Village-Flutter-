@@ -8,6 +8,7 @@ import { ServiceProvider, ServiceCategory } from "../types.ts";
 import { CATEGORY_DETAILS } from "../data/bertouaData.ts";
 import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
 import { supabaseService } from "../lib/supabase.ts";
+import { trackProviderContact, trackProviderView } from "../lib/providerStats.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 import { 
   Star, 
@@ -138,6 +139,7 @@ Thank you for confirming your availability and rate!`;
         .catch((err) => console.error("Error logging WhatsApp booking to Supabase:", err));
     }
 
+    void trackProviderContact(provider.id, "whatsapp");
     window.open(url, "_blank");
     setShowWhatsAppModal(false);
   };
@@ -148,9 +150,9 @@ Thank you for confirming your availability and rate!`;
   const [submittingResponseMap, setSubmittingResponseMap] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
-    // Log profile view analytics on backend (still mock/legacy, unrelated to ratings)
-    fetch(`/api/providers/${provider.id}/view`, { method: "POST" })
-      .catch(err => console.error("Error logging profile view", err));
+    // Real profile-view count for the provider's statistics and the "Tendances" ranking
+    // (server/providerStats.ts ignores bots, repeat views and the provider's own visits).
+    void trackProviderView(provider.id);
 
     if (isLoggedIn) {
       setLoadingReviews(true);
@@ -261,53 +263,6 @@ Thank you for confirming your availability and rate!`;
     yademe: { x: "65%", y: "75%" },
     tengue: { x: "35%", y: "80%" }
   }[provider.neighborhoodId] || { x: "50%", y: "50%" };
-
-  // Simulated professional past work gallery
-  const galleryImages = {
-    [ServiceCategory.AGRICULTURE]: [
-      "https://images.unsplash.com/photo-1592417817098-8f3d6eb19675?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1595974482597-4b8da8879bc5?auto=format&fit=crop&w=400&q=80"
-    ],
-    [ServiceCategory.TRANSPORT]: [
-      "https://images.unsplash.com/photo-1558981806-ec527fa84c39?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1485965120184-e220f721d03e?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1509198397868-475647b2a1e5?auto=format&fit=crop&w=400&q=80"
-    ],
-    [ServiceCategory.TAILORING]: [
-      "https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1502086223501-7ea6ecd79368?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1617137968427-85924c800a22?auto=format&fit=crop&w=400&q=80"
-    ],
-    [ServiceCategory.CONSTRUCTION]: [
-      "https://images.unsplash.com/photo-1504307651254-35680f356dfd?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1541888946425-d81bb19240f5?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1590069261209-f8e9b8642343?auto=format&fit=crop&w=400&q=80"
-    ],
-    [ServiceCategory.CHILDCARE]: [
-      "https://images.unsplash.com/photo-1502086223501-7ea6ecd79368?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1544367567-0f2fcb009e0b?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1485546246426-74dc88dec4d9?auto=format&fit=crop&w=400&q=80"
-    ],
-    [ServiceCategory.HOME_HELP]: [
-      "https://images.unsplash.com/photo-1581578731548-c64695cc6952?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1527515637462-cff94eecc1ac?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1563453392212-326f5e854473?auto=format&fit=crop&w=400&q=80"
-    ],
-    [ServiceCategory.EDUCATION]: [
-      "https://images.unsplash.com/photo-1427504494785-3a9ca7044f45?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1497633762265-9d179a990aa6?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1434030216411-0b793f4b4173?auto=format&fit=crop&w=400&q=80"
-    ],
-    [ServiceCategory.HEALTH]: [
-      "https://images.unsplash.com/photo-1505751172876-fa1923c5c528?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1584515901107-d1776ce354e8?auto=format&fit=crop&w=400&q=80",
-      "https://images.unsplash.com/photo-1576091160550-2173dba999ef?auto=format&fit=crop&w=400&q=80"
-    ]
-  }[provider.category] || [
-    "https://images.unsplash.com/photo-1593113598332-cd288d649433?auto=format&fit=crop&w=400&q=80",
-    "https://images.unsplash.com/photo-1556905055-8f358a7a47b2?auto=format&fit=crop&w=400&q=80"
-  ];
 
   // Specific micro-services checklist based on category
   const servicesChecklist = {
@@ -476,7 +431,7 @@ Thank you for confirming your availability and rate!`;
           the About/Services/Gallery/Ratings cards on a phone screen. */}
       <div className="lg:hidden flex gap-2.5">
         <button
-          onClick={onChat}
+          onClick={() => { void trackProviderContact(provider.id, "message"); onChat(); }}
           className="flex-1 bg-white border-2 border-amber-800 text-amber-950 font-bold text-xs py-3.5 rounded-xl flex items-center justify-center gap-2 hover:bg-amber-50 transition-colors shadow-sm cursor-pointer"
         >
           <MessageSquare className="w-4 h-4" />
@@ -573,26 +528,8 @@ Thank you for confirming your availability and rate!`;
             </div>
           </div>
 
-          {/* Gallery Work Grid (Physicality) */}
-          <div className="bg-white border border-amber-100 rounded-3xl p-6 sm:p-8 shadow-sm space-y-4">
-            <h3 className="font-black text-amber-950 text-sm uppercase tracking-wider flex items-center gap-2">
-              <Clock className="w-4 h-4 text-amber-700" />
-              {lang === "fr" ? "Galerie de réalisations" : "Past Work Gallery"}
-            </h3>
-            <div className="grid grid-cols-3 gap-3">
-              {galleryImages.map((img, idx) => (
-                <div key={idx} className="h-24 sm:h-32 rounded-xl overflow-hidden border border-amber-100 relative group cursor-pointer shadow-sm">
-                  <img 
-                    src={img} 
-                    alt={`work-${idx}`} 
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300" 
-                    referrerPolicy="no-referrer"
-                  />
-                  <div className="absolute inset-0 bg-black/5 group-hover:bg-transparent transition-colors" />
-                </div>
-              ))}
-            </div>
-          </div>
+          {/* No "past work" gallery: the old one showed stock photos chosen by category as if they were
+              the provider's own work. A real portfolio needs uploads from the provider first. */}
 
           {/* Ratings & Breakdown */}
           <div id="reviews-section" className="bg-white border border-amber-100 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6 scroll-mt-24">
@@ -788,6 +725,7 @@ Thank you for confirming your availability and rate!`;
             <div className="space-y-2.5 pt-2">
               <a 
                 href={`tel:${provider.phone}`}
+                onClick={() => void trackProviderContact(provider.id, "call")}
                 className="w-full bg-amber-800 hover:bg-amber-900 text-white font-bold text-xs py-3 rounded-xl flex items-center justify-center gap-2 transition-all shadow-sm cursor-pointer"
               >
                 <Phone className="w-4 h-4" />
@@ -805,7 +743,7 @@ Thank you for confirming your availability and rate!`;
               </button>
 
               <button
-                onClick={onChat}
+                onClick={() => { void trackProviderContact(provider.id, "message"); onChat(); }}
                 className="w-full bg-white border border-amber-200 text-amber-950 font-bold text-xs py-3 rounded-xl flex items-center justify-center gap-2 hover:bg-amber-50 transition-colors shadow-xs cursor-pointer"
               >
                 <MessageSquare className="w-4 h-4 text-amber-700" />

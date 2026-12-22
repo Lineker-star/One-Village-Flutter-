@@ -42,6 +42,7 @@ const DIM_LABELS: Record<string, Record<string, string>> = {
   visitor_type: { new: "Nouveaux visiteurs", returning: "Visiteurs déjà venus" },
   src: { direct: "Accès direct / favori", "android app": "Application Android" },
   apk_src: { site: "Bouton du site", link: "Lien partagé (ouvert directement)" },
+  provider_contacts: { whatsapp: "WhatsApp", call: "Appel", message: "Message dans l'app" },
   install_prompt: { accepted: "Installation acceptée", dismissed: "Installation refusée", shown: "Proposée" },
   view: {
     browse: "Accueil / prestataires", ai: "Assistant IA", ads: "Demandes", jobs: "Emplois", professionals: "Talents",
@@ -256,7 +257,7 @@ export default function AdminAnalyticsTab() {
           </Section>
 
           <Section icon={BarChart3} title="Engagement des membres" hint="Directement depuis la base de données (comptes administrateurs exclus des inscriptions).">
-            <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-5 gap-3">
+            <div className="grid grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
               <Tile label="Inscriptions" value={t.signups} prev={p.signups} sub={`dont ${fmt(t.provider_signups)} prestataire(s)`} spark={data.days} k="signups" />
               <Tile label="Messages envoyés" value={t.messages} prev={p.messages} spark={data.days} k="messages" />
               <Tile label="Nouvelles conversations" value={t.chats} prev={p.chats} spark={data.days} k="chats" />
@@ -267,6 +268,8 @@ export default function AdminAnalyticsTab() {
               <Tile label="Candidatures" value={t.applications} prev={p.applications} spark={data.days} k="applications" />
               <Tile label="Réponses de l'assistant IA" value={t.ai_answers} prev={p.ai_answers} spark={data.days} k="ai_answers" />
               <Tile label="Notifications activées" value={t.push_subscriptions} prev={p.push_subscriptions} spark={data.days} k="push_subscriptions" />
+              <Tile label="Fiches prestataires vues" value={t.provider_views} prev={p.provider_views} spark={data.days} k="provider_views" />
+              <Tile label="Prestataires contactés" value={t.provider_contacts} prev={p.provider_contacts} sub="WhatsApp, appel ou message" spark={data.days} k="provider_contacts" />
             </div>
           </Section>
 
@@ -282,6 +285,8 @@ export default function AdminAnalyticsTab() {
               <TopList title="Systèmes" kind="os" rows={data.top.os} />
               <TopList title="Langue" kind="lang" rows={data.top.lang} />
               <TopList title="Nouveaux ou habitués" kind="visitor_type" rows={data.top.visitor_type} />
+              <TopList title="Fiches prestataires les plus vues" kind="providers" rows={data.top.providers} />
+              <TopList title="Comment les prestataires sont contactés" kind="provider_contacts" rows={data.top.provider_contacts} />
               <TopList title="Téléchargements Android : origine" kind="apk_src" rows={data.top.apk_src} />
               <TopList title="Téléchargements Android : pays" kind="apk_country" rows={data.top.apk_country} />
             </div>

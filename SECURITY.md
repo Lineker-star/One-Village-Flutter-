@@ -71,7 +71,7 @@ Work through this in order when a breach is suspected. Write down every action w
 | `AI_KEYS_SECRET` | generate a new random value (32+ characters) | Vercel env, redeploy, then re-enter every AI key in the admin console |
 | VAPID private key | `npx web-push generate-vapid-keys` | Vercel `VAPID_PRIVATE_KEY` and `VITE_VAPID_PUBLIC_KEY`; existing push subscriptions stop working and users must re-enable notifications |
 | OneSignal REST key | OneSignal → Settings → Keys & IDs | Vercel `ONESIGNAL_REST_API_KEY` |
-| `CRON_SECRET` | generate a new random value | Vercel env |
+| `ANALYTICS_SECRET` (optional; otherwise derived from the service-role key) | generate a new random value | Vercel env, redeploy. Only today's unique-visitor count is affected (it restarts). `CRON_SECRET` is no longer used: the in-memory popularity job it protected was removed on 2026-12-22 |
 | Admin console link and admin password | `scripts/setup-admin.mjs` with a new password; new console path | share the new link out of band |
 | Google OAuth client secret | Google Cloud → APIs & Services → Credentials → the OAuth client → reset secret | Supabase → Authentication → Providers → Google |
 | Supabase personal access token (`SUPABASE_ACCESS_TOKEN`, used by the hourly Auth alerts workflow) | supabase.com → Account → Access Tokens → create a new token, then revoke the old one. It can reach every Supabase project on the account, so keep it only in GitHub secrets, and renew it before the expiry date chosen when it was created | GitHub → repository → Settings → Secrets and variables → Actions → `SUPABASE_ACCESS_TOKEN` → Update; then Actions → Auth alerts → Run workflow once to check |
