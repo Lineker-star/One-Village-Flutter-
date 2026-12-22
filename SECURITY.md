@@ -74,7 +74,7 @@ Work through this in order when a breach is suspected. Write down every action w
 | `CRON_SECRET` | generate a new random value | Vercel env |
 | Admin console link and admin password | `scripts/setup-admin.mjs` with a new password; new console path | share the new link out of band |
 | Google OAuth client secret | Google Cloud → APIs & Services → Credentials → the OAuth client → reset secret | Supabase → Authentication → Providers → Google |
-| GitHub tokens (`SUPABASE_ACCESS_TOKEN`) | supabase.com → Account → Access Tokens → revoke and create | GitHub → Settings → Secrets and variables → Actions |
+| Supabase personal access token (`SUPABASE_ACCESS_TOKEN`, used by the hourly Auth alerts workflow) | supabase.com → Account → Access Tokens → create a new token, then revoke the old one. It can reach every Supabase project on the account, so keep it only in GitHub secrets, and renew it before the expiry date chosen when it was created | GitHub → repository → Settings → Secrets and variables → Actions → `SUPABASE_ACCESS_TOKEN` → Update; then Actions → Auth alerts → Run workflow once to check |
 | Android signing keystore | can't be rotated without a new app identity; if it leaked, revoke the release and contact the store | GitHub secrets `ANDROID_*` |
 
 ### 3. Revoke sessions
