@@ -190,6 +190,9 @@ INSERT INTO public.push_subscriptions (endpoint, p256dh, auth, user_id) VALUES (
 INSERT INTO public.promoted_ads (provider_id, media_url, budget_fcfa, start_date, end_date)
 VALUES (:A, 'https://example.test/ad.jpg', 10000, current_date, current_date + 7);
 INSERT INTO public.referrals (referrer_id, referred_id) VALUES (:B, :C);
+INSERT INTO public.provider_portfolio_items (provider_id, storage_path, caption) VALUES
+  (:A, 'aaaaaaaa-0000-4000-8000-00000000000a/11111111-0000-4000-8000-000000000001.jpg', 'Salle de bain'),
+  (:P, 'aaaaaaaa-0000-4000-8000-00000000000d/11111111-0000-4000-8000-000000000002.jpg', NULL);
 INSERT INTO public.admin_audit_log (admin_id, action, target) VALUES (:ADM, 'test', 'fixture');
 
 INSERT INTO storage.objects (bucket_id, name) VALUES
@@ -239,7 +242,7 @@ SELECT rls_test.rows('UPDATE policies all have a WITH CHECK',
   $q$SELECT 1 FROM pg_policies WHERE schemaname IN ('public', 'storage') AND permissive = 'PERMISSIVE'
        AND cmd IN ('UPDATE', 'ALL') AND with_check IS NULL$q$, 0);
 SELECT rls_test.rows('private buckets: id-verification, provider-documents, chat-images',
-  $q$SELECT 1 FROM storage.buckets WHERE public AND id <> 'provider-media'$q$, 0);
+  $q$SELECT 1 FROM storage.buckets WHERE public AND id NOT IN ('provider-media', 'provider-portfolio')$q$, 0);
 SELECT rls_test.rows('every bucket has a size limit and a MIME allow-list',
   $q$SELECT 1 FROM storage.buckets WHERE file_size_limit IS NULL OR allowed_mime_types IS NULL$q$, 0);
 
@@ -392,7 +395,7 @@ SELECT rls_test.denied('client: cannot mark a booking completed directly',
   $q$UPDATE public.bookings SET status = 'completed' WHERE id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$);
 SELECT rls_test.denied('client: cannot change the agreed price',
   $q$UPDATE public.bookings SET agreed_price = 1 WHERE id = 'bbbbbbbb-0000-4000-8000-000000000001'$q$);
-SELECT rls_test.allowed('client: can rate a completed booking',
+SELECT rls_test.denied('client: one review per provider (a second booking edits the first review)',
   $q$INSERT INTO public.ratings (booking_id, client_id, provider_id, stars, comment) VALUES ('bbbbbbbb-0000-4000-8000-000000000002', 'aaaaaaaa-0000-4000-8000-00000000000b', 'aaaaaaaa-0000-4000-8000-00000000000a', 5, 'Parfait')$q$);
 SELECT rls_test.denied('client: cannot rate the same booking twice',
   $q$INSERT INTO public.ratings (booking_id, client_id, provider_id, stars) VALUES ('bbbbbbbb-0000-4000-8000-000000000003', 'aaaaaaaa-0000-4000-8000-00000000000b', 'aaaaaaaa-0000-4000-8000-00000000000a', 1)$q$);
@@ -666,6 +669,141 @@ SELECT rls_test.denied('analytics: a metric name is checked', $q$SELECT public.a
 SELECT rls_test.denied('analytics: a visitor hash must be a hash', $q$SELECT public.analytics_record(current_date, '[]'::jsonb, '[{"k":"visitors","h":"203.0.113.7"}]'::jsonb)$q$);
 SELECT rls_test.denied('analytics: old days cannot be rewritten', $q$SELECT public.analytics_record(current_date - 30, '[{"m":"sessions"}]'::jsonb)$q$);
 SELECT rls_test.value('analytics: activity counts sign-ups by day', $q$SELECT (count(*) >= 0)::text FROM public.analytics_activity(current_date - 30, current_date)$q$, 'true');
+RESET ROLE;
+
+-- Work photos (20261222100000) -------------------------------------------------------------------
+SELECT rls_test.login(NULL);
+SET ROLE anon;
+SELECT rls_test.rows('portfolio: anon sees approved providers'' photos only', 'SELECT 1 FROM public.provider_portfolio_items', 1);
+SELECT rls_test.denied('portfolio: anon cannot add a photo',
+  $q$INSERT INTO public.provider_portfolio_items (provider_id, storage_path) VALUES ('aaaaaaaa-0000-4000-8000-00000000000a', 'aaaaaaaa-0000-4000-8000-00000000000a/11111111-0000-4000-8000-000000000009.jpg')$q$);
+RESET ROLE;
+SELECT rls_test.login(:A);
+SET ROLE authenticated;
+SELECT rls_test.allowed('portfolio: a provider adds a photo of their work',
+  $q$INSERT INTO public.provider_portfolio_items (provider_id, storage_path, caption) VALUES ('aaaaaaaa-0000-4000-8000-00000000000a', 'aaaaaaaa-0000-4000-8000-00000000000a/11111111-0000-4000-8000-000000000003.webp', 'Cuisine')$q$);
+SELECT rls_test.denied('portfolio: a photo must sit in the provider''s own folder',
+  $q$INSERT INTO public.provider_portfolio_items (provider_id, storage_path) VALUES ('aaaaaaaa-0000-4000-8000-00000000000a', 'aaaaaaaa-0000-4000-8000-00000000000d/11111111-0000-4000-8000-000000000004.jpg')$q$);
+SELECT rls_test.denied('portfolio: no photo for someone else',
+  $q$INSERT INTO public.provider_portfolio_items (provider_id, storage_path) VALUES ('aaaaaaaa-0000-4000-8000-00000000000d', 'aaaaaaaa-0000-4000-8000-00000000000d/11111111-0000-4000-8000-000000000005.jpg')$q$);
+SELECT rls_test.denied('portfolio: only image files',
+  $q$INSERT INTO public.provider_portfolio_items (provider_id, storage_path) VALUES ('aaaaaaaa-0000-4000-8000-00000000000a', 'aaaaaaaa-0000-4000-8000-00000000000a/11111111-0000-4000-8000-000000000006.svg')$q$);
+SELECT rls_test.allowed('portfolio: a provider edits their caption',
+  $q$UPDATE public.provider_portfolio_items SET caption = 'Salle de bain refaite' WHERE provider_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
+SELECT rls_test.denied('portfolio: a photo cannot be moved to another file',
+  $q$UPDATE public.provider_portfolio_items SET storage_path = 'aaaaaaaa-0000-4000-8000-00000000000a/11111111-0000-4000-8000-000000000007.jpg'$q$);
+SELECT rls_test.blocked('portfolio: cannot delete another provider''s photo',
+  $q$DELETE FROM public.provider_portfolio_items WHERE provider_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$);
+SELECT rls_test.allowed('portfolio: a provider deletes their own photo',
+  $q$DELETE FROM public.provider_portfolio_items WHERE provider_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
+SELECT rls_test.denied('portfolio: at most 12 photos',
+  $q$INSERT INTO public.provider_portfolio_items (provider_id, storage_path)
+     SELECT 'aaaaaaaa-0000-4000-8000-00000000000a', 'aaaaaaaa-0000-4000-8000-00000000000a/' || gen_random_uuid() || '.jpg' FROM generate_series(1, 13)$q$);
+SELECT rls_test.allowed('portfolio: a provider uploads into their own folder',
+  $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('provider-portfolio', 'aaaaaaaa-0000-4000-8000-00000000000a/new.jpg')$q$);
+SELECT rls_test.denied('portfolio: no upload into another provider''s folder',
+  $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('provider-portfolio', 'aaaaaaaa-0000-4000-8000-00000000000d/new.jpg')$q$);
+RESET ROLE;
+SELECT rls_test.login(:C);
+SET ROLE authenticated;
+SELECT rls_test.denied('portfolio: a member without a provider listing cannot upload work photos',
+  $q$INSERT INTO storage.objects (bucket_id, name) VALUES ('provider-portfolio', 'aaaaaaaa-0000-4000-8000-00000000000c/new.jpg')$q$);
+SELECT rls_test.rows('portfolio: a member sees approved providers'' photos only', 'SELECT 1 FROM public.provider_portfolio_items', 1);
+RESET ROLE;
+SELECT rls_test.login(:P);
+SET ROLE authenticated;
+SELECT rls_test.rows('portfolio: a pending provider sees their own photos', $q$SELECT 1 FROM public.provider_portfolio_items WHERE provider_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$, 1);
+RESET ROLE;
+
+-- Provider location (20261222110000): approximate unless the server says otherwise ----------------
+SELECT rls_test.login(NULL);
+SET ROLE anon;
+SELECT rls_test.denied('location: anon cannot read exact coordinates', 'SELECT latitude, longitude FROM public.service_providers');
+SELECT rls_test.denied('location: anon cannot read the street address', 'SELECT address_text FROM public.service_providers');
+SELECT rls_test.rows('location: anon still lists approved providers', 'SELECT user_id, show_exact_location FROM public.service_providers', 1);
+RESET ROLE;
+SELECT rls_test.login(:C);
+SET ROLE authenticated;
+SELECT rls_test.denied('location: members cannot read exact coordinates either', 'SELECT location FROM public.service_providers');
+RESET ROLE;
+SELECT rls_test.login(:A);
+SET ROLE authenticated;
+SELECT rls_test.allowed('location: a provider can still move their pin',
+  $q$UPDATE public.service_providers SET latitude = 4.5801, longitude = 13.6822, address_text = 'Rue 1' WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
+SELECT rls_test.allowed('location: a provider chooses to show their exact pin',
+  $q$UPDATE public.service_providers SET show_exact_location = true WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$q$);
+RESET ROLE;
+
+-- Reviews after a real exchange (20261222120000) -------------------------------------------------
+-- C writes to A, A answers: C may review A without a booking. C has no exchange with P.
+SELECT rls_test.login(NULL);
+INSERT INTO public.chats (id, participant_one_id, participant_two_id) VALUES ('cccccccc-0000-4000-8000-000000000002', :A, :C);
+INSERT INTO public.chat_messages (chat_id, sender_id, content) VALUES ('cccccccc-0000-4000-8000-000000000002', :C, 'Bonjour, êtes-vous libre ?');
+SET ROLE service_role;
+SELECT rls_test.value('ratings: a member who only wrote cannot review yet',
+  $q$SELECT public.rating_eligibility('aaaaaaaa-0000-4000-8000-00000000000c', 'aaaaaaaa-0000-4000-8000-00000000000a')$q$, 'no_exchange');
+RESET ROLE;
+INSERT INTO public.chat_messages (chat_id, sender_id, content) VALUES ('cccccccc-0000-4000-8000-000000000002', :A, 'Oui, demain matin.');
+SET ROLE service_role;
+SELECT rls_test.value('ratings: after an answer the member may review', $q$SELECT public.rating_eligibility('aaaaaaaa-0000-4000-8000-00000000000c', 'aaaaaaaa-0000-4000-8000-00000000000a')$q$, 'eligible');
+SELECT rls_test.value('ratings: a member who already reviewed edits instead', $q$SELECT public.rating_eligibility('aaaaaaaa-0000-4000-8000-00000000000b', 'aaaaaaaa-0000-4000-8000-00000000000a')$q$, 'existing');
+SELECT rls_test.value('ratings: nobody reviews themself', $q$SELECT public.rating_eligibility('aaaaaaaa-0000-4000-8000-00000000000a', 'aaaaaaaa-0000-4000-8000-00000000000a')$q$, 'self');
+SELECT rls_test.value('ratings: pending providers cannot be reviewed', $q$SELECT public.rating_eligibility('aaaaaaaa-0000-4000-8000-00000000000c', 'aaaaaaaa-0000-4000-8000-00000000000d')$q$, 'not_approved');
+RESET ROLE;
+SELECT rls_test.login(:C);
+SET ROLE authenticated;
+SELECT rls_test.denied('ratings: members cannot call the eligibility check directly',
+  $q$SELECT public.rating_eligibility('aaaaaaaa-0000-4000-8000-00000000000c', 'aaaaaaaa-0000-4000-8000-00000000000a')$q$);
+SELECT rls_test.value('ratings: after a real conversation a member reviews without a booking and the average follows',
+  $q$SELECT rls_test.then_value(
+     $c$INSERT INTO public.ratings (client_id, provider_id, stars, comment) VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'aaaaaaaa-0000-4000-8000-00000000000a', 2, 'En retard')$c$,
+     $c$SELECT average_rating::text || '/' || review_count FROM public.service_providers WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$c$)$q$,
+  '3.00/2');
+SELECT rls_test.denied('ratings: no review of a pending provider',
+  $q$INSERT INTO public.ratings (client_id, provider_id, stars) VALUES ('aaaaaaaa-0000-4000-8000-00000000000c', 'aaaaaaaa-0000-4000-8000-00000000000d', 1)$q$);
+SELECT rls_test.denied('ratings: no review in someone else''s name',
+  $q$INSERT INTO public.ratings (client_id, provider_id, stars) VALUES ('aaaaaaaa-0000-4000-8000-00000000000b', 'aaaaaaaa-0000-4000-8000-00000000000a', 1)$q$);
+SELECT rls_test.blocked('ratings: a member cannot edit someone else''s review',
+  $q$UPDATE public.ratings SET stars = 1 WHERE client_id = 'aaaaaaaa-0000-4000-8000-00000000000b'$q$);
+RESET ROLE;
+SELECT rls_test.login(:B);
+SET ROLE authenticated;
+SELECT rls_test.value('ratings: the author edits their review, it is stamped and the average follows',
+  $q$SELECT rls_test.then_value(
+     $c$UPDATE public.ratings SET stars = 2, comment = 'Finalement moyen' WHERE client_id = 'aaaaaaaa-0000-4000-8000-00000000000b'$c$,
+     $c$SELECT (r.updated_at IS NOT NULL)::text || '/' || sp.average_rating::text FROM public.ratings r JOIN public.service_providers sp ON sp.user_id = r.provider_id WHERE r.client_id = 'aaaaaaaa-0000-4000-8000-00000000000b'$c$)$q$,
+  'true/2.00');
+SELECT rls_test.denied('ratings: the author cannot write the provider''s answer',
+  $q$UPDATE public.ratings SET response = 'Merci à moi' WHERE client_id = 'aaaaaaaa-0000-4000-8000-00000000000b'$q$);
+SELECT rls_test.denied('ratings: the author cannot move the review to another provider',
+  $q$UPDATE public.ratings SET provider_id = 'aaaaaaaa-0000-4000-8000-00000000000d' WHERE client_id = 'aaaaaaaa-0000-4000-8000-00000000000b'$q$);
+SELECT rls_test.denied('ratings: edits are checked for insults too',
+  $q$UPDATE public.ratings SET comment = 'quelle merde' WHERE client_id = 'aaaaaaaa-0000-4000-8000-00000000000b'$q$);
+RESET ROLE;
+
+-- Activity badges (20261222130000): server-only ---------------------------------------------------
+SELECT rls_test.login(:A);
+SET ROLE authenticated;
+SELECT rls_test.denied('activity: members cannot read last-seen dates', 'SELECT 1 FROM public.member_last_seen');
+SELECT rls_test.denied('activity: members cannot mark themselves active', $q$SELECT public.mark_member_seen('aaaaaaaa-0000-4000-8000-00000000000a', current_date)$q$);
+SELECT rls_test.denied('activity: members cannot read the activity summary', 'SELECT * FROM public.provider_activity_summary()');
+RESET ROLE;
+SELECT rls_test.login(NULL);
+SET ROLE anon;
+SELECT rls_test.denied('activity: anon cannot read last-seen dates', 'SELECT 1 FROM public.member_last_seen');
+RESET ROLE;
+SET ROLE service_role;
+SELECT rls_test.value('activity: an answer and a visit make a provider active and count as a reply',
+  $q$SELECT rls_test.then_value(
+     $c$SELECT public.mark_member_seen('aaaaaaaa-0000-4000-8000-00000000000a', current_date)$c$,
+     $c$SELECT (last_active_on >= current_date - 1)::text || '/' || replies_30d FROM public.provider_activity_summary() WHERE provider_id = 'aaaaaaaa-0000-4000-8000-00000000000a'$c$)$q$,
+  'true/1');
+SELECT rls_test.value('activity: the summary lists approved providers only', 'SELECT count(*)::text FROM public.provider_activity_summary()', '1');
+SELECT rls_test.value('activity: a last-seen date never moves backwards',
+  $q$SELECT rls_test.then_value(
+     $c$SELECT public.mark_member_seen('aaaaaaaa-0000-4000-8000-00000000000b', current_date); SELECT public.mark_member_seen('aaaaaaaa-0000-4000-8000-00000000000b', current_date - 1)$c$,
+     $c$SELECT (seen_on = current_date)::text FROM public.member_last_seen WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000b'$c$)$q$,
+  'true');
 RESET ROLE;
 
 -- Summary ----------------------------------------------------------------------------------------
