@@ -141,6 +141,78 @@ export function createKycReminderRouter(
     }
   });
 
+  // Follow-up: for every provider who was reminded, whether they opened the message and what is
+  // still missing now. A provider whose documents are complete but still pending needs approval.
+  r.get("/followup", async (_req, res) => {
+    const db = getDb();
+    if (!db) return res.status(503).json({ error: "Base de données non configurée." });
+    try {
+      const { data: notices, error } = await db.from("member_notices")
+        .select("user_id, created_at, read_at, emailed_at")
+        .eq("kind", "kyc_reminder")
+        .order("created_at", { ascending: true })
+        .limit(5000);
+      if (error) throw error;
+      const byUser = new Map<string, { first: string; last: string; count: number; readAt: string | null; emailed: boolean }>();
+      for (const n of notices || []) {
+        const u = byUser.get(n.user_id) || { first: n.created_at, last: n.created_at, count: 0, readAt: null, emailed: false };
+        u.last = n.created_at;
+        u.count++;
+        if (n.read_at && (!u.readAt || n.read_at < u.readAt)) u.readAt = n.read_at;
+        if (n.emailed_at) u.emailed = true;
+        byUser.set(n.user_id, u);
+      }
+      const ids = [...byUser.keys()];
+      const rows: any[] = [];
+      for (let i = 0; i < ids.length; i += 150) {
+        const chunk = ids.slice(i, i + 150);
+        const [sp, pr] = await Promise.all([
+          db.from("service_providers")
+            .select("user_id, business_name, verification_status, id_card_number, id_card_front_url, id_card_back_url, selfie_url, kyc_latitude, kyc_longitude, kyc_captured_at")
+            .in("user_id", chunk),
+          db.from("profiles").select("id, full_name").in("id", chunk),
+        ]);
+        if (sp.error) throw sp.error;
+        const names = new Map((pr.data || []).map((p: any) => [p.id, p.full_name]));
+        for (const p of sp.data || []) {
+          const u = byUser.get(p.user_id)!;
+          const missing = missingItems(p);
+          rows.push({
+            userId: p.user_id,
+            name: names.get(p.user_id) || p.business_name || "—",
+            business: p.business_name || null,
+            status: p.verification_status,
+            firstSentAt: u.first,
+            lastSentAt: u.last,
+            reminders: u.count,
+            emailed: u.emailed,
+            readAt: u.readAt,
+            missing,
+            completed: missing.length === 0,
+            gpsCapturedAt: p.kyc_captured_at,
+          });
+        }
+      }
+      // Needs action first: complete and waiting for approval, then still incomplete, then done.
+      const rank = (r: any) => (r.completed && r.status !== "approved" ? 0 : !r.completed ? 1 : 2);
+      rows.sort((a, b) => rank(a) - rank(b) || String(a.name).localeCompare(String(b.name)));
+      res.json({
+        rows,
+        summary: {
+          reminded: rows.length,
+          read: rows.filter((r) => r.readAt).length,
+          emailed: rows.filter((r) => r.emailed).length,
+          completed: rows.filter((r) => r.completed).length,
+          toApprove: rows.filter((r) => r.completed && r.status !== "approved").length,
+          stillMissing: rows.filter((r) => !r.completed).length,
+        },
+      });
+    } catch (err: any) {
+      console.error("[kyc-reminders] followup", err?.message || err);
+      res.status(500).json({ error: "Erreur de base de données." });
+    }
+  });
+
   r.post("/send", async (req, res) => {
     const db = getDb();
     if (!db) return res.status(503).json({ error: "Base de données non configurée." });

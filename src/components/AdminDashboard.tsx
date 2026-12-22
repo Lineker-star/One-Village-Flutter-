@@ -40,7 +40,7 @@ import {
 } from "lucide-react";
 import { AdminAuditTab, AdminBroadcastTab, AdminContentTab } from "./AdminContentTabs.tsx";
 import AdminAiTab from "./AdminAiTab.tsx";
-import AdminKycReminders from "./AdminKycReminders.tsx";
+import AdminKycReminders, { KycFollowupAlert } from "./AdminKycReminders.tsx";
 import AdminAddProvider from "./AdminAddProvider.tsx";
 import AdminClaimLink from "./AdminClaimLink.tsx";
 import { downloadCsv, ui } from "./adminUi.tsx";
@@ -822,6 +822,8 @@ export default function AdminDashboard({
               );
             })}
           </div>
+
+          <KycFollowupAlert onOpen={() => goTo("id_approvals")} />
 
           <div className="bg-white border border-amber-100 rounded-3xl p-5 shadow-sm">
             <div className="flex items-center justify-between mb-3">
