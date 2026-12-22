@@ -2,7 +2,7 @@
 // (profile views, contact taps, conversations, bookings, this week's rank). Data from
 // /api/me/provider-stats (server/providerStats.ts); visitors are never identified.
 import React, { useEffect, useState } from "react";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Eye, MessageCircle, Phone, Share2, TrendingUp } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, Eye, MessageCircle, Phone, Share2, TrendingUp, Zap } from "lucide-react";
 import { getMyProviderStats, type MyProviderStats } from "../lib/providerStats.ts";
 
 const BAR = "#257de0";
@@ -38,6 +38,9 @@ export default function ProviderInsights({ lang, providerId }: { lang: "fr" | "e
       else window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${shareUrl}`)}`, "_blank", "noopener");
     } catch { /* cancelled */ }
   };
+
+  const replyDelay = (min: number, isFr: boolean) =>
+    min < 60 ? `${Math.max(1, Math.round(min))} min` : min < 1440 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} ${isFr ? "j" : "d"}`;
 
   const tiles = [
     { icon: Eye, label: fr ? "Vues de votre fiche" : "Profile views", cur: s.last30.views, prev: s.previous30.views },
@@ -79,6 +82,38 @@ export default function ProviderInsights({ lang, providerId }: { lang: "fr" | "e
           );
         })}
       </div>
+
+      {s.activity && (
+        <div className="grid sm:grid-cols-2 gap-3" aria-label={fr ? "Vos badges" : "Your badges"}>
+          <div className={`rounded-2xl p-3 border ${s.activity.activeThisWeek ? "border-emerald-200 bg-emerald-50/60" : "border-amber-100"}`}>
+            <p className="text-[12px] font-bold text-amber-950 flex items-center gap-1.5">
+              {s.activity.activeThisWeek ? <Check className="w-4 h-4 text-emerald-700" /> : <span className="w-2 h-2 rounded-full bg-amber-300" />}
+              {fr ? "Badge « Actif cette semaine »" : "\"Active this week\" badge"}
+            </p>
+            <p className="text-[11px] text-amber-800 mt-0.5">
+              {s.activity.activeThisWeek
+                ? (fr ? "Vous l'avez : vous apparaissez avant les profils inactifs." : "You have it: you appear before inactive profiles.")
+                : (fr ? "Ouvrez l'application, répondez à un message ou ajoutez une photo pour l'obtenir." : "Open the app, answer a message or add a photo to get it.")}
+            </p>
+          </div>
+          <div className={`rounded-2xl p-3 border ${s.activity.fastResponder ? "border-emerald-200 bg-emerald-50/60" : "border-amber-100"}`}>
+            <p className="text-[12px] font-bold text-amber-950 flex items-center gap-1.5">
+              {s.activity.fastResponder ? <Check className="w-4 h-4 text-emerald-700" /> : <Zap className="w-4 h-4 text-amber-500" />}
+              {fr ? "Badge « Répond vite »" : "\"Replies fast\" badge"}
+            </p>
+            <p className="text-[11px] text-amber-800 mt-0.5">
+              {s.activity.replies30d > 0 && s.activity.medianReplyMinutes != null
+                ? (fr
+                    ? `${s.activity.replies30d} réponse(s) en 30 jours, en ${replyDelay(s.activity.medianReplyMinutes, fr)} en général. `
+                    : `${s.activity.replies30d} reply(ies) in 30 days, usually within ${replyDelay(s.activity.medianReplyMinutes, fr)}. `)
+                : ""}
+              {s.activity.fastResponder
+                ? (fr ? "Bravo, les clients le voient sur votre fiche." : "Well done, clients see it on your profile.")
+                : (fr ? "Répondez en moins d'une heure (au moins 3 réponses en 30 jours) pour l'obtenir." : "Reply within an hour (at least 3 replies in 30 days) to get it.")}
+            </p>
+          </div>
+        </div>
+      )}
 
       <div>
         <p className="text-[11px] font-bold text-amber-950 mb-1">

@@ -4,6 +4,7 @@ import { CATEGORY_DETAILS } from "../data/bertouaData.ts";
 import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
 import { toggleFavorite, useFavorites } from "../lib/favorites.ts";
+import ActivityBadges from "./ActivityBadges.tsx";
 import { BadgeCheck, Calendar, Heart, Lock, MapPin, MessageSquare, Share2, Star, TrendingUp } from "lucide-react";
 
 interface ServiceCardProps {
@@ -107,6 +108,9 @@ export default function ServiceCard({ provider, lang, onBook, onChat, onGetServi
             </span>
           )}
           {isTrending && <TrendingUp className="w-3.5 h-3.5 text-[#B2482A] shrink-0" />}
+        </div>
+        <div className="mt-1 empty:hidden">
+          <ActivityBadges providerId={provider.id} lang={lang} />
         </div>
       </div>
       <button
@@ -216,6 +220,9 @@ export default function ServiceCard({ provider, lang, onBook, onChat, onGetServi
             {provider.rating.toFixed(1)}
             <span className="font-normal text-amber-800/55">({provider.reviewCount})</span>
           </span>
+        </div>
+        <div className="mt-2 empty:hidden">
+          <ActivityBadges providerId={provider.id} lang={lang} />
         </div>
 
         {provider.description && (

@@ -79,6 +79,8 @@ export default function AdminDashboard({
   const [categories, setCategories] = useState<any[]>([]);
   const [bookingsList, setBookingsList] = useState<any[]>([]);
   const [flaggedReviews, setFlaggedReviews] = useState<any[]>([]);
+  // Providers' work photos (public on their profiles), newest first, for moderation.
+  const [portfolioPhotos, setPortfolioPhotos] = useState<any[]>([]);
   const [promotedAdsList, setPromotedAdsList] = useState<any[]>([]);
   const [pendingProviders, setPendingProviders] = useState<any[]>([]);
   const [categorySuggestions, setCategorySuggestions] = useState<any[]>([]);
@@ -183,7 +185,12 @@ export default function AdminDashboard({
       } else if (activeTab === "bookings") {
         setBookingsList(await adminAuth.api("/bookings"));
       } else if (activeTab === "moderation") {
-        setFlaggedReviews(await adminAuth.api("/reviews"));
+        const [reviews, photos] = await Promise.all([
+          adminAuth.api("/reviews"),
+          adminAuth.api("/portfolio").catch(() => []),
+        ]);
+        setFlaggedReviews(reviews);
+        setPortfolioPhotos(photos);
       } else if (activeTab === "promoted_ads") {
         setPromotedAdsList(await adminAuth.api("/promoted-ads"));
       } else if (activeTab === "job_postings") {
@@ -576,6 +583,14 @@ export default function AdminDashboard({
     if (await attempt(() => adminAuth.api(`/reviews/${reviewId}`, { method: "DELETE" }))) {
       ui.toast("Avis supprimé.");
       fetchData();
+    }
+  };
+
+  const handleDeletePortfolioPhoto = async (photoId: string) => {
+    if (!(await ui.confirm("Retirer cette photo du profil ?", { body: "La photo est supprimée du profil public et du stockage.", danger: true, confirmLabel: "Supprimer" }))) return;
+    if (await attempt(() => adminAuth.api(`/portfolio/${photoId}`, { method: "DELETE" }))) {
+      ui.toast("Photo supprimée.");
+      setPortfolioPhotos((prev) => prev.filter((p) => p.id !== photoId));
     }
   };
 
@@ -2113,6 +2128,43 @@ export default function AdminDashboard({
               ))}
             </div>
           )}
+
+          <div className="pt-4 border-t border-amber-100 space-y-3">
+            <div className="space-y-1">
+              <h3 className="font-black text-amber-950 text-sm uppercase">{lang === "fr" ? "Photos de réalisations" : "Work photos"}</h3>
+              <p className="text-[11px] text-amber-800 font-serif leading-relaxed">
+                {lang === "fr"
+                  ? "Photos publiées par les prestataires sur leur profil public (200 plus récentes). Retirez toute photo inappropriée ou qui n'est pas un travail du prestataire."
+                  : "Photos providers published on their public profile (latest 200). Remove anything inappropriate or not the provider's own work."}
+              </p>
+            </div>
+            {portfolioPhotos.length === 0 ? (
+              <p className="text-xs text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC] text-center py-6">
+                {lang === "fr" ? "Aucune photo publiée pour l'instant." : "No photos yet."}
+              </p>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+                {portfolioPhotos.map((p) => (
+                  <div key={p.id} className="border border-amber-100 rounded-2xl overflow-hidden bg-[#F7F4EC]/40">
+                    <a href={p.url} target="_blank" rel="noopener noreferrer" className="block aspect-square">
+                      <img src={p.url} alt={p.caption || ""} loading="lazy" className="w-full h-full object-cover" />
+                    </a>
+                    <div className="p-2 space-y-1">
+                      <p className="text-[10px] font-bold text-amber-950 truncate">{p.providerName}</p>
+                      {p.caption && <p className="text-[10px] text-amber-800 line-clamp-2">{p.caption}</p>}
+                      <p className="text-[9px] text-amber-800/70">{new Date(p.createdAt).toLocaleDateString("fr-FR")}</p>
+                      <button
+                        onClick={() => handleDeletePortfolioPhoto(p.id)}
+                        className="w-full bg-red-800 hover:bg-red-900 text-white text-[10px] font-black uppercase px-2 py-1.5 rounded-lg cursor-pointer flex items-center justify-center gap-1"
+                      >
+                        <Trash2 className="w-3 h-3" /> {lang === "fr" ? "Retirer" : "Remove"}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         </motion.div>
       )}
 

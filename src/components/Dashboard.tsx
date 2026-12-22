@@ -5,8 +5,9 @@
 
 import { ProviderVerificationCard } from "./IdentityCapture.tsx";
 import ProviderInsights from "./ProviderInsights.tsx";
+import ProviderShowcaseManager from "./ProviderShowcaseManager.tsx";
 import React, { useState, useEffect } from "react";
-import { Booking, ServiceProvider, BookingStatus, ServiceCategory, RealBooking, RealBookingStatus } from "../types.ts";
+import { ServiceProvider, ServiceCategory, RealBooking, RealBookingStatus } from "../types.ts";
 import { BookOpen, User, Gift, MapPin, Calendar, Clock, DollarSign, MessageSquare, Check, RefreshCw, Award, Copy, Share2, X, Megaphone, Info } from "lucide-react";
 import { supabaseService } from "../lib/supabase.ts";
 
@@ -37,8 +38,7 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
   }, [activeTab, currentUser]);
 
   // Real Supabase-backed bookings (see supabase/migrations/20260715010000_bookings_realtime_and_status_rules.sql).
-  // Distinct from the legacy mock `bookings` state below, which still backs the provider-mode demo
-  // simulator, chat auto-booking, and admin dispute panel — none of those moved to Supabase yet.
+  // Every booking screen (client, provider, admin arbitration) uses these real rows.
   const [realClientBookings, setRealClientBookings] = useState<RealBooking[]>([]);
   const [loadingClientBookings, setLoadingClientBookings] = useState(false);
   const [realProviderBookings, setRealProviderBookings] = useState<RealBooking[]>([]);
@@ -49,12 +49,13 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
     if (!currentUser) return;
     setLoadingClientBookings(true);
     try {
-      const [bookingsData, ratedIds] = await Promise.all([
+      const [bookingsData, rated] = await Promise.all([
         supabaseService.getMyBookingsAsClient(currentUser.id),
-        supabaseService.getRatedBookingIds(currentUser.id),
+        supabaseService.getMyRatedIds(currentUser.id),
       ]);
       setRealClientBookings(bookingsData);
-      setRatedBookings(Object.fromEntries(Array.from(ratedIds).map((id) => [id, true])));
+      setRatedBookings(Object.fromEntries(Array.from(rated.bookings).map((id) => [id, true])));
+      setRatedProviders(Object.fromEntries(Array.from(rated.providers).map((id) => [id, true])));
     } finally {
       setLoadingClientBookings(false);
     }
@@ -145,6 +146,9 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
   const [rateSubmitting, setRateSubmitting] = useState(false);
   const [rateErrorMsg, setRateErrorMsg] = useState("");
   const [ratedBookings, setRatedBookings] = useState<Record<string, boolean>>({});
+  // One review per provider: a provider already reviewed (after a chat or another booking) is not
+  // offered again here; the member edits that review from the provider's profile.
+  const [ratedProviders, setRatedProviders] = useState<Record<string, boolean>>({});
 
   // Dynamic Referral states
   const [referralsList, setReferralsList] = useState<any[]>([]);
@@ -358,6 +362,7 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
         comment: rateComment.trim() || undefined,
       });
       setRatedBookings(prev => ({ ...prev, [ratingBooking.id]: true }));
+      setRatedProviders(prev => ({ ...prev, [ratingBooking.providerId]: true }));
       setRatingBooking(null);
       setRateComment("");
       setRateStars(5);
@@ -538,7 +543,7 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
 
                     {b.status === "completed" && (
                       <div className="w-full">
-                        {ratedBookings[b.id] ? (
+                        {ratedBookings[b.id] || ratedProviders[b.providerId] ? (
                           <span className="block text-center text-[10px] text-amber-900 bg-amber-50 border border-amber-200/50 py-1.5 rounded font-black uppercase tracking-wider">
                             ★ Évalué avec succès / Rated successfully!
                           </span>
@@ -595,6 +600,7 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
           )}
           {currentUser?.role === "provider" && <ProviderVerificationCard lang={lang} userId={currentUser.id} />}
           {currentUser?.role === "provider" && myProviderStatus?.status === "approved" && <ProviderInsights lang={lang} providerId={currentUser.id} />}
+          {currentUser?.role === "provider" && myProviderStatus && <ProviderShowcaseManager lang={lang} providerId={currentUser.id} />}
           {currentUser?.role === "provider" && myProviderStatus && myProviderStatus.status !== "approved" && (
             <div
               className={`rounded-2xl p-4 border space-y-1 ${
@@ -1276,7 +1282,7 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
         </div>
       )}
 
-      {/* Mobile Money Ad Spend Payment Simulation Modal */}
+      {/* Ad payment: the provider pays by Mobile Money outside the app; an admin confirms it. */}
       {payingAd && (
         <div className="fixed inset-0 bg-amber-950/40 backdrop-blur-xs z-50 overflow-y-auto p-4">
           <div className="bg-white rounded-3xl p-6 w-full max-w-md shadow-xl border border-amber-100 space-y-4 relative mx-auto my-6 sm:my-10">
@@ -1296,8 +1302,8 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
               </h3>
               <p className="text-xs text-amber-800 font-serif leading-relaxed max-w-sm mx-auto">
                 {lang === "fr"
-                  ? `Simulez le paiement Mobile Money de ${payingAd.budgetFCFA?.toLocaleString()} FCFA pour la diffusion à ${cityText(lang)}.`
-                  : `Simulate the Mobile Money ad campaign payment of ${payingAd.budgetFCFA?.toLocaleString()} FCFA.`}
+                  ? `Payez ${payingAd.budgetFCFA?.toLocaleString()} FCFA par Mobile Money, puis indiquez le numéro utilisé. Un administrateur vérifie le paiement avant la mise en ligne à ${cityText(lang)}.`
+                  : `Pay ${payingAd.budgetFCFA?.toLocaleString()} FCFA by Mobile Money, then enter the number you paid from. An administrator checks the payment before the ad goes live.`}
               </p>
             </div>
 
