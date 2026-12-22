@@ -17,6 +17,7 @@ import { createAiAdminRouter } from "./server/ai/adminRoutes.ts";
 import { createKycReminderRouter } from "./server/kycReminders.ts";
 import { createAnalytics, createAnalyticsAdminRouter } from "./server/analytics.ts";
 import { createProviderStats } from "./server/providerStats.ts";
+import { createProviderFeatures } from "./server/providerFeatures.ts";
 import type { Turn as ChatTurn } from "./server/ai/providers.ts";
 import { schemas, validateBody, imageMagicMatches } from "./server/validation.ts";
 import { scrubText } from "./src/lib/scrub.ts";
@@ -243,7 +244,9 @@ app.post("/api/client-error", perIp("client-error", 20), validateBody(schemas.cl
 });
 
 // Anonymous analytics (server/analytics.ts): no cookies, no IP or user id stored.
-const analytics = createAnalytics(getSupabaseAdmin);
+// Provider location, review eligibility and activity badges (server/providerFeatures.ts).
+const providerFeatures = createProviderFeatures(getSupabaseAdmin, (req) => userIdFromRequest(req));
+const analytics = createAnalytics(getSupabaseAdmin, providerFeatures.markSeen);
 app.post("/api/ov-event", perIp("ov-event", 60), validateBody(schemas.trackEvent), analytics.track);
 // Android app download: counted, then redirected to the latest APK on GitHub Releases. vercel.json
 // sends /download/android and /download/apk here.
@@ -343,10 +346,13 @@ Return ONLY a JSON object: {"category": "<one exact slug from: ${validSlugs.join
 
 // Provider popularity (server/providerStats.ts): real profile views and contact taps (anonymous
 // daily counters), real bookings and conversations. Replaces the old in-memory demo numbers.
-const providerStats = createProviderStats(getSupabaseAdmin, (req) => userIdFromRequest(req));
+const providerStats = createProviderStats(getSupabaseAdmin, (req) => userIdFromRequest(req), providerFeatures.activityFor);
 app.post("/api/providers/:id/view", perIp("provider-view", 60), providerStats.view);
 app.post("/api/providers/:id/contact", perIp("provider-contact", 30), providerStats.contact);
 app.get("/api/providers/trending", perIp("trending", 60), providerStats.trending);
+app.get("/api/providers/activity", perIp("provider-activity", 60), providerFeatures.activity);
+app.get("/api/providers/:id/location", perIp("provider-location", 60), providerFeatures.location);
+app.get("/api/providers/:id/rating-eligibility", perIp("rating-eligibility", 30), providerFeatures.ratingEligibility);
 app.get("/api/me/provider-stats", perIp("my-stats", 30), providerStats.mine);
 
 // NOTE: the old /api/momo/webhook and POST /api/bookings/:id/pay simulation endpoints were
