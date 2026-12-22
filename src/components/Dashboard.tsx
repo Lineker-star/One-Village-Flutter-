@@ -4,6 +4,7 @@
  */
 
 import { ProviderVerificationCard } from "./IdentityCapture.tsx";
+import ProviderInsights from "./ProviderInsights.tsx";
 import React, { useState, useEffect } from "react";
 import { Booking, ServiceProvider, BookingStatus, ServiceCategory, RealBooking, RealBookingStatus } from "../types.ts";
 import { BookOpen, User, Gift, MapPin, Calendar, Clock, DollarSign, MessageSquare, Check, RefreshCw, Award, Copy, Share2, X, Megaphone, Info } from "lucide-react";
@@ -593,6 +594,7 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
             </div>
           )}
           {currentUser?.role === "provider" && <ProviderVerificationCard lang={lang} userId={currentUser.id} />}
+          {currentUser?.role === "provider" && myProviderStatus?.status === "approved" && <ProviderInsights lang={lang} providerId={currentUser.id} />}
           {currentUser?.role === "provider" && myProviderStatus && myProviderStatus.status !== "approved" && (
             <div
               className={`rounded-2xl p-4 border space-y-1 ${
