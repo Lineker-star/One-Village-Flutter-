@@ -241,7 +241,7 @@ with 2FA (aal2). Nothing was run against production.
   members still see them everywhere they did before.
 - New chat photos are stored as private paths and shown through 1-hour signed URLs. Someone outside
   the chat, including an admin, can no longer open a chat photo link.
-- `GET /api/cron/refresh-popularity` returns 404 until `CRON_SECRET` is set. Nothing schedules it today.
+- `GET /api/cron/refresh-popularity` was removed on 2026-12-22 with the in-memory demo data it recalculated.
 - `GET /api/push/subscription-count` needs an admin session (nothing in the app calls it).
 
 ## 10. Phases 2–4 (branch `security/hardening-2026-12-21`, 2026-12-21)
@@ -428,8 +428,8 @@ production first; finding 1's admin ID view does not, so apply the migrations be
          Production* instead of *Redirect to www.onevillage.site* → Save.
       2. Check: `curl -sI https://onevillage.site/` shows a 308 to www **and** the full HSTS header.
       3. Submit `onevillage.site` at https://hstspreload.org (tick both owner boxes).
-- [ ] **CRON_SECRET (optional):** to schedule the popularity job, add a random `CRON_SECRET` in Vercel →
-      Project → Settings → Environment Variables (Production) and a `crons` entry in `vercel.json`.
+- [x] **CRON_SECRET:** no longer needed (2026-12-22). The in-memory popularity job and
+      `/api/cron/refresh-popularity` were removed; "Tendances" now ranks from real data on request.
 - [ ] **Shared rate limiting (optional):** to make the limits hold across serverless instances, add
       Upstash Redis (Vercel Marketplace) and give me the env var names; I'll wire it in.
 - [ ] Earlier pending items still apply: `SUPABASE_SERVICE_ROLE_KEY` in `.env.local`, run
