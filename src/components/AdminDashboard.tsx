@@ -40,6 +40,7 @@ import {
 } from "lucide-react";
 import { AdminAuditTab, AdminBroadcastTab, AdminContentTab } from "./AdminContentTabs.tsx";
 import AdminAiTab from "./AdminAiTab.tsx";
+import AdminAnalyticsTab, { AnalyticsSnapshot } from "./AdminAnalyticsTab.tsx";
 import AdminKycReminders, { KycFollowupAlert } from "./AdminKycReminders.tsx";
 import AdminAddProvider from "./AdminAddProvider.tsx";
 import AdminClaimLink from "./AdminClaimLink.tsx";
@@ -55,7 +56,7 @@ interface AdminDashboardProps {
   currentUser: any;
 }
 
-type AdminTab = "overview" | "directory" | "accounts" | "categories" | "category_suggestions" | "bookings" | "moderation" | "id_approvals" | "promoted_ads" | "job_postings" | "professional_profiles" | "content" | "broadcast" | "audit" | "ai";
+type AdminTab = "overview" | "directory" | "accounts" | "categories" | "category_suggestions" | "bookings" | "moderation" | "id_approvals" | "promoted_ads" | "job_postings" | "professional_profiles" | "content" | "broadcast" | "audit" | "ai" | "analytics";
 
 // Item 3: donut/bar chart colors — status semantics (amber=pending, forest green=approved,
 // terracotta-red=rejected) plus a general rotating palette for multi-series bar charts.
@@ -659,6 +660,7 @@ export default function AdminDashboard({
   const NAV: Array<{ group: string; items: Array<{ id: AdminTab; label: string; icon: any; badge?: number }> }> = [
     { group: "Pilotage", items: [
       { id: "overview", label: "Vue d'ensemble", icon: LayoutDashboard },
+      { id: "analytics", label: "Statistiques", icon: TrendingUp },
       { id: "audit", label: "Journal", icon: History },
     ] },
     { group: "À traiter", items: [
@@ -798,6 +800,7 @@ export default function AdminDashboard({
       {activeTab === "broadcast" && <AdminBroadcastTab />}
       {activeTab === "audit" && <AdminAuditTab search={searchQuery} />}
       {activeTab === "ai" && <AdminAiTab />}
+      {activeTab === "analytics" && <AdminAnalyticsTab />}
 
       {/* 0. VUE D'ENSEMBLE / OVERVIEW (Item 3) */}
       {activeTab === "overview" && (
@@ -824,6 +827,8 @@ export default function AdminDashboard({
           </div>
 
           <KycFollowupAlert onOpen={() => goTo("id_approvals")} />
+
+          <AnalyticsSnapshot onOpen={() => goTo("analytics")} />
 
           <div className="bg-white border border-amber-100 rounded-3xl p-5 shadow-sm">
             <div className="flex items-center justify-between mb-3">
