@@ -2,6 +2,7 @@
 // (profile views, contact taps, conversations, bookings, this week's rank). Data from
 // /api/me/provider-stats (server/providerStats.ts); visitors are never identified.
 import React, { useEffect, useState } from "react";
+import { providerShareUrl } from "../lib/share.ts";
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, Eye, MessageCircle, Phone, Share2, TrendingUp, Zap } from "lucide-react";
 import { getMyProviderStats, type MyProviderStats } from "../lib/providerStats.ts";
 
@@ -30,7 +31,8 @@ export default function ProviderInsights({ lang, providerId }: { lang: "fr" | "e
 
   const max = Math.max(1, ...s.days.map((d) => d.views));
   const fmtDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(fr ? "fr-FR" : "en-GB", { day: "numeric", month: "short" });
-  const shareUrl = `${window.location.origin}/?providerId=${encodeURIComponent(providerId)}&ref=provider_share`;
+  // /p/<id>: a link with a preview (name, trade, photo) in WhatsApp and Facebook.
+  const shareUrl = providerShareUrl(providerId);
   const share = async () => {
     const text = fr ? "Retrouvez mes services sur One Village :" : "Find my services on One Village:";
     try {
