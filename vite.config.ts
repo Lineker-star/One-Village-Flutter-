@@ -20,10 +20,10 @@ export default defineConfig(({ command }) => {
         // We hand-write public/manifest.webmanifest and link it ourselves in index.html, so the
         // plugin shouldn't also generate/inject its own — avoids a second, conflicting manifest.
         manifest: false,
-        // 'prompt' (not 'autoUpdate'): a brand-new service worker version is detected but NOT
-        // activated until the user confirms via the in-app "new version available" banner
-        // (usePwaUpdate hook) — auto-swapping the SW mid-session could otherwise interrupt someone
-        // partway through a booking/chat/job-posting form.
+        // 'prompt' (not 'autoUpdate'): the plugin never reloads a page by itself. The new worker
+        // still takes over at once (skipWaiting below); usePwaUpdate decides when the page reloads
+        // (a banner on the website, a safe moment in the Android app), so a half-filled form is
+        // never lost.
         registerType: 'prompt',
         // We call registerSW() ourselves from src/hooks/usePwaUpdate.ts (via the
         // virtual:pwa-register/react module) to drive that custom banner, instead of the plugin's
@@ -66,6 +66,11 @@ export default defineConfig(({ command }) => {
           // posts SKIP_WAITING then reloads once the new worker takes control) — set explicitly
           // here so that behavior is visible in this file rather than relying on a plugin default.
           clientsClaim: true,
+          // A new version takes over as soon as it is installed. Waiting for a tap on the banner,
+          // or for every tab to close, left Android phones on an old copy for days: the app is
+          // rarely fully closed. Open pages keep their loaded code; if one later fails to load a
+          // screen from the previous version, main.tsx reloads it once (vite:preloadError).
+          skipWaiting: true,
           // CRITICAL — read this before changing anything below: dynamic data (bookings, chats,
           // job postings, providers, professional profiles, etc.) must NEVER be served stale to an
           // online user. NetworkFirst (not StaleWhileRevalidate) is what guarantees that: it always

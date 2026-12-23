@@ -21,6 +21,20 @@ installCityHeaderOnFetch();
 purgePrivateCaches();
 // Uncaught errors go to /api/client-error, scrubbed of personal data (see errorReport.ts).
 installErrorReporting();
+// A page left open across an update can ask for a screen file the new deployment no longer has.
+// Reload once to pick up the current version instead of showing a broken screen (at most once a
+// minute, so a real outage can't cause a reload loop).
+window.addEventListener('vite:preloadError', (event) => {
+  try {
+    const last = Number(sessionStorage.getItem('ov_chunk_reload') || 0);
+    if (Date.now() - last < 60_000) return;
+    sessionStorage.setItem('ov_chunk_reload', String(Date.now()));
+  } catch {
+    return;
+  }
+  event.preventDefault();
+  window.location.reload();
+});
 
 // Rendered as a true sibling of <App/> at the actual React root, not from inside App itself — App
 // has several mutually-exclusive early returns (session-check blank frame, landing page, standalone

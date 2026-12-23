@@ -73,7 +73,7 @@ export const schemas = {
   }),
 
   pushEvent: z.object({
-    type: z.enum(["chat_message", "booking_created", "booking_status", "job_application"]),
+    type: z.enum(["chat_message", "booking_created", "booking_status", "job_application", "review", "review_response"]),
     id: uuid,
   }),
 
