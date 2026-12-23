@@ -1380,6 +1380,11 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
         </div>
       )}
 
+      {/* Which build is running: lets support tell an out-of-date app copy from a real bug. */}
+      <p className="text-center text-[10px] text-amber-900/40 select-all">
+        One Village · version {__APP_VERSION__}
+      </p>
+
       {/* Interactive Rating & Review Modal (Phase 9 Integration) */}
       {ratingBooking && (
         <div id="rating-modal-overlay" className="fixed inset-0 bg-amber-950/40 backdrop-blur-xs z-50 overflow-y-auto p-4">

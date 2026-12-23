@@ -52,7 +52,7 @@ import CityChip, { CityPickerSheet, CitySelectField } from "./components/CityPic
 import { useActiveCity, setActiveCity, getActiveCity, setHomeCity } from "./lib/city.ts";
 import { ALL_CITIES, getNeighborhoodsForCity, sameCity, neighborhoodName, getRegionForCity } from "./data/cameroonCities.ts";
 import { useFavorites } from "./lib/favorites.ts";
-import { trackView, trackVisit } from "./lib/analytics.ts";
+import { trackMemberSeen, trackView, trackVisit } from "./lib/analytics.ts";
 import { getTrendingIds } from "./lib/providerStats.ts";
 import { useActivityBadges } from "./lib/providerFeatures.ts";
 import { routeName } from "./lib/scrub.ts";
@@ -257,6 +257,9 @@ export default function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => { trackView(activeView); }, [activeView]);
+  useEffect(() => {
+    if (currentUser?.id) trackMemberSeen(currentUser.id);
+  }, [currentUser?.id]);
 
   useEffect(() => {
     if (otpResendCooldown <= 0) return;

@@ -53,7 +53,7 @@ export const schemas = {
 
   // Anonymous analytics event (server/analytics.ts). Unknown values are mapped to "other" there.
   trackEvent: z.object({
-    e: z.enum(["visit", "view", "pwa_install", "install_prompt"]),
+    e: z.enum(["visit", "view", "pwa_install", "install_prompt", "seen"]),
     v: z.string().max(20).optional(),
     p: z.string().max(20).optional(),
     r: z.string().max(500).optional(),

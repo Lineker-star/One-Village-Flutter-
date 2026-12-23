@@ -4,8 +4,15 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+// Shown at the bottom of "Mon espace" so a phone running an old cached copy can be spotted.
+// Vercel provides the commit; local builds say "dev".
+const APP_VERSION = `${(process.env.VERCEL_GIT_COMMIT_SHA || "").slice(0, 7) || "dev"} · ${new Date().toISOString().slice(0, 10)}`;
+
 export default defineConfig(({ command }) => {
   return {
+    define: {
+      __APP_VERSION__: JSON.stringify(APP_VERSION),
+    },
     plugins: [
       react(),
       tailwindcss(),
