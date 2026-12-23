@@ -109,7 +109,8 @@ type Item = { m: string; d?: string };
 type Unique = { k: "visitors" | "members"; h: string };
 
 export type TrackBody = {
-  e: "visit" | "view" | "pwa_install" | "install_prompt";
+  // "seen": a signed-in member is using the app today (sent once a day, after sign-in is known).
+  e: "visit" | "view" | "pwa_install" | "install_prompt" | "seen";
   v?: string; // view name
   p?: string; // platform
   r?: string; // document.referrer
@@ -151,10 +152,10 @@ export function itemsFor(body: TrackBody, ua: string, g: { country: string; city
   }
 }
 
-/** onMemberVisit: called once per app visit of a signed-in member (not for Do Not Track). */
+/** onMemberVisit: called for a visit or daily "seen" event of a signed-in member (not for Do Not Track). */
 export function createAnalytics(getDb: GetDb, onMemberVisit?: (uid: string) => Promise<void>) {
   async function record(items: Item[], uniques: Unique[] = []) {
-    if (!items.length) return;
+    if (!items.length && !uniques.length) return;
     const { error } = await getDb().rpc("analytics_record", { p_day: cameroonDay(), p_items: items, p_uniques: uniques });
     if (error) console.warn("analytics_record:", error.message);
   }
@@ -184,11 +185,14 @@ export function createAnalytics(getDb: GetDb, onMemberVisit?: (uid: string) => P
     const uniques: Unique[] = [];
     const secret = analyticsSecret();
     const work: Promise<unknown>[] = [];
-    if (body.e === "visit" && !noTrack(req)) {
+    if ((body.e === "visit" || body.e === "seen") && !noTrack(req)) {
       const day = cameroonDay();
+      // A visit is sent at app start, usually before the session is restored, so it rarely
+      // carries the member; "seen" is sent once the member is known. The daily hash keeps a
+      // member counted once whichever arrives.
       const uid = await memberId(req);
       if (secret) {
-        uniques.push({ k: "visitors", h: dailyHash(secret, day, "v", req.ip || "", ua) });
+        if (body.e === "visit") uniques.push({ k: "visitors", h: dailyHash(secret, day, "v", req.ip || "", ua) });
         if (uid) uniques.push({ k: "members", h: dailyHash(secret, day, "m", uid) });
       }
       if (uid && onMemberVisit) work.push(onMemberVisit(uid));

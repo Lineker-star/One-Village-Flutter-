@@ -4,7 +4,7 @@
 import { aiHeaders } from "./supabase.ts";
 import { isCapacitorApp, isInstalledApp, isMedianApp } from "./platform.ts";
 
-type Event = { e: "visit" | "view" | "pwa_install" | "install_prompt"; v?: string; o?: string };
+type Event = { e: "visit" | "view" | "pwa_install" | "install_prompt" | "seen"; v?: string; o?: string };
 
 let enabled = true;
 /** Called by the admin console so its own use never counts as a visit. */
@@ -57,6 +57,33 @@ export function trackVisit(lang: string, city: string) {
     c: city.slice(0, 60),
     n: first,
   }, true);
+}
+
+/** Today in Cameroon (Africa/Douala), as YYYY-MM-DD. */
+function cameroonToday(): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Africa/Douala" }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+/**
+ * A signed-in member is using the app today: feeds the "Actif cette semaine" badge and the daily
+ * member count. Sent once a day per member, once the session is known (the visit at app start
+ * usually goes out before that). Only the member id from the session is used, and the server
+ * keeps a date, nothing else.
+ */
+export function trackMemberSeen(userId: string) {
+  if (!userId) return;
+  const mark = `${userId}:${cameroonToday()}`;
+  try {
+    if (localStorage.getItem("ov_member_seen") === mark) return;
+    localStorage.setItem("ov_member_seen", mark);
+  } catch {
+    /* private mode: send anyway */
+  }
+  void send({ e: "seen" }, true);
 }
 
 let lastView = "";

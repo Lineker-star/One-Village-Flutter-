@@ -83,3 +83,32 @@ test("the summary splits current and previous periods and fills empty days", () 
   assert.equal(s.totals.new_visitors, 2);
   assert.deepEqual(s.top.src, [{ key: "whatsapp", n: 3 }, { key: "google", n: 2 }]);
 });
+
+test('"seen" marks a signed-in member and counts them once, without a visit or a view', async () => {
+  const { createAnalytics } = await import("../../server/analytics.ts");
+  process.env.ANALYTICS_SECRET = "unit-test-only";
+  const rpcs: any[] = [];
+  const seen: string[] = [];
+  const db: any = {
+    auth: { getUser: async (t: string) => ({ data: { user: t === "good" ? { id: "member-1" } : null } }) },
+    rpc: async (name: string, args: any) => { rpcs.push({ name, args }); return { error: null }; },
+  };
+  const a = createAnalytics(() => db, async (uid) => { seen.push(uid); });
+  const call = async (headers: Record<string, string>) => {
+    let status = 0;
+    const res: any = { status: (s: number) => { status = s; return res; }, end: () => res };
+    await a.track({ headers: { "user-agent": "Mozilla/5.0 (Linux; Android 14)", ...headers }, body: { e: "seen" }, ip: "1.2.3.4" } as any, res);
+    return status;
+  };
+  assert.equal(await call({ authorization: "Bearer good" }), 204);
+  assert.deepEqual(seen, ["member-1"]);
+  assert.equal(rpcs.length, 1);
+  assert.deepEqual(rpcs[0].args.p_items, []);
+  assert.deepEqual(rpcs[0].args.p_uniques.map((u: any) => u.k), ["members"]);
+  // signed out, or Do Not Track: nothing recorded
+  await call({});
+  await call({ authorization: "Bearer good", dnt: "1" });
+  assert.deepEqual(seen, ["member-1"]);
+  assert.equal(rpcs.length, 1);
+  delete process.env.ANALYTICS_SECRET;
+});
