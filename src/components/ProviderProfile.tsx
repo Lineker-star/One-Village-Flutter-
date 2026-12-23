@@ -14,6 +14,7 @@ import ProviderLocationMap from "./ProviderLocationMap.tsx";
 import PortfolioGallery from "./PortfolioGallery.tsx";
 import ReviewComposer from "./ReviewComposer.tsx";
 import ActivityBadges from "./ActivityBadges.tsx";
+import ShareProfileButton from "./ShareProfileButton.tsx";
 import { 
   Star, 
   MapPin, 
@@ -396,6 +397,9 @@ Thank you for confirming your availability and rate!`;
                 <span className="text-[10px] font-normal opacity-80">({provider.reviewCount} {t.reviewsCount})</span>
               </a>
               <ActivityBadges providerId={provider.id} lang={lang} size="md" />
+              {provider.status !== "pending" && provider.status !== "rejected" && (
+                <ShareProfileButton providerId={provider.id} name={provider.businessName || provider.name} lang={lang} />
+              )}
             </div>
           </div>
 

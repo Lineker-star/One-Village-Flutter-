@@ -18,6 +18,7 @@ import { createKycReminderRouter } from "./server/kycReminders.ts";
 import { createAnalytics, createAnalyticsAdminRouter } from "./server/analytics.ts";
 import { createProviderStats } from "./server/providerStats.ts";
 import { createProviderFeatures } from "./server/providerFeatures.ts";
+import { createSharePreview } from "./server/sharePreview.ts";
 import type { Turn as ChatTurn } from "./server/ai/providers.ts";
 import { schemas, validateBody, imageMagicMatches } from "./server/validation.ts";
 import { scrubText } from "./src/lib/scrub.ts";
@@ -350,6 +351,8 @@ const providerStats = createProviderStats(getSupabaseAdmin, (req) => userIdFromR
 app.post("/api/providers/:id/view", perIp("provider-view", 60), providerStats.view);
 app.post("/api/providers/:id/contact", perIp("provider-contact", 30), providerStats.contact);
 app.get("/api/providers/trending", perIp("trending", 60), providerStats.trending);
+// Share links with link previews (WhatsApp, Facebook…): /p/<provider id> → the profile.
+app.get("/p/:id", perIp("share-preview", 120), createSharePreview(getSupabaseAdmin));
 app.get("/api/providers/activity", perIp("provider-activity", 60), providerFeatures.activity);
 app.get("/api/providers/:id/location", perIp("provider-location", 60), providerFeatures.location);
 app.get("/api/providers/:id/rating-eligibility", perIp("rating-eligibility", 30), providerFeatures.ratingEligibility);

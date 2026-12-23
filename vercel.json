@@ -12,6 +12,10 @@
       "destination": "/api"
     },
     {
+      "source": "/p/:id",
+      "destination": "/api"
+    },
+    {
       "source": "/download",
       "destination": "/index.html"
     },
