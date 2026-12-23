@@ -10,6 +10,10 @@ import { ALL_NEIGHBORHOODS } from "../data/cameroonCities.ts";
 import { supabaseService } from "../lib/supabase.ts";
 import { trackProviderContact, trackProviderView } from "../lib/providerStats.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
+import ProviderLocationMap from "./ProviderLocationMap.tsx";
+import PortfolioGallery from "./PortfolioGallery.tsx";
+import ReviewComposer from "./ReviewComposer.tsx";
+import ActivityBadges from "./ActivityBadges.tsx";
 import { 
   Star, 
   MapPin, 
@@ -58,6 +62,8 @@ export default function ProviderProfile({
   // is shadowed here so the rest of this component (which references `provider.*` throughout)
   // automatically uses the freshest data without needing any other changes.
   const [provider, setProvider] = useState<ServiceProvider>(initialProvider);
+  // Bumped after the member saves a review, to reload the reviews and the provider's average.
+  const [reviewsVersion, setReviewsVersion] = useState(0);
 
   useEffect(() => {
     setProvider(initialProvider);
@@ -71,7 +77,7 @@ export default function ProviderProfile({
     return () => {
       active = false;
     };
-  }, [initialProvider.id]);
+  }, [initialProvider.id, reviewsVersion]);
 
   const cat = CATEGORY_DETAILS[provider.category];
   const neighborhood = ALL_NEIGHBORHOODS.find((n) => n.id === provider.neighborhoodId);
@@ -153,7 +159,9 @@ Thank you for confirming your availability and rate!`;
     // Real profile-view count for the provider's statistics and the "Tendances" ranking
     // (server/providerStats.ts ignores bots, repeat views and the provider's own visits).
     void trackProviderView(provider.id);
+  }, [provider.id]);
 
+  useEffect(() => {
     if (isLoggedIn) {
       setLoadingReviews(true);
       supabaseService
@@ -167,7 +175,7 @@ Thank you for confirming your availability and rate!`;
           setLoadingReviews(false);
         });
     }
-  }, [provider.id, isLoggedIn]);
+  }, [provider.id, isLoggedIn, reviewsVersion]);
 
   const handleResponseSubmit = async (reviewId: string) => {
     const text = responseTextMap[reviewId];
@@ -252,17 +260,6 @@ Thank you for confirming your availability and rate!`;
     }
   }[lang];
 
-  // Map representation with a custom high-quality coordinate tracker
-  const mockCoordinates = {
-    mokolo: { x: "42%", y: "45%" },
-    tigaza: { x: "55%", y: "30%" },
-    ndouan: { x: "25%", y: "65%" },
-    enia: { x: "70%", y: "50%" },
-    kano: { x: "48%", y: "25%" },
-    gbazi: { x: "15%", y: "35%" },
-    yademe: { x: "65%", y: "75%" },
-    tengue: { x: "35%", y: "80%" }
-  }[provider.neighborhoodId] || { x: "50%", y: "50%" };
 
   // Specific micro-services checklist based on category
   const servicesChecklist = {
@@ -402,6 +399,7 @@ Thank you for confirming your availability and rate!`;
                 <span>{provider.rating.toFixed(1)}</span>
                 <span className="text-[10px] font-normal opacity-80">({provider.reviewCount} {t.reviewsCount})</span>
               </a>
+              <ActivityBadges providerId={provider.id} lang={lang} size="md" />
             </div>
           </div>
 
@@ -528,8 +526,8 @@ Thank you for confirming your availability and rate!`;
             </div>
           </div>
 
-          {/* No "past work" gallery: the old one showed stock photos chosen by category as if they were
-              the provider's own work. A real portfolio needs uploads from the provider first. */}
+          {/* Work photos uploaded by the provider themself (never stock photos). */}
+          <PortfolioGallery providerId={provider.id} lang={lang} isOwn={isOwnProfile} />
 
           {/* Ratings & Breakdown */}
           <div id="reviews-section" className="bg-white border border-amber-100 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6 scroll-mt-24">
@@ -579,9 +577,21 @@ Thank you for confirming your availability and rate!`;
 
             {/* Comments block */}
             <div className="space-y-4 pt-4 border-t border-amber-50">
-              <h4 className="font-bold text-amber-950 text-xs uppercase tracking-wider mb-2">
-                {t.recentReviews}
-              </h4>
+              <div className="flex items-center justify-between gap-3 mb-2">
+                <h4 className="font-bold text-amber-950 text-xs uppercase tracking-wider">
+                  {t.recentReviews}
+                </h4>
+                {isLoggedIn && (
+                  <ReviewComposer
+                    providerId={provider.id}
+                    providerName={provider.name}
+                    lang={lang}
+                    currentUserId={currentUser?.id}
+                    onSaved={() => setReviewsVersion((v) => v + 1)}
+                    onOpenChat={() => { void trackProviderContact(provider.id, "message"); onChat(); }}
+                  />
+                )}
+              </div>
               
               {!isLoggedIn ? (
                 <div className="border border-amber-100 bg-amber-50/40 p-6 rounded-2xl text-center space-y-2">
@@ -641,7 +651,9 @@ Thank you for confirming your availability and rate!`;
 
                       <div className="flex items-center gap-1 text-[10px] text-emerald-700 font-bold pt-1">
                         <Check className="w-3 h-3" />
-                        <span>{lang === "fr" ? "Avis certifié suite à prestation" : "Verified review from completed booking"}</span>
+                        <span>{rev.bookingId
+                          ? (lang === "fr" ? "Avis après une prestation terminée" : "Review after a completed booking")
+                          : (lang === "fr" ? "Avis après un échange sur One Village" : "Review after a conversation on One Village")}</span>
                       </div>
 
                       {/* Display response if present */}
@@ -772,48 +784,13 @@ Thank you for confirming your availability and rate!`;
               </p>
             </div>
 
-            {/* Custom Interactive Map Representation */}
-            <div 
-              className="relative w-full h-48 bg-[#F7F4EC] border border-amber-200/75 rounded-2xl overflow-hidden shadow-inner group cursor-pointer"
-              onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(providerCity)}+${neighborhoodDisplay}`, "_blank")}
-            >
-              {/* Abstract layout lines imitating streets and sectors */}
-              <div className="absolute inset-0 bg-[radial-gradient(#d97706_1px,transparent_1px)] [background-size:16px_16px] opacity-20" />
-              <div className="absolute top-8 left-0 right-0 h-1 bg-amber-200/40 rotate-12" />
-              <div className="absolute top-20 left-0 right-0 h-1 bg-amber-200/40 -rotate-6" />
-              <div className="absolute bottom-12 left-0 right-0 h-1 bg-amber-200/40 rotate-45" />
-              <div className="absolute top-0 bottom-0 left-20 w-1 bg-amber-200/40 rotate-12" />
-              <div className="absolute top-0 bottom-0 right-24 w-1 bg-amber-200/40 -rotate-12" />
-
-              {/* Central glowing indicator for neighborhood */}
-              <div 
-                className="absolute flex flex-col items-center justify-center -translate-x-1/2 -translate-y-1/2 group-hover:scale-105 transition-transform"
-                style={{ top: mockCoordinates.y, left: mockCoordinates.x }}
-              >
-                {/* Locator Ring animation */}
-                <span className="absolute w-8 h-8 rounded-full bg-amber-600/20 animate-ping" />
-                <span className="w-4.5 h-4.5 rounded-full bg-amber-800 border-2 border-white flex items-center justify-center text-[8px] text-white font-bold shadow-md">
-                  📍
-                </span>
-                <span className="mt-1 bg-amber-950/90 text-white text-[9px] font-bold px-2 py-0.5 rounded shadow-sm border border-amber-800">
-                  {neighborhoodDisplay}
-                </span>
-              </div>
-
-              {/* Map Footer overlay */}
-              <div className="absolute bottom-0 inset-x-0 bg-gradient-to-t from-amber-950/80 to-transparent p-2.5 flex items-center justify-between text-white text-[10px]">
-                <span className="font-serif font-medium">{t.mapInstructions}</span>
-                <ExternalLink className="w-3.5 h-3.5" />
-              </div>
-            </div>
-
-            <button
-              onClick={() => window.open(`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(providerCity)}+${neighborhoodDisplay}`, "_blank")}
-              className="w-full py-2 bg-amber-50 hover:bg-amber-100/70 border border-amber-200/50 text-amber-950 font-bold text-[11px] rounded-xl flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-            >
-              <ExternalLink className="w-3.5 h-3.5" />
-              {t.viewOnMap}
-            </button>
+            {/* Real map: exact pin, or only the ~1 km area, as the server allows. */}
+            <ProviderLocationMap
+              providerId={provider.id}
+              lang={lang}
+              placeLabel={`${neighborhoodDisplay ? neighborhoodDisplay + ", " : ""}${providerCity}, Cameroun`}
+              isLoggedIn={isLoggedIn}
+            />
           </div>
         </div>
       </div>

@@ -54,6 +54,7 @@ import { ALL_CITIES, getNeighborhoodsForCity, sameCity, neighborhoodName, getReg
 import { useFavorites } from "./lib/favorites.ts";
 import { trackView, trackVisit } from "./lib/analytics.ts";
 import { getTrendingIds } from "./lib/providerStats.ts";
+import { useActivityBadges } from "./lib/providerFeatures.ts";
 import { routeName } from "./lib/scrub.ts";
 
 import {
@@ -154,6 +155,8 @@ export default function App() {
   const [showCityPrompt, setShowCityPrompt] = useState(false);
   const favoriteIds = useFavorites();
   const [showSavedOnly, setShowSavedOnly] = useState(false);
+  // "Actifs cette semaine" filter: only providers with the active badge.
+  const [showActiveOnly, setShowActiveOnly] = useState(false);
 
   // Native-feeling transitions between the main tabs (Median-wrapped mobile only — see
   // isMedianApp(); a no-op transition elsewhere leaves the desktop/browser PWA experience exactly
@@ -376,6 +379,11 @@ export default function App() {
   // Real "Tendances" ranks (server/providerStats.ts): bookings, conversations, contact taps and
   // profile views over the chosen period. Position in the list = rank; unranked providers come after.
   const [trendRanks, setTrendRanks] = useState<Map<string, number>>(new Map());
+  // Visibility for active providers: "active this week" and "replies fast" lift a provider in the
+  // default orderings (never above an explicit sort the visitor chose).
+  const activityBadges = useActivityBadges();
+  const activityBoost = (id: string) =>
+    (activityBadges.active.has(id) ? 1.25 : 1) * (activityBadges.fast.has(id) ? 1.1 : 1);
   useEffect(() => {
     if (!selectedFilterSection.startsWith("trending-")) return;
     const period = selectedFilterSection.replace("trending-", "") as "today" | "week" | "month";
@@ -1294,6 +1302,7 @@ export default function App() {
     if (showSavedOnly) {
       if (!favoriteIds.includes(p.id)) return false;
     } else if (!matchesCity) return false;
+    if (showActiveOnly && !activityBadges.active.has(p.id)) return false;
 
     // Trade-level refinement (see selectedSubcategory state comment above). Checks the real
     // provider_services.subcategory tokens first (exact match), falling back to a keyword guess
@@ -1386,8 +1395,8 @@ export default function App() {
   } else if (selectedCategory !== "ALL") {
     // Category pages default-sort by a blended score (rating × recency × volume)
     filteredProviders.sort((a, b) => {
-      const scoreA = (a.rating || 0) * ((a.bookingsCount || 0) + 1) * (a.recencyScore || 0.8);
-      const scoreB = (b.rating || 0) * ((b.bookingsCount || 0) + 1) * (b.recencyScore || 0.8);
+      const scoreA = (a.rating || 0) * ((a.bookingsCount || 0) + 1) * (a.recencyScore || 0.8) * activityBoost(a.id);
+      const scoreB = (b.rating || 0) * ((b.bookingsCount || 0) + 1) * (b.recencyScore || 0.8) * activityBoost(b.id);
       return scoreB - scoreA;
     });
   } else if (selectedFilterSection === "most-rated") {
@@ -1395,6 +1404,9 @@ export default function App() {
   } else if (selectedFilterSection.startsWith("trending-")) {
     const rank = (p: { id: string }) => trendRanks.get(p.id) ?? Number.MAX_SAFE_INTEGER;
     filteredProviders.sort((a, b) => rank(a) - rank(b) || (b.rating || 0) - (a.rating || 0) || (b.reviewCount || 0) - (a.reviewCount || 0));
+  } else {
+    // Default listing: active providers first, otherwise the usual order (sort is stable).
+    filteredProviders.sort((a, b) => activityBoost(b.id) - activityBoost(a.id));
   }
 
   // Neighbourhoods offered in the filter: curated list for the city + any free-text ones real
@@ -1455,6 +1467,16 @@ export default function App() {
       >
         <Heart className={`w-4 h-4 ${showSavedOnly ? "fill-current" : ""}`} />
         {lang === "fr" ? "Favoris" : "Saved"}{favoriteIds.length > 0 && <span className="opacity-70">{favoriteIds.length}</span>}
+      </button>
+      <button
+        onClick={() => { setShowActiveOnly((v) => !v); setBrowseMode("filtered"); }}
+        aria-pressed={showActiveOnly}
+        title={lang === "fr" ? "Prestataires qui ont utilisé One Village ces 7 derniers jours" : "Providers who used One Village in the last 7 days"}
+        className={`h-[42px] lg:h-10 inline-flex items-center gap-1.5 px-3.5 rounded-full text-[13px] font-medium cursor-pointer transition-colors ${showActiveOnly ? "bg-emerald-700 text-white" : "bg-white ring-1 ring-amber-900/10 text-amber-950 hover:bg-amber-50"}`}
+      >
+        <span className={`w-2 h-2 rounded-full ${showActiveOnly ? "bg-white" : "bg-emerald-600"}`} aria-hidden="true" />
+        {lang === "fr" ? "Actifs cette semaine" : "Active this week"}
+        {activityBadges.active.size > 0 && <span className="opacity-70">{activityBadges.active.size}</span>}
       </button>
       <div className="h-[42px] lg:h-10 inline-flex items-center bg-white ring-1 ring-amber-900/10 rounded-full p-1 text-[13px] font-medium">
         <button onClick={() => setBrowseMode("filtered")} className={`h-full px-3 rounded-full cursor-pointer transition-colors ${browseMode === "filtered" ? "bg-amber-950 text-white" : "text-amber-900"}`}>{lang === "fr" ? "Liste" : "List"}</button>
@@ -2291,7 +2313,7 @@ export default function App() {
                             className={`lg:hidden shrink-0 inline-flex items-center gap-1.5 h-[42px] px-3.5 rounded-full text-sm font-medium cursor-pointer ${showMobileFilters ? "bg-amber-950 text-white" : "bg-white ring-1 ring-amber-900/10 text-amber-950"}`}
                           >
                             <SlidersHorizontal className="w-4 h-4" />
-                            {(selectedNeighborhood !== "ALL" || sortOption !== "relevance" || showSavedOnly) && <span className="w-1.5 h-1.5 rounded-full bg-[#E8A317]" />}
+                            {(selectedNeighborhood !== "ALL" || sortOption !== "relevance" || showSavedOnly || showActiveOnly) && <span className="w-1.5 h-1.5 rounded-full bg-[#E8A317]" />}
                           </button>
                           <div className="hidden lg:flex items-center gap-2">{filterControls}</div>
                         </div>
@@ -2392,7 +2414,7 @@ export default function App() {
                                   </>
                                 ) : (
                                   <button
-                                    onClick={() => { setSearchQuery(""); setSelectedCategory("ALL"); setSelectedSubcategory(null); setSelectedNeighborhood("ALL"); setSelectedFilterSection("none"); setShowSavedOnly(false); }}
+                                    onClick={() => { setSearchQuery(""); setSelectedCategory("ALL"); setSelectedSubcategory(null); setSelectedNeighborhood("ALL"); setSelectedFilterSection("none"); setShowSavedOnly(false); setShowActiveOnly(false); }}
                                     className="text-sm font-semibold text-amber-950 px-5 py-2.5 rounded-full ring-1 ring-amber-900/15 hover:bg-amber-50 cursor-pointer transition-colors"
                                   >
                                     {lang === "fr" ? "Effacer les filtres" : "Clear filters"}

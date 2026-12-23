@@ -362,13 +362,39 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
     const db = service();
     const gone = must(await db.from("ratings").delete().eq("id", String(req.params.id)).select("provider_id"));
     if (!gone?.length) return res.status(404).json({ error: "Avis introuvable." });
-    // The stats trigger only fires on INSERT, so refresh the provider's average here.
+    // The stats trigger also runs on DELETE since 20261222120000; refreshing here keeps this
+    // correct on a database without that migration.
     const providerId = gone[0].provider_id;
     const left = await fetchAll((a, b) => db.from("ratings").select("stars").eq("provider_id", providerId).order("id").range(a, b));
     const stats: Record<string, any> = { review_count: left.length };
     if (left.length) stats.average_rating = Math.round((left.reduce((n, x) => n + x.stars, 0) / left.length) * 100) / 100;
     else stats.average_rating = 5.0; // same default as the column and its trigger
     must(await db.from("service_providers").update(stats).eq("user_id", providerId));
+    res.json({ success: true });
+  }));
+
+  // --- Work photos (provider-portfolio) ----------------------------------------------------------
+  r.get("/portfolio", route(async (_req, res) => {
+    const db = service();
+    const rows = must(await db.from("provider_portfolio_items").select("id, provider_id, storage_path, caption, created_at").order("created_at", { ascending: false }).limit(200)) || [];
+    const who = await names(db, rows.map((x: any) => x.provider_id));
+    res.json(rows.map((x: any) => ({
+      id: x.id,
+      providerId: x.provider_id,
+      providerName: who.get(x.provider_id)?.full_name || "—",
+      caption: x.caption || "",
+      createdAt: x.created_at,
+      url: db.storage.from("provider-portfolio").getPublicUrl(x.storage_path).data.publicUrl,
+    })));
+  }));
+
+  r.delete("/portfolio/:id", route(async (req, res) => {
+    const db = service();
+    const gone = must(await db.from("provider_portfolio_items").delete().eq("id", String(req.params.id)).select("provider_id, storage_path"));
+    if (!gone?.length) return res.status(404).json({ error: "Photo introuvable." });
+    res.locals.auditTarget = gone[0].provider_id;
+    const { error } = await db.storage.from("provider-portfolio").remove([gone[0].storage_path]);
+    if (error) console.warn("portfolio file left in storage:", error.message);
     res.json({ success: true });
   }));
 

@@ -88,7 +88,7 @@ A10 Mishandling of Exceptional Conditions.
 | F-36 | Leaked-password protection off, no CAPTCHA | Low | A07 | Supabase → Auth → Attack Protection | Credential stuffing relies on rate limits only. | Checklist M-S4; CAPTCHA needs a Turnstile client change first | — | Needs manual action |
 | F-37 | Rate limiter is per serverless instance | Low | A06 | `server.ts:49` | Limits reset per instance; a distributed attacker can exceed them. | Database-side limits cover writes; Vercel Firewall rules recommended (M-V3) | — | Accepted risk |
 | F-38 | PostGIS and unaccent in `public`; PostGIS SECURITY DEFINER `st_estimatedextent` executable | Low | A02 | Extensions owned by `supabase_admin` | Supabase advisor findings. | Moving needs `DROP EXTENSION` (would drop `service_providers.location`); functions are harmless read-only stats | — | Accepted risk |
-| F-39 | Approved providers' coordinates and address public | Low | A01 | `service_providers.location`, `address_text` | Needed for the public map. | Owner decision still open (see section 6) | — | Accepted risk (pending confirmation) |
+| F-39 | Approved providers' coordinates and address public | Low | A01 | `service_providers.location`, `address_text` | Column SELECT revoked from `anon` and `authenticated`. The server (`GET /api/providers/:id/location`) returns a ~1 km grid square by default; the exact pin and address only to signed-in members when the provider turns on `show_exact_location`, and always to the provider. | Private by default; owner to confirm (section 4) | `20261222110000` | Fixed (pending production migration) |
 | F-40 | Self-rating possible on old rows | Low | A01 | `ratings` | Constraint added `NOT VALID`. | New and edited rows are checked; old rows not re-validated | 402e15a | Fixed |
 
 ## 3. Migrations
@@ -105,6 +105,10 @@ All in `supabase/migrations/`, applied in this order:
 | 6 | `20261221050000_least_privilege_rls.sql` | Least-privilege grants, `private` schema, `search_path = ''`, one policy per operation, FORCE RLS, security-invoker view, FK indexes | Applied 2026-12-21 |
 | 7 | `20261221060000_members_only_profiles.sql` | Professional profiles, CVs and full company pages for members only | Applied 2026-12-21 |
 | 8 | `20261221070000_security_audit_log.sql` | Append-only `audit_log` for role, ID-verification, booking-status and account-deletion events | **Pending approval** |
+| 9 | `20261222100000_provider_portfolio.sql` | Work photos: public `provider-portfolio` bucket (5 MB, JPEG/PNG/WebP), `provider_portfolio_items` (own folder only, 12 max, approved providers public) | **Pending approval** |
+| 10 | `20261222110000_provider_location_privacy.sql` | F-39: exact coordinates and address no longer readable through the API; `show_exact_location` opt-in | **Pending approval** |
+| 11 | `20261222120000_ratings_after_real_exchange.sql` | Reviews after a two-way conversation or a completed booking; one review per member and provider, editable by its author; stats on edit/delete | **Pending approval** |
+| 12 | `20261222130000_provider_activity.sql` | Server-only `member_last_seen` (date only) and `provider_activity_summary()` for the activity badges | **Pending approval** |
 
 **How to apply.** The recommended process for future migrations:
 1. **Test locally:** `npm run test:rls` builds a throwaway database from every migration and runs the checks.
@@ -209,8 +213,11 @@ Checked on 2026-12-21. Already on: secret scanning, push protection, read-only d
 
 ### Decisions to confirm
 
-- [ ] Approved providers' map location (`location`, `address_text`) stays public (F-39). The private-by-default
-      alternative is to show the neighbourhood only to signed-out visitors.
+- [ ] Provider map location (F-39), now private by default: everyone sees a ~1 km area; a provider can
+      choose to show their exact pin and address to signed-in members. Confirm, or ask for exact pins by default.
+- [ ] Work photos are public (like the banner), because provider profiles are public. Members-only is possible.
+- [ ] "Actif cette semaine" uses the last day a provider opened the app signed in (date only, stored server-side,
+      skipped for Do Not Track browsers), their last message, booking or photo. Only the badge is shown.
 
 ## 5. Tests added and how to run them
 

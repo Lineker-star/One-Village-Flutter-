@@ -151,7 +151,8 @@ export function itemsFor(body: TrackBody, ua: string, g: { country: string; city
   }
 }
 
-export function createAnalytics(getDb: GetDb) {
+/** onMemberVisit: called once per app visit of a signed-in member (not for Do Not Track). */
+export function createAnalytics(getDb: GetDb, onMemberVisit?: (uid: string) => Promise<void>) {
   async function record(items: Item[], uniques: Unique[] = []) {
     if (!items.length) return;
     const { error } = await getDb().rpc("analytics_record", { p_day: cameroonDay(), p_items: items, p_uniques: uniques });
@@ -182,13 +183,18 @@ export function createAnalytics(getDb: GetDb) {
     const items = itemsFor(body, ua, geo(req));
     const uniques: Unique[] = [];
     const secret = analyticsSecret();
-    if (body.e === "visit" && secret && !noTrack(req)) {
+    const work: Promise<unknown>[] = [];
+    if (body.e === "visit" && !noTrack(req)) {
       const day = cameroonDay();
-      uniques.push({ k: "visitors", h: dailyHash(secret, day, "v", req.ip || "", ua) });
       const uid = await memberId(req);
-      if (uid) uniques.push({ k: "members", h: dailyHash(secret, day, "m", uid) });
+      if (secret) {
+        uniques.push({ k: "visitors", h: dailyHash(secret, day, "v", req.ip || "", ua) });
+        if (uid) uniques.push({ k: "members", h: dailyHash(secret, day, "m", uid) });
+      }
+      if (uid && onMemberVisit) work.push(onMemberVisit(uid));
     }
-    await settle(record(items, uniques));
+    work.push(record(items, uniques));
+    await settle(Promise.all(work));
     res.status(204).end();
   }
 

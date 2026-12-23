@@ -44,6 +44,8 @@ export type MyProviderStats = {
   contactsByKind: Record<ContactKind, number>;
   weekRank: number | null;
   rankedThisWeek: number;
+  /** The provider's own badge status (server/providerFeatures.ts badgesFor). */
+  activity?: { activeThisWeek: boolean; fastResponder: boolean; replies30d: number; medianReplyMinutes: number | null } | null;
 };
 
 export async function getMyProviderStats(): Promise<MyProviderStats | null> {

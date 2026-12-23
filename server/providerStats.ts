@@ -46,7 +46,11 @@ function createDedupe(windowMs: number, max = 20_000) {
   };
 }
 
-export function createProviderStats(getDb: GetDb, userIdFromRequest: (req: express.Request) => Promise<string | null>) {
+export function createProviderStats(
+  getDb: GetDb,
+  userIdFromRequest: (req: express.Request) => Promise<string | null>,
+  activityFor?: (providerId: string) => Promise<unknown>,
+) {
   // Approved provider ids, so counters are never created for made-up ids.
   let approved: { at: number; ids: Set<string> } | null = null;
   async function approvedIds(): Promise<Set<string>> {
@@ -158,12 +162,13 @@ export function createProviderStats(getDb: GetDb, userIdFromRequest: (req: expre
       const today = cameroonDay();
       const from = addDays(today, -29);
       const prevFrom = addDays(from, -30);
-      const [rows, cur, prev, week] = await Promise.all([
+      const [rows, cur, prev, week, activity] = await Promise.all([
         db.from("analytics_daily").select("day, metric, dim, n").in("metric", ["provider_view", "provider_contact"])
           .gte("day", prevFrom).lte("day", today).like("dim", `${uid}%`).limit(5000),
         countsSince(from),
         countsSince(prevFrom, addDays(from, -1)),
         trendingIds("week"),
+        activityFor ? activityFor(uid) : Promise.resolve(null),
       ]);
       if (rows.error) throw rows.error;
       const days: Array<{ day: string; views: number; contacts: number }> = [];
@@ -194,6 +199,7 @@ export function createProviderStats(getDb: GetDb, userIdFromRequest: (req: expre
         contactsByKind,
         weekRank: rank >= 0 ? rank + 1 : null,
         rankedThisWeek: week.length,
+        activity,
       });
     } catch (e: any) {
       console.error("provider stats:", e?.message || e);

@@ -50,6 +50,11 @@ export async function markNoticeRead(id: string): Promise<void> {
 
 /** JSON headers for our own AI endpoints, plus the member's token when signed in so the assistant
  *  can personalise its answers (their bookings, provider status…). Anonymous otherwise. */
+/** The browser's Supabase client (null when not configured), for small feature modules. */
+export function getSupabaseClient(): SupabaseClient | null {
+  return supabaseClient;
+}
+
 export async function aiHeaders(): Promise<Record<string, string>> {
   const h: Record<string, string> = { "Content-Type": "application/json" };
   if (!supabaseClient) return h;
@@ -3288,9 +3293,9 @@ export const supabaseService = {
 
   // ─── RATINGS (real Supabase — see 20260715020000_chat_realtime_and_ratings.sql) ───
 
-  // Submits a rating for a completed booking. The DB enforces one rating per booking (unique
-  // constraint on bookings.id) and that the booking is actually the client's own completed booking
-  // with this provider (INSERT policy) — this surfaces friendly errors for both instead of a raw
+  // Submits a rating for a completed booking. The DB enforces one review per member and provider
+  // and that the booking is actually the client's own completed booking with this provider (INSERT
+  // policy). Reviews without a booking are written from the profile (src/lib/providerFeatures.ts) — this surfaces friendly errors for both instead of a raw
   // Postgres error, plus a client-side profanity pre-check (the DB trigger is the real backstop).
   async submitRating(input: { bookingId: string; clientId: string; providerId: string; stars: number; comment?: string }): Promise<Review> {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
@@ -3312,20 +3317,29 @@ export const supabaseService = {
 
     if (error) {
       if (error.code === "23505") {
-        throw new Error("Vous avez déjà noté cette prestation.");
+        // One review per member and provider (20261222120000): the review is edited from the profile.
+        throw new Error("Vous avez déjà donné votre avis sur ce prestataire. Vous pouvez le modifier depuis sa fiche.");
       }
       throw error;
     }
     return mapRatingRow(data);
   },
 
-  // Booking ids the given client has already rated, so the UI can hide the "rate" prompt instead
-  // of relying on purely local/in-session state.
+  // Booking ids and provider ids the given client has already reviewed, so the UI can hide the
+  // "rate" prompt (one review per provider since 20261222120000, edited from the profile).
   async getRatedBookingIds(clientId: string): Promise<Set<string>> {
-    if (!supabaseClient) return new Set();
-    const { data, error } = await supabaseClient.from("ratings").select("booking_id").eq("client_id", clientId);
-    if (error) return new Set();
-    return new Set((data || []).map((r: any) => r.booking_id as string));
+    return (await this.getMyRatedIds(clientId)).bookings;
+  },
+
+  async getMyRatedIds(clientId: string): Promise<{ bookings: Set<string>; providers: Set<string> }> {
+    const empty = { bookings: new Set<string>(), providers: new Set<string>() };
+    if (!supabaseClient) return empty;
+    const { data, error } = await supabaseClient.from("ratings").select("booking_id, provider_id").eq("client_id", clientId);
+    if (error) return empty;
+    return {
+      bookings: new Set((data || []).map((r: any) => r.booking_id as string).filter(Boolean)),
+      providers: new Set((data || []).map((r: any) => r.provider_id as string)),
+    };
   },
 
   // Public reviews for a provider's profile page, newest first, including any provider response.

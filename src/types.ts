@@ -14,20 +14,6 @@ export enum ServiceCategory {
   HEALTH = "HEALTH",
 }
 
-export enum BookingStatus {
-  PENDING = "PENDING",
-  ACCEPTED = "ACCEPTED",
-  PAID = "PAID",
-  COMPLETED = "COMPLETED",
-  CANCELLED = "CANCELLED",
-}
-
-export enum PaymentMethod {
-  MTN_MOMO = "MTN_MOMO",
-  ORANGE_MONEY = "ORANGE_MONEY",
-  CASH = "CASH",
-}
-
 export interface UserProfile {
   id: string;
   role: "client" | "provider" | "admin";
@@ -119,31 +105,8 @@ export interface Review {
   isTrustedReviewer?: boolean;
 }
 
-export interface Booking {
-  id: string;
-  providerId: string;
-  providerName: string;
-  customerName: string;
-  customerPhone: string;
-  category: ServiceCategory;
-  serviceDate: string;
-  serviceTime: string;
-  description: string;
-  estimatedFCFA: number;
-  status: BookingStatus;
-  paymentMethod?: PaymentMethod;
-  paymentPhone?: string;
-  momoTransactionId?: string;
-  providerCompleted?: boolean;
-  clientCompleted?: boolean;
-  createdAt: string;
-}
-
-// Real Supabase-backed booking (see supabase/migrations/20260709000000_init_schema.sql and
-// 20260715010000_bookings_realtime_and_status_rules.sql). Distinct from the legacy Booking/
-// BookingStatus/PaymentMethod types above, which still back the mock in-memory bookings used by
-// chat auto-booking, the admin dispute panel, and provider popularity stats — none of those moved
-// to Supabase yet.
+// A booking (see supabase/migrations/20260709000000_init_schema.sql and
+// 20260715010000_bookings_realtime_and_status_rules.sql). Every booking screen uses these rows.
 export type RealBookingStatus = "requested" | "accepted" | "in_progress" | "completed" | "cancelled";
 export type RealPaymentMethod = "mobile_money" | "cash";
 
