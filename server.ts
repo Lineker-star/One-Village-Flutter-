@@ -763,6 +763,24 @@ app.post("/api/push/event", perIp("push-event", 30), validateBody(schemas.pushEv
       recipient = j.posted_by;
       const who = await nameOf(callerId);
       payload = { title: "Nouvelle candidature", body: clip(`${who} a postulé à « ${j.title} »`), url: `/job/${j.id}`, tag: `job-${j.id}`, data: { kind: "job", jobId: j.id } };
+    } else if (type === "review" || type === "review_response") {
+      // review: the author tells the provider; review_response: the provider tells the author.
+      const { data: r } = await admin.from("ratings").select("id, client_id, provider_id, stars, response").eq("id", id).maybeSingle();
+      if (!r) return res.status(404).json({ error: "Review not found." });
+      const url = `/?providerId=${r.provider_id}`;
+      const link = { url, tag: `review-${r.id}`, data: { kind: "review", providerId: r.provider_id, url } };
+      if (type === "review") {
+        if (r.client_id !== callerId) return res.status(403).json({ error: "Not allowed." });
+        recipient = r.provider_id;
+        const who = await nameOf(callerId);
+        payload = { title: `Nouvel avis ⭐ ${r.stars}/5`, body: clip(`${who} a laissé un avis sur votre profil.`), ...link };
+      } else {
+        if (r.provider_id !== callerId || !r.response) return res.status(403).json({ error: "Not allowed." });
+        recipient = r.client_id;
+        const { data: sp } = await admin.from("service_providers").select("business_name").eq("user_id", callerId).maybeSingle();
+        const who = (sp?.business_name as string) || (await nameOf(callerId));
+        payload = { title: "Réponse à votre avis", body: clip(`${who} a répondu à votre avis.`), ...link };
+      }
     } else {
       return res.status(400).json({ error: "Unknown event type." });
     }

@@ -2,7 +2,7 @@
 // "active this week" / "replies fast" badges. See migrations 20261222100000-20261222130000 and
 // server/providerFeatures.ts.
 import { useEffect, useState } from "react";
-import { aiHeaders, getSupabaseClient } from "./supabase.ts";
+import { aiHeaders, getSupabaseClient, notifyPushEvent } from "./supabase.ts";
 import { checkUpload } from "./uploadCheck.ts";
 import { compressImage } from "./image.ts";
 
@@ -74,14 +74,16 @@ export async function saveReview(input: { providerId: string; clientId: string; 
   if (!db) throw new Error("Supabase n'est pas configuré.");
   const comment = input.comment.trim().slice(0, 2000) || null;
   const stars = Math.min(5, Math.max(1, Math.round(input.stars)));
-  const { error } = input.existingId
-    ? await db.from("ratings").update({ stars, comment }).eq("id", input.existingId)
-    : await db.from("ratings").insert({ provider_id: input.providerId, client_id: input.clientId, stars, comment });
+  // A new review notifies the provider (server re-checks the author); an edit does not.
+  const { data, error } = input.existingId
+    ? await db.from("ratings").update({ stars, comment }).eq("id", input.existingId).select("id").maybeSingle()
+    : await db.from("ratings").insert({ provider_id: input.providerId, client_id: input.clientId, stars, comment }).select("id").single();
   if (error) {
     if (error.code === "23505") throw new Error("Vous avez déjà donné votre avis sur ce prestataire : modifiez-le.");
     if (error.code === "42501") throw new Error("Vous pourrez noter ce prestataire après un échange avec lui (une conversation où il vous a répondu, ou une prestation terminée).");
     throw new Error(error.message || "Impossible d'enregistrer votre avis.");
   }
+  if (!input.existingId) void notifyPushEvent("review", data?.id);
 }
 
 // --- Activity badges ------------------------------------------------------------------------------

@@ -67,7 +67,7 @@ export async function aiHeaders(): Promise<Record<string, string>> {
 
 // Fire-and-forget: asks the server to Web-Push the other party about a row this user just created
 // or changed (see server.ts /api/push/event, which re-verifies ownership server-side).
-async function notifyPushEvent(type: "chat_message" | "booking_created" | "booking_status" | "job_application", id: string | null | undefined) {
+export async function notifyPushEvent(type: "chat_message" | "booking_created" | "booking_status" | "job_application" | "review" | "review_response", id: string | null | undefined) {
   if (!supabaseClient || !id) return;
   try {
     const { data: { session } } = await supabaseClient.auth.getSession();
@@ -3322,6 +3322,7 @@ export const supabaseService = {
       }
       throw error;
     }
+    void notifyPushEvent("review", data?.id);
     return mapRatingRow(data);
   },
 
@@ -3366,6 +3367,7 @@ export const supabaseService = {
     if (!supabaseClient) throw new Error("Supabase n'est pas configuré.");
     const { error } = await supabaseClient.from("ratings").update({ response }).eq("id", ratingId);
     if (error) throw error;
+    void notifyPushEvent("review_response", ratingId);
   },
 
 };
