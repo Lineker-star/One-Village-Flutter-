@@ -227,10 +227,8 @@ Thank you for confirming your availability and rate!`;
       copySuccess: "Numéro copié !",
       socialLinks: "Réseaux Sociaux",
       noReviews: "Aucun commentaire pour le moment. Soyez le premier !",
-      mapInstructions: `Situé à ${providerCity}. Cliquez pour ouvrir la navigation.`,
       servicesProvided: "Services inclus",
-      activeBooking: "Prendre rendez-vous",
-      viewOnMap: "Ouvrir Google Maps"
+      activeBooking: "Prendre rendez-vous"
     },
     en: {
       verified: "Certified Provider",
@@ -253,10 +251,8 @@ Thank you for confirming your availability and rate!`;
       copySuccess: "Number copied!",
       socialLinks: "Social Networks",
       noReviews: "No reviews yet. Be the first to review!",
-      mapInstructions: `Located in ${providerCity}. Click to open navigation.`,
       servicesProvided: "Services included",
-      activeBooking: "Book Appointment",
-      viewOnMap: "Open Google Maps"
+      activeBooking: "Book Appointment"
     }
   }[lang];
 
