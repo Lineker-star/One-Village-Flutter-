@@ -42,6 +42,8 @@ interface AIGuideProps {
   lang: "fr" | "en";
   /** Opens a provider's profile when the assistant recommends someone from the directory. */
   onOpenProvider?: (providerId: string) => void;
+  /** Text put in the chat box on open (e.g. a search that found nothing); the member sends it. */
+  initialQuestion?: string;
 }
 
 // Curated local dialects phrase dictionary (Phase 8 - Stage C: Offline Phrase-Matching)
@@ -53,13 +55,16 @@ const localPhrases = [
   { fr: "Au revoir", en: "Goodbye", Gbaya: "Kpaa bɛn", Makaa: "Ngwul bo", Fulfulde: "Bo jam" },
 ];
 
-export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvider }: AIGuideProps) {
+export default function AIGuide({ onApplyPolishedDescription, lang, onOpenProvider, initialQuestion }: AIGuideProps) {
   useActiveCity(); // re-render when the city changes
   const [activeTab, setActiveTab] = useState<"translate" | "polish" | "pricing" | "chat">("chat");
   const [inputText, setInputText] = useState("");
   const [targetLang, setTargetLang] = useState("Gbaya");
   const [response, setResponse] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  useEffect(() => {
+    if (initialQuestion) { setActiveTab("chat"); setInputText(initialQuestion); }
+  }, [initialQuestion]);
   const [audioPlaying, setAudioPlaying] = useState(false);
 
   // --- Stateful conversation (memory + continuity) -------------------------------------

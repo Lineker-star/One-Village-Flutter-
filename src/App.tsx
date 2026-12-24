@@ -9,6 +9,8 @@ import { motion, AnimatePresence } from "motion/react";
 import { ServiceProvider, ServiceCategory, UserProfile } from "./types.ts";
 import { BERTOUA_NEIGHBORHOODS, CATEGORY_DETAILS, SUB_CATEGORIES } from "./data/bertouaData.ts";
 import ServiceCard from "./components/ServiceCard.tsx";
+import RecentlyViewedStrip from "./components/RecentlyViewedStrip.tsx";
+import { recordProviderView } from "./lib/recentProviders.ts";
 import InstallAppButton from "./components/InstallAppButton.tsx";
 import BottomNav from "./components/BottomNav.tsx";
 import type { NavView } from "./components/BottomNav.tsx";
@@ -52,7 +54,7 @@ import CityChip, { CityPickerSheet, CitySelectField } from "./components/CityPic
 import { useActiveCity, setActiveCity, getActiveCity, setHomeCity } from "./lib/city.ts";
 import { ALL_CITIES, getNeighborhoodsForCity, sameCity, neighborhoodName, getRegionForCity } from "./data/cameroonCities.ts";
 import { useFavorites } from "./lib/favorites.ts";
-import { matchesQuery, compareByRating, compareByPrice, rankRating } from "./lib/browse.ts";
+import { matchesQuery, compareByRating, compareByPrice, rankRating, suggestCategories } from "./lib/browse.ts";
 import { trackMemberSeen, trackView, trackVisit } from "./lib/analytics.ts";
 import { getTrendingIds } from "./lib/providerStats.ts";
 import { useActivityBadges } from "./lib/providerFeatures.ts";
@@ -379,6 +381,13 @@ export default function App() {
   // ProfileSettings directly on its "professional" tab instead of always landing on "personal".
   const [profileSettingsInitialTab, setProfileSettingsInitialTab] = useState<"personal" | "professional" | "companies" | "jobs">("personal");
   const [selectedProviderForProfile, setSelectedProviderForProfile] = useState<ServiceProvider | null>(null);
+  // "Vus récemment" on the home page (kept on this device only).
+  useEffect(() => {
+    if (selectedProviderForProfile?.id) recordProviderView(selectedProviderForProfile.id);
+  }, [selectedProviderForProfile?.id]);
+  // A search with no results can hand the question to the assistant (pre-filled, not sent).
+  const [aiPrefill, setAiPrefill] = useState("");
+  useEffect(() => { if (activeView !== "ai") setAiPrefill(""); }, [activeView]);
   const [selectedFilterSection, setSelectedFilterSection] = useState<"none" | "most-rated" | "trending-today" | "trending-week" | "trending-month">("none");
   // Real "Tendances" ranks (server/providerStats.ts): bookings, conversations, contact taps and
   // profile views over the chosen period. Position in the list = rank; unranked providers come after.
@@ -2309,6 +2318,10 @@ export default function App() {
                         {showMobileFilters && <div className="lg:hidden flex flex-wrap items-center gap-2 mt-2.5 animate-fade-in">{filterControls}</div>}
                       </section>
 
+                      {!searchQuery.trim() && !showSavedOnly && selectedFilterSection === "none" && (
+                        <RecentlyViewedStrip lang={lang} providers={realProviders} excludeId={currentUser?.id} onOpen={(p) => setSelectedProviderForProfile(p)} />
+                      )}
+
                       {selectedFilterSection !== "none" && (
                         <div className="flex items-center justify-between gap-3 rounded-2xl bg-[#E8A317]/12 px-4 py-3">
                           <span className="text-sm font-medium text-amber-950">
@@ -2402,12 +2415,34 @@ export default function App() {
                                     </button>
                                   </>
                                 ) : (
+                                  <>
+                                  {searchQuery.trim() && !showSavedOnly && (() => {
+                                    // No match: suggest categories that look like the search, and offer the assistant.
+                                    const sugg = suggestCategories(searchQuery, allCategories);
+                                    return (
+                                      <div className="flex flex-wrap items-center justify-center gap-2 w-full sm:w-auto">
+                                        {sugg.map((c) => (
+                                          <button key={c.slug}
+                                            onClick={() => { setSearchQuery(""); setSelectedSubcategory(null); setSelectedCategory(c.slug as ServiceCategory); setBrowseMode("filtered"); }}
+                                            className="text-sm font-semibold text-amber-950 bg-[#E8A317]/15 hover:bg-[#E8A317]/25 px-4 py-2.5 rounded-full cursor-pointer transition-colors">
+                                            {lang === "fr" ? c.nameFr : c.nameEn}
+                                          </button>
+                                        ))}
+                                        <button
+                                          onClick={() => { setAiPrefill(lang === "fr" ? `Je cherche : ${searchQuery.trim()}` : `I am looking for: ${searchQuery.trim()}`); handleBottomAI(); }}
+                                          className="bg-amber-950 hover:bg-amber-900 text-white text-sm font-semibold px-5 py-2.5 rounded-full cursor-pointer transition-colors">
+                                          {lang === "fr" ? "Demander à l'assistant" : "Ask the assistant"}
+                                        </button>
+                                      </div>
+                                    );
+                                  })()}
                                   <button
                                     onClick={() => { setSearchQuery(""); setSelectedCategory("ALL"); setSelectedSubcategory(null); setSelectedNeighborhood("ALL"); setSelectedFilterSection("none"); setShowSavedOnly(false); setShowActiveOnly(false); }}
                                     className="text-sm font-semibold text-amber-950 px-5 py-2.5 rounded-full ring-1 ring-amber-900/15 hover:bg-amber-50 cursor-pointer transition-colors"
                                   >
                                     {lang === "fr" ? "Effacer les filtres" : "Clear filters"}
                                   </button>
+                                  </>
                                 )}
                               </div>
                             </div>
@@ -2576,7 +2611,7 @@ export default function App() {
             {activeView === "ai" && (
               <div className="animate-fade-in max-w-3xl mx-auto">
                 <div className="bg-white border border-amber-100 rounded-3xl p-1.5 sm:p-2 shadow-sm">
-                  <AIGuide lang={lang} onApplyPolishedDescription={() => {}} onOpenProvider={openProviderById} />
+                  <AIGuide lang={lang} onApplyPolishedDescription={() => {}} onOpenProvider={openProviderById} initialQuestion={aiPrefill} />
                 </div>
               </div>
             )}
