@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { UserProfile } from "../types.ts";
 import { supabaseService } from "../lib/supabase.ts";
+import { checkPhone, phoneErrorText } from "../lib/phone.ts";
 import ProfessionalProfileEditor from "./ProfessionalProfileEditor.tsx";
 import CompanyPagesManager from "./CompanyPagesManager.tsx";
 import JobPostingsManager from "./JobPostingsManager.tsx";
@@ -47,6 +48,9 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
   const [avatarUrl, setAvatarUrl] = useState(currentUser.avatarUrl || "");
   const [removeAvatar, setRemoveAvatar] = useState(false);
+  // Shown to signed-in members on the profile (call / WhatsApp buttons).
+  const [phone, setPhone] = useState(currentUser.phone || "");
+  const [whatsappNumber, setWhatsappNumber] = useState(currentUser.whatsappNumber || "");
 
   // Provider-only fields
   const [loadingProvider, setLoadingProvider] = useState(isProvider);
@@ -56,6 +60,10 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
   const [rateFCFA, setRateFCFA] = useState("0");
   const [rateUnit, setRateUnit] = useState("jour");
   const [providerLanguages, setProviderLanguages] = useState<string[]>(["FR"]);
+  // The banner (flyer) photo: on the provider card, the profile header and shared-link previews.
+  const [bannerUrl, setBannerUrl] = useState<string | null>(null);
+  const [bannerFile, setBannerFile] = useState<File | null>(null);
+  const [removeBanner, setRemoveBanner] = useState(false);
 
   const [idFrontFile, setIdFrontFile] = useState<File | null>(null);
   const [idFrontPath, setIdFrontPath] = useState<string | null>(null);
@@ -90,6 +98,7 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
       setRateUnit(record.rateUnit);
       setRateFCFA(String(record.basePrice));
       setProviderLanguages(record.languages.length ? record.languages : ["FR"]);
+      setBannerUrl(record.bannerUrl);
       setIdFrontPath(record.idCardFrontPath);
       setIdFrontSignedUrl(record.idCardFrontSignedUrl);
       setIdBackPath(record.idCardBackPath);
@@ -112,6 +121,22 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
     setSaving(true);
     setErrorMsg("");
     setSuccessMsg("");
+    const fr = lang === "fr";
+    // Only a number the member changed is checked and saved (an older saved number never blocks saving).
+    const phoneChanged = phone.trim() !== (currentUser.phone || "").trim();
+    const waChanged = whatsappNumber.trim() !== (currentUser.whatsappNumber || "").trim();
+    const phoneOk = phoneChanged ? checkPhone(phone) : { ok: true, value: phone };
+    const waOk = waChanged ? checkPhone(whatsappNumber) : { ok: true, value: whatsappNumber };
+    if (!phoneOk.ok) {
+      setErrorMsg(`${fr ? "Téléphone" : "Phone"} : ${phoneErrorText(phoneOk.error, fr)}`);
+      setSaving(false);
+      return;
+    }
+    if (!waOk.ok) {
+      setErrorMsg(`WhatsApp : ${phoneErrorText(waOk.error, fr)}`);
+      setSaving(false);
+      return;
+    }
     try {
       let newAvatarUrl: string | undefined;
       if (removeAvatar && !avatarFile) {
@@ -126,7 +151,11 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
         bio: bio.trim(),
         preferredLanguage,
         avatarUrl: newAvatarUrl,
+        ...(phoneChanged ? { phone: phoneOk.value } : {}),
+        ...(waChanged ? { whatsappNumber: waOk.value } : {}),
       });
+      setPhone(phoneOk.value);
+      setWhatsappNumber(waOk.value);
 
       if (isProvider) {
         // ID documents are not edited here: they are part of the identity verification (see
@@ -140,6 +169,16 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
           newCvPath = await supabaseService.uploadProviderMedia("provider-documents", currentUser.id, cvFile, `cv.${ext}`);
         }
 
+        let newBannerUrl: string | null | undefined;
+        if (removeBanner && !bannerFile) {
+          await supabaseService.removeStorageFile("provider-media", `${currentUser.id}/banner.jpg`);
+          newBannerUrl = null;
+        } else if (bannerFile) {
+          // Same file name each time: a version in the link makes phones and previews show the new one.
+          const url = await supabaseService.uploadProviderMedia("provider-media", currentUser.id, bannerFile, "banner.jpg");
+          newBannerUrl = `${url.split("?")[0]}?v=${Date.now()}`;
+        }
+
         await supabaseService.updateServiceProviderProfile(currentUser.id, {
           businessName: businessName.trim(),
           descriptionFR: descriptionFR.trim(),
@@ -148,12 +187,16 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
           basePrice: Number(rateFCFA) || 0,
           languages: providerLanguages,
           cvUrl: newCvPath,
+          bannerUrl: newBannerUrl,
         });
+        if (newBannerUrl !== undefined) setBannerUrl(newBannerUrl);
       }
 
       setSuccessMsg(lang === "fr" ? "Profil mis à jour avec succès !" : "Profile updated successfully!");
       setAvatarFile(null);
       setRemoveAvatar(false);
+      setBannerFile(null);
+      setRemoveBanner(false);
       setIdFrontFile(null);
       setRemoveIdFront(false);
       setIdBackFile(null);
@@ -325,6 +368,45 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
             />
           </div>
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <label htmlFor="ps-phone" className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
+                {lang === "fr" ? "Téléphone" : "Phone"}
+              </label>
+              <input
+                id="ps-phone"
+                type="tel"
+                inputMode="tel"
+                autoComplete="tel"
+                maxLength={30}
+                value={phone}
+                onChange={(e) => setPhone(e.target.value)}
+                placeholder="+237 6XX XX XX XX"
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
+              />
+            </div>
+            <div className="space-y-1.5">
+              <label htmlFor="ps-whatsapp" className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
+                WhatsApp
+              </label>
+              <input
+                id="ps-whatsapp"
+                type="tel"
+                inputMode="tel"
+                maxLength={30}
+                value={whatsappNumber}
+                onChange={(e) => setWhatsappNumber(e.target.value)}
+                placeholder={lang === "fr" ? "Si différent du téléphone" : "If different from phone"}
+                className="w-full bg-[#F7F4EC] border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-950 focus:outline-none focus:ring-1 focus:ring-amber-800 font-mono"
+              />
+            </div>
+            <p className="sm:col-span-2 text-[11px] text-amber-800/70 -mt-2">
+              {lang === "fr"
+                ? "Visibles uniquement par les membres connectés, pour vous appeler ou vous écrire sur WhatsApp."
+                : "Visible only to signed-in members, so they can call you or message you on WhatsApp."}
+            </p>
+          </div>
+
           {/* Provider-only section */}
           {isProvider && (
             <div className="space-y-5 pt-5 border-t border-amber-50">
@@ -340,6 +422,59 @@ export default function ProfileSettings({ lang, currentUser, onClose, onUpdated,
                 </div>
               ) : (
                 <>
+                  {/* Banner (flyer) photo */}
+                  <div className="space-y-2">
+                    <p className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
+                      {lang === "fr" ? "Photo de bannière" : "Banner photo"}
+                    </p>
+                    <div className="aspect-[3/1] w-full bg-amber-50 border border-amber-200/60 rounded-2xl overflow-hidden flex items-center justify-center">
+                      {bannerFile ? (
+                        <img src={URL.createObjectURL(bannerFile)} alt="" className="w-full h-full object-cover" />
+                      ) : bannerUrl && !removeBanner ? (
+                        <img src={bannerUrl} alt="" className="w-full h-full object-cover" referrerPolicy="no-referrer" />
+                      ) : (
+                        <span className="text-[11px] text-amber-800/60 px-4 text-center">
+                          {lang === "fr" ? "Aucune bannière : ajoutez une photo de votre activité." : "No banner: add a photo of your business."}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="px-3.5 py-2 border border-amber-300 hover:bg-amber-100/40 text-amber-950 font-bold text-[11px] rounded-xl cursor-pointer transition-colors">
+                        <Upload className="w-3.5 h-3.5 inline mr-1 text-amber-800" />
+                        {lang === "fr" ? "Changer la bannière" : "Change banner"}
+                        <input
+                          type="file"
+                          accept={IMAGE_ACCEPT}
+                          className="hidden"
+                          onChange={(e) => {
+                            if (e.target.files?.[0]) {
+                              setBannerFile(e.target.files[0]);
+                              setRemoveBanner(false);
+                            }
+                          }}
+                        />
+                      </label>
+                      {(bannerUrl || bannerFile) && !removeBanner && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRemoveBanner(true);
+                            setBannerFile(null);
+                          }}
+                          className="px-3.5 py-2 border border-red-200 text-red-800 hover:bg-red-50 font-bold text-[11px] rounded-xl cursor-pointer transition-colors flex items-center gap-1"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          {lang === "fr" ? "Retirer" : "Remove"}
+                        </button>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-amber-800/70">
+                      {lang === "fr"
+                        ? "Elle s'affiche sur votre carte, en haut de votre profil et dans les liens partagés sur WhatsApp."
+                        : "It shows on your card, at the top of your profile and in links shared on WhatsApp."}
+                    </p>
+                  </div>
+
                   <div className="space-y-1.5">
                     <label className="text-[10px] font-black text-amber-950 uppercase tracking-wider block">
                       {lang === "fr" ? "Nom de l'Activité" : "Business Name"}
