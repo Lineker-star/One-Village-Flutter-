@@ -16,6 +16,10 @@
       "destination": "/api"
     },
     {
+      "source": "/sitemap.xml",
+      "destination": "/api"
+    },
+    {
       "source": "/download",
       "destination": "/index.html"
     },

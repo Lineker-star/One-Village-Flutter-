@@ -6,7 +6,7 @@ import {
 } from "../lib/providerFeatures.ts";
 
 // "Ma vitrine" in the provider dashboard: work photos and how precisely the map shows the provider.
-export default function ProviderShowcaseManager({ providerId, lang }: { providerId: string; lang: "fr" | "en" }) {
+export default function ProviderShowcaseManager({ providerId, lang, onCount }: { providerId: string; lang: "fr" | "en"; onCount?: (n: number) => void }) {
   const fr = lang === "fr";
   const [items, setItems] = useState<PortfolioItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -29,6 +29,9 @@ export default function ProviderShowcaseManager({ providerId, lang }: { provider
     });
     return () => { alive = false; };
   }, [providerId]);
+
+  // Tells the dashboard how many work photos there are (for "Complétez votre fiche").
+  useEffect(() => { if (!loading) onCount?.(items.length); }, [loading, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const onFiles = async (files: FileList | null) => {
     if (!files?.length) return;
@@ -88,7 +91,7 @@ export default function ProviderShowcaseManager({ providerId, lang }: { provider
   };
 
   return (
-    <div className="bg-white border border-amber-100 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
+    <div id="ma-vitrine" className="bg-white border border-amber-100 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5 scroll-mt-24">
       <div>
         <h4 className="font-black text-amber-950 text-sm flex items-center gap-2"><Camera className="w-4 h-4 text-amber-700" />{fr ? "Ma vitrine" : "My showcase"}</h4>
         <p className="text-xs text-amber-800 mt-1">

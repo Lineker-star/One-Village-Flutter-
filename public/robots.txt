@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Allow: /p/
+Disallow: /api/
+Disallow: /download/
+
+Sitemap: https://www.onevillage.site/sitemap.xml
