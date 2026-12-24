@@ -97,11 +97,16 @@ export default function ServiceCard({ provider, lang, onBook, onChat, onGetServi
           {cat ? (fr ? cat.nameFR : cat.nameEN) : ""}{cat && place ? " · " : ""}{place}
         </p>
         <div className="mt-1.5 flex items-center gap-2 text-[12px]">
-          <span className="inline-flex items-center gap-0.5 font-semibold text-amber-950">
-            <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
-            {provider.rating.toFixed(1)}
-            <span className="font-normal text-amber-800/50">({provider.reviewCount})</span>
-          </span>
+          {/* No reviews yet: "Nouveau", never a made-up 5 stars. */}
+          {provider.reviewCount > 0 ? (
+            <span className="inline-flex items-center gap-0.5 font-semibold text-amber-950">
+              <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
+              {provider.rating.toFixed(1)}
+              <span className="font-normal text-amber-800/50">({provider.reviewCount})</span>
+            </span>
+          ) : (
+            <span className="text-[11px] font-semibold text-emerald-800 bg-emerald-50 rounded-full px-2 py-0.5">{fr ? "Nouveau" : "New"}</span>
+          )}
           {hasPrice && (
             <span className="text-amber-950 font-semibold truncate">
               {provider.rateFCFA.toLocaleString("fr-FR")} F<span className="font-normal text-amber-800/55">/{provider.rateUnit}</span>
@@ -215,11 +220,15 @@ export default function ServiceCard({ provider, lang, onBook, onChat, onGetServi
             <MapPin className="w-3.5 h-3.5 text-orange-600 shrink-0" />
             <span className="truncate">{place || "—"}</span>
           </span>
-          <span className="inline-flex items-center gap-1 shrink-0 font-semibold text-amber-950">
-            <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
-            {provider.rating.toFixed(1)}
-            <span className="font-normal text-amber-800/55">({provider.reviewCount})</span>
-          </span>
+          {provider.reviewCount > 0 ? (
+            <span className="inline-flex items-center gap-1 shrink-0 font-semibold text-amber-950">
+              <Star className="w-3.5 h-3.5 fill-yellow-400 text-yellow-400" />
+              {provider.rating.toFixed(1)}
+              <span className="font-normal text-amber-800/55">({provider.reviewCount})</span>
+            </span>
+          ) : (
+            <span className="shrink-0 text-[11px] font-semibold text-emerald-800 bg-emerald-50 rounded-full px-2 py-0.5">{fr ? "Nouveau" : "New"}</span>
+          )}
         </div>
         <div className="mt-2 empty:hidden">
           <ActivityBadges providerId={provider.id} lang={lang} />

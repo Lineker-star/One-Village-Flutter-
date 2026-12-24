@@ -12,6 +12,7 @@ import type { UserProfile } from "../types.ts";
 import { adminAuth, type ChatPeer, type ChatSummary } from "../lib/supabase.ts";
 import { refreshChatUnread, subscribeUnread, subscribeChatActivity, getUnreadFor } from "../lib/chatInbox.ts";
 import ChatInterface, { PeerAvatar } from "./ChatInterface.tsx";
+import { matchesQuery } from "../lib/browse.ts";
 
 export interface MessageTarget {
   peer?: ChatPeer;
@@ -155,9 +156,9 @@ function Inbox({ lang, currentUser, target, onBrowse }: Props) {
   }, [list]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
     if (!list) return [];
-    return q ? list.filter((c) => c.peer.name.toLowerCase().includes(q) || c.lastMessage.text.toLowerCase().includes(q)) : list;
+    // Accents and case ignored; every word must appear in the name or the last message.
+    return query.trim() ? list.filter((c) => matchesQuery(`${c.peer.name} ${c.lastMessage.text}`, query)) : list;
   }, [list, query]);
 
   const when = (iso: string) => {
