@@ -136,8 +136,8 @@ export default function ProviderInsights({ lang, providerId }: { lang: "fr" | "e
       {s.last30.views < 10 && (
         <p className="text-[12px] text-amber-900 bg-amber-50 border border-amber-100 rounded-xl px-3 py-2">
           {fr
-            ? "Astuce : une photo de bannière, une description claire et un tarif indiqué attirent plus de visites. Partagez aussi votre fiche sur WhatsApp."
-            : "Tip: a banner photo, a clear description and a stated price attract more visits. Share your profile on WhatsApp too."}
+            ? "Astuce : partagez votre fiche dans vos groupes WhatsApp ; le lien montre votre nom, votre métier et votre photo."
+            : "Tip: share your profile in your WhatsApp groups; the link shows your name, trade and photo."}
         </p>
       )}
     </section>

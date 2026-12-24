@@ -6,6 +6,7 @@
 import { ProviderVerificationCard } from "./IdentityCapture.tsx";
 import ProviderInsights from "./ProviderInsights.tsx";
 import ProviderShowcaseManager from "./ProviderShowcaseManager.tsx";
+import ProfileStrengthCard from "./ProfileStrengthCard.tsx";
 import React, { useState, useEffect } from "react";
 import { ServiceProvider, ServiceCategory, RealBooking, RealBookingStatus } from "../types.ts";
 import { BookOpen, User, Gift, MapPin, Calendar, Clock, DollarSign, MessageSquare, Check, RefreshCw, Award, Copy, Share2, X, Megaphone, Info } from "lucide-react";
@@ -20,9 +21,11 @@ interface DashboardProps {
   currentUser?: any;
   setCurrentUser?: (u: any) => void;
   onOfferService?: () => void;
+  /** Opens Mon profil (ProfileSettings) to edit photo, banner, description, price, numbers. */
+  onEditProfile?: () => void;
 }
 
-export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUser, onOfferService }: DashboardProps) {
+export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUser, onOfferService, onEditProfile }: DashboardProps) {
   useActiveCity(); // re-render when the city changes
   const [activeTab, setActiveTab] = useState<"bookings" | "provider" | "referral" | "advertising">("bookings");
   const [copied, setCopied] = useState(false);
@@ -30,6 +33,7 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
   // Real Supabase verification status for the signed-in provider's own listing (pending/approved/
   // rejected + reason). Only fetched when viewing your own provider portal.
   const [myProviderStatus, setMyProviderStatus] = useState<ServiceProvider | null>(null);
+  const [myPhotoCount, setMyPhotoCount] = useState<number | null>(null);
 
   useEffect(() => {
     if (activeTab === "provider" && currentUser?.role === "provider") {
@@ -600,7 +604,10 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
           )}
           {currentUser?.role === "provider" && <ProviderVerificationCard lang={lang} userId={currentUser.id} />}
           {currentUser?.role === "provider" && myProviderStatus?.status === "approved" && <ProviderInsights lang={lang} providerId={currentUser.id} />}
-          {currentUser?.role === "provider" && myProviderStatus && <ProviderShowcaseManager lang={lang} providerId={currentUser.id} />}
+          {currentUser?.role === "provider" && myProviderStatus && (
+            <ProfileStrengthCard lang={lang} provider={myProviderStatus} photoCount={myPhotoCount} onEditProfile={onEditProfile} />
+          )}
+          {currentUser?.role === "provider" && myProviderStatus && <ProviderShowcaseManager lang={lang} providerId={currentUser.id} onCount={setMyPhotoCount} />}
           {currentUser?.role === "provider" && myProviderStatus && myProviderStatus.status !== "approved" && (
             <div
               className={`rounded-2xl p-4 border space-y-1 ${

@@ -2652,6 +2652,7 @@ export default function App() {
                       currentUser={currentUser}
                       setCurrentUser={setCurrentUser}
                       onOfferService={() => setShowAddServiceModal(true)}
+                      onEditProfile={() => { setProfileSettingsInitialTab("personal"); setShowProfileSettings(true); }}
                     />
                   </React.Suspense>
                 ) : (
