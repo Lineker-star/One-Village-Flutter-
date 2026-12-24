@@ -34,3 +34,23 @@ test("price sort: no price stays last both ways", () => {
   assert.deepEqual([...list].sort(compareByPrice("asc")).map((p) => p.id), ["cheap", "dear", "none"]);
   assert.deepEqual([...list].sort(compareByPrice("desc")).map((p) => p.id), ["dear", "cheap", "none"]);
 });
+
+import { suggestCategories } from "../../src/lib/browse.ts";
+import { withViewed } from "../../src/lib/recentProviders.ts";
+
+test("category suggestions: typos and endings", () => {
+  const cats = [
+    { slug: "plomberie", nameFr: "Plomberie", nameEn: "Plumbing" },
+    { slug: "menuiserie", nameFr: "Menuiserie", nameEn: "Carpentry" },
+    { slug: "coiffure", nameFr: "Coiffure & Beauté", nameEn: "Hair & Beauty" },
+  ];
+  assert.deepEqual(suggestCategories("plombie", cats).map((c) => c.slug), ["plomberie"]);
+  assert.deepEqual(suggestCategories("menuisiers à bertoua", cats).map((c) => c.slug), ["menuiserie"]);
+  assert.deepEqual(suggestCategories("beaute", cats).map((c) => c.slug), ["coiffure"]);
+  assert.deepEqual(suggestCategories("abc", cats), []);
+});
+
+test("recently viewed: newest first, no duplicates, capped", () => {
+  assert.deepEqual(withViewed(["a", "b", "c"], "b"), ["b", "a", "c"]);
+  assert.deepEqual(withViewed(["a", "b"], "c", 2), ["c", "a"]);
+});

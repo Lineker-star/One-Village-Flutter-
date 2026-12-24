@@ -46,3 +46,20 @@ export function compareByPrice(dir: "asc" | "desc") {
     return dir === "asc" ? pa - pb : pb - pa;
   };
 }
+
+/**
+ * Categories that look like what someone searched for, for the "no results" screen. A category
+ * matches when one of its name words starts with the first letters of a search word, so small
+ * typos and word endings still find it ("plombie" → Plomberie, "menuisiers" → Menuiserie).
+ */
+export function suggestCategories<T extends { nameFr: string; nameEn: string }>(query: string, categories: T[], max = 4): T[] {
+  const words = normalizeText(query).split(" ").filter((w) => w.length >= 4);
+  if (!words.length) return [];
+  const stems = words.map((w) => w.slice(0, Math.max(4, Math.min(6, w.length - 2))));
+  return categories
+    .filter((c) => {
+      const names = normalizeText(`${c.nameFr} ${c.nameEn}`).split(" ");
+      return stems.some((s) => names.some((n) => n.startsWith(s)));
+    })
+    .slice(0, max);
+}
