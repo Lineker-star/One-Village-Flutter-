@@ -52,6 +52,7 @@ import CityChip, { CityPickerSheet, CitySelectField } from "./components/CityPic
 import { useActiveCity, setActiveCity, getActiveCity, setHomeCity } from "./lib/city.ts";
 import { ALL_CITIES, getNeighborhoodsForCity, sameCity, neighborhoodName, getRegionForCity } from "./data/cameroonCities.ts";
 import { useFavorites } from "./lib/favorites.ts";
+import { matchesQuery, compareByRating, compareByPrice, rankRating } from "./lib/browse.ts";
 import { trackMemberSeen, trackView, trackVisit } from "./lib/analytics.ts";
 import { getTrendingIds } from "./lib/providerStats.ts";
 import { useActivityBadges } from "./lib/providerFeatures.ts";
@@ -1269,7 +1270,6 @@ export default function App() {
       return false;
     }
 
-    const query = searchQuery.trim().toLowerCase();
     // Matches business name, description (FR/EN already merged into p.description), category name
     // (all assigned categories, both languages, live built-in OR DB-only), subcategory, and
     // custom_description ("Autre" free text) — see the 20260717000000 migration, which exposes
@@ -1281,18 +1281,13 @@ export default function App() {
         const live = allCategories.find((ac) => ac.slug === c);
         return `${builtIn?.nameFR || live?.nameFr || ""} ${builtIn?.nameEN || live?.nameEn || ""}`;
       })
-      .join(" ")
-      .toLowerCase();
-    const subcategoryHaystack = (p.subcategories || []).join(" ").toLowerCase();
-    const customDescHaystack = (p.customDescriptions || []).join(" ").toLowerCase();
-    const matchesSearch =
-      query === "" ||
-      p.name.toLowerCase().includes(query) ||
-      p.description.toLowerCase().includes(query) ||
-      (p.businessName && p.businessName.toLowerCase().includes(query)) ||
-      categoryNameHaystack.includes(query) ||
-      subcategoryHaystack.includes(query) ||
-      customDescHaystack.includes(query);
+      .join(" ");
+    // Every word of the search must appear somewhere (any order; accents and case ignored), so
+    // "plombier bertoua" and "electricien" work. The town is included for that reason.
+    const matchesSearch = matchesQuery(
+      [p.name, p.businessName || "", p.description, categoryNameHaystack, ...(p.subcategories || []), ...(p.customDescriptions || []), p.city || ""].join(" "),
+      searchQuery,
+    );
 
     const matchesCategory =
       selectedCategory === "ALL" ||
@@ -1340,17 +1335,11 @@ export default function App() {
   const matchingProfessionalProfiles =
     searchQueryTrimmed === ""
       ? []
-      : allProfessionalProfilesForSearch.filter((p) => {
-          const haystack = `${p.headline} ${p.bio} ${(p.skills || []).join(" ")}`.toLowerCase();
-          return haystack.includes(searchQueryTrimmed);
-        });
+      : allProfessionalProfilesForSearch.filter((p) => matchesQuery(`${p.headline} ${p.bio} ${(p.skills || []).join(" ")}`, searchQueryTrimmed));
   const matchingJobPostings =
     searchQueryTrimmed === ""
       ? []
-      : allOpenJobsForSearch.filter((j) => {
-          const haystack = `${j.title} ${j.description} ${j.categoryNameFr || ""} ${j.categoryNameEn || ""}`.toLowerCase();
-          return haystack.includes(searchQueryTrimmed);
-        });
+      : allOpenJobsForSearch.filter((j) => matchesQuery(`${j.title} ${j.description} ${j.categoryNameFr || ""} ${j.categoryNameEn || ""}`, searchQueryTrimmed));
 
   // Category-grouped browse view (Item 4): every approved provider grouped under its category
   // heading, using the live allCategories list so a newly-approved category gets its own section
@@ -1368,14 +1357,10 @@ export default function App() {
         const assignedCategories = (p.categories && p.categories.length > 0 ? p.categories : [p.category]);
         if (!assignedCategories.includes(cat.slug)) return false;
 
-        const query = searchQuery.trim().toLowerCase();
-        const matchesSearch =
-          query === "" ||
-          p.name.toLowerCase().includes(query) ||
-          p.description.toLowerCase().includes(query) ||
-          (p.businessName && p.businessName.toLowerCase().includes(query)) ||
-          (p.subcategories || []).join(" ").toLowerCase().includes(query) ||
-          (p.customDescriptions || []).join(" ").toLowerCase().includes(query);
+        const matchesSearch = matchesQuery(
+          [p.name, p.businessName || "", p.description, ...(p.subcategories || []), ...(p.customDescriptions || []), p.city || ""].join(" "),
+          searchQuery,
+        );
         const matchesNeighborhood = selectedNeighborhood === "ALL" || p.neighborhoodId === selectedNeighborhood;
         const matchesCity = isAllCities || !!isMine || sameCity(p.city || "Bertoua", activeCity);
 
@@ -1388,25 +1373,26 @@ export default function App() {
   // Sort logic. An explicit sort choice (Item 3: real "Top rated"/"Newest"/"Price" control) always
   // takes priority over the Discovery Dashboard's blended/trending scores below.
   if (sortOption === "rating") {
-    filteredProviders.sort((a, b) => (b.rating || 0) - (a.rating || 0));
+    filteredProviders.sort(compareByRating);
   } else if (sortOption === "newest") {
     filteredProviders.sort((a, b) => new Date(b.createdAt || 0).getTime() - new Date(a.createdAt || 0).getTime());
   } else if (sortOption === "price_asc") {
-    filteredProviders.sort((a, b) => (a.rateFCFA || 0) - (b.rateFCFA || 0));
+    filteredProviders.sort(compareByPrice("asc"));
   } else if (sortOption === "price_desc") {
-    filteredProviders.sort((a, b) => (b.rateFCFA || 0) - (a.rateFCFA || 0));
+    filteredProviders.sort(compareByPrice("desc"));
   } else if (selectedCategory !== "ALL") {
-    // Category pages default-sort by a blended score (rating × recency × volume)
+    // Category pages default-sort by a blended score (rating × recency × volume). A provider with
+    // no reviews yet counts as average (4), not as the 5 stars shown by default.
     filteredProviders.sort((a, b) => {
-      const scoreA = (a.rating || 0) * ((a.bookingsCount || 0) + 1) * (a.recencyScore || 0.8) * activityBoost(a.id);
-      const scoreB = (b.rating || 0) * ((b.bookingsCount || 0) + 1) * (b.recencyScore || 0.8) * activityBoost(b.id);
+      const scoreA = rankRating(a) * ((a.bookingsCount || 0) + 1) * (a.recencyScore || 0.8) * activityBoost(a.id);
+      const scoreB = rankRating(b) * ((b.bookingsCount || 0) + 1) * (b.recencyScore || 0.8) * activityBoost(b.id);
       return scoreB - scoreA;
     });
   } else if (selectedFilterSection === "most-rated") {
     filteredProviders.sort((a, b) => (b.reviewCount || 0) - (a.reviewCount || 0));
   } else if (selectedFilterSection.startsWith("trending-")) {
     const rank = (p: { id: string }) => trendRanks.get(p.id) ?? Number.MAX_SAFE_INTEGER;
-    filteredProviders.sort((a, b) => rank(a) - rank(b) || (b.rating || 0) - (a.rating || 0) || (b.reviewCount || 0) - (a.reviewCount || 0));
+    filteredProviders.sort((a, b) => rank(a) - rank(b) || compareByRating(a, b));
   } else {
     // Default listing: active providers first, otherwise the usual order (sort is stable).
     filteredProviders.sort((a, b) => activityBoost(b.id) - activityBoost(a.id));

@@ -9,6 +9,7 @@ import { supabaseService } from "../lib/supabase.ts";
 import { Users, Search, User, Loader2, UserPlus } from "lucide-react";
 
 import { cityText, useActiveCity } from "../lib/city.ts";
+import { matchesQuery } from "../lib/browse.ts";
 import SectionHeader, { primaryActionClass, fieldClass, EmptyState } from "./SectionHeader.tsx";
 
 const AVAILABILITY_META: Record<string, { labelFR: string; labelEN: string; color: string }> = {
@@ -57,10 +58,11 @@ export default function ProfessionalDirectoryPage({ lang, currentUserId, onCreat
   }, [currentUserId]);
 
   const filteredProfiles = useMemo(() => {
-    const skillQuery = skillFilter.trim().toLowerCase();
+    const skillQuery = skillFilter.trim();
     return profiles.filter((p) => {
       if (availabilityFilter !== "ALL" && p.availabilityStatus !== availabilityFilter) return false;
-      if (skillQuery && !p.skills.some((s) => s.toLowerCase().includes(skillQuery))) return false;
+      // Accents and case ignored, words in any order; the headline counts too ("comptable", "maçon").
+      if (skillQuery && !matchesQuery(`${p.skills.join(" ")} ${p.headline || ""}`, skillQuery)) return false;
       return true;
     });
   }, [profiles, skillFilter, availabilityFilter]);
