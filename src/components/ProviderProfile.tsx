@@ -393,8 +393,14 @@ Thank you for confirming your availability and rate!`;
                 title={lang === "fr" ? "Voir les avis" : "See reviews"}
               >
                 <Star className="w-4 h-4 fill-amber-500 text-amber-500 sm:fill-amber-400 sm:text-amber-400" />
-                <span>{provider.rating.toFixed(1)}</span>
-                <span className="text-[10px] font-normal opacity-80">({provider.reviewCount} {t.reviewsCount})</span>
+                {provider.reviewCount > 0 ? (
+                  <>
+                    <span>{provider.rating.toFixed(1)}</span>
+                    <span className="text-[10px] font-normal opacity-80">({provider.reviewCount} {t.reviewsCount})</span>
+                  </>
+                ) : (
+                  <span>{lang === "fr" ? "Nouveau · pas encore d'avis" : "New · no reviews yet"}</span>
+                )}
               </a>
               <ActivityBadges providerId={provider.id} lang={lang} size="md" />
               {provider.status !== "pending" && provider.status !== "rejected" && (
@@ -545,13 +551,13 @@ Thank you for confirming your availability and rate!`;
             <div className="flex flex-col sm:flex-row items-center gap-6 py-2">
               <div className="text-center sm:border-r sm:border-amber-100 sm:pr-8 shrink-0">
                 <div className="text-4xl font-black text-amber-950 font-mono">
-                  {provider.rating.toFixed(1)}
+                  {provider.reviewCount > 0 ? provider.rating.toFixed(1) : "—"}
                 </div>
                 <div className="flex items-center justify-center gap-0.5 mt-1">
                   {[1, 2, 3, 4, 5].map((s) => (
                     <Star 
                       key={s} 
-                      className={`w-4 h-4 ${s <= Math.round(provider.rating) ? "fill-amber-500 text-amber-500" : "text-amber-200"}`} 
+                      className={`w-4 h-4 ${provider.reviewCount > 0 && s <= Math.round(provider.rating) ? "fill-amber-500 text-amber-500" : "text-amber-200"}`} 
                     />
                   ))}
                 </div>
