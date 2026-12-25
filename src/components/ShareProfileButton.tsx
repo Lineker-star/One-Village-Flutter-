@@ -14,10 +14,12 @@ interface Props {
   /** "chip" sits in the profile header; "button" is a full button (provider dashboard). */
   variant?: "chip" | "button";
   label?: string;
+  /** Which edge the WhatsApp / copy menu lines up with ("right": from the sm breakpoint up). */
+  menuAlign?: "left" | "right";
 }
 
 /** Share a provider profile: the phone's share sheet when there is one, else WhatsApp or copy. */
-export default function ShareProfileButton({ providerId, name, lang, variant = "chip", label }: Props) {
+export default function ShareProfileButton({ providerId, name, lang, variant = "chip", label, menuAlign = "left" }: Props) {
   const [open, setOpen] = useState(false);
   const [copied, setCopied] = useState(false);
   const box = useRef<HTMLDivElement>(null);
@@ -59,7 +61,7 @@ export default function ShareProfileButton({ providerId, name, lang, variant = "
         {text_}
       </button>
       {open && (
-        <div role="menu" className="absolute z-30 mt-2 left-0 w-52 bg-white border border-amber-200 rounded-xl shadow-xl p-1.5 text-amber-950">
+        <div role="menu" className={`absolute z-30 mt-2 ${menuAlign === "right" ? "left-0 sm:left-auto sm:right-0" : "left-0"} w-52 bg-white border border-amber-200 rounded-xl shadow-xl p-1.5 text-amber-950`}>
           <a
             role="menuitem"
             href={whatsappShareLink(text, url)}

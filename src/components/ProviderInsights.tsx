@@ -2,8 +2,8 @@
 // (profile views, contact taps, conversations, bookings, this week's rank). Data from
 // /api/me/provider-stats (server/providerStats.ts); visitors are never identified.
 import React, { useEffect, useState } from "react";
-import { providerShareUrl } from "../lib/share.ts";
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, Eye, MessageCircle, Phone, Share2, TrendingUp, Zap } from "lucide-react";
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, Eye, MessageCircle, Phone, TrendingUp, Zap } from "lucide-react";
+import ShareProfileButton from "./ShareProfileButton.tsx";
 import { getMyProviderStats, type MyProviderStats } from "../lib/providerStats.ts";
 
 const BAR = "#257de0";
@@ -19,7 +19,7 @@ function Change({ cur, prev, lang }: { cur: number; prev: number; lang: "fr" | "
   );
 }
 
-export default function ProviderInsights({ lang, providerId }: { lang: "fr" | "en"; providerId: string }) {
+export default function ProviderInsights({ lang, providerId, name }: { lang: "fr" | "en"; providerId: string; name: string }) {
   const [s, setS] = useState<MyProviderStats | null>(null);
   const [failed, setFailed] = useState(false);
   useEffect(() => {
@@ -31,15 +31,6 @@ export default function ProviderInsights({ lang, providerId }: { lang: "fr" | "e
 
   const max = Math.max(1, ...s.days.map((d) => d.views));
   const fmtDay = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString(fr ? "fr-FR" : "en-GB", { day: "numeric", month: "short" });
-  // /p/<id>: a link with a preview (name, trade, photo) in WhatsApp and Facebook.
-  const shareUrl = providerShareUrl(providerId);
-  const share = async () => {
-    const text = fr ? "Retrouvez mes services sur One Village :" : "Find my services on One Village:";
-    try {
-      if (navigator.share) await navigator.share({ title: "One Village", text, url: shareUrl });
-      else window.open(`https://wa.me/?text=${encodeURIComponent(`${text} ${shareUrl}`)}`, "_blank", "noopener");
-    } catch { /* cancelled */ }
-  };
 
   const replyDelay = (min: number, isFr: boolean) =>
     min < 60 ? `${Math.max(1, Math.round(min))} min` : min < 1440 ? `${Math.round(min / 60)} h` : `${Math.round(min / 1440)} ${isFr ? "j" : "d"}`;
@@ -66,9 +57,11 @@ export default function ProviderInsights({ lang, providerId }: { lang: "fr" | "e
             {" "}{fr ? "Vos propres visites ne comptent pas." : "Your own visits don't count."}
           </p>
         </div>
-        <button onClick={share} className="inline-flex items-center gap-2 text-[12px] font-bold text-white bg-emerald-700 hover:bg-emerald-800 rounded-xl px-3 py-2 cursor-pointer shrink-0">
-          <Share2 className="w-4 h-4" /> {fr ? "Partager ma fiche" : "Share my profile"}
-        </button>
+        {/* /p/<id>: a link with a preview (name, trade, photo); phone share sheet, else WhatsApp or copy. */}
+        <div className="shrink-0">
+          <ShareProfileButton providerId={providerId} name={name} lang={lang} variant="button" menuAlign="right"
+            label={fr ? "Partager ma fiche" : "Share my profile"} />
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
