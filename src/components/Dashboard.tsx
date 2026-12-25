@@ -11,6 +11,7 @@ import React, { useState, useEffect } from "react";
 import { ServiceProvider, ServiceCategory, RealBooking, RealBookingStatus } from "../types.ts";
 import { BookOpen, User, Gift, MapPin, Calendar, Clock, DollarSign, MessageSquare, Check, RefreshCw, Award, Copy, Share2, X, Megaphone, Info } from "lucide-react";
 import { supabaseService } from "../lib/supabase.ts";
+import RequestReviewButton from "./RequestReviewButton.tsx";
 
 import { cityText, useActiveCity } from "../lib/city.ts";
 
@@ -626,6 +627,9 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
                       ? "Aucun motif fourni. Contactez l'administration pour plus de détails."
                       : "No reason provided. Contact the administration for details.")}
                 </p>
+              )}
+              {myProviderStatus.status === "rejected" && !(myProviderStatus.rejectionReason || "").startsWith("Compte suspendu") && (
+                <RequestReviewButton lang={lang} />
               )}
             </div>
           )}

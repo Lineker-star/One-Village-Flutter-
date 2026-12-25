@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef } from "react";
 import { ServiceCategory } from "../types.ts";
 import { CATEGORY_DETAILS, SUB_CATEGORIES } from "../data/bertouaData.ts";
-import { supabaseService } from "../lib/supabase.ts";
+import { requestProviderReview, supabaseService } from "../lib/supabase.ts";
 import { PhotoSlot, GpsCaptureField, type GpsFix } from "./IdentityCapture.tsx";
 import { toTitleCase } from "../lib/textFormat.ts";
 // Leaflet and jsPDF are only needed on the location step and for the receipt download.
@@ -374,6 +374,8 @@ export default function ProviderWizard({
         role: "provider",
         onboarding_completed: true,
       });
+      // A complete file goes straight to the team's attention (server/reviewRequests.ts checks it).
+      requestProviderReview().catch(() => {});
 
       onSuccess({ id: userId, name: fullName || businessName, businessName, category: mainCategory });
     } catch (err: any) {

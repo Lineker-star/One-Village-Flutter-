@@ -15,6 +15,7 @@ import { createAiEngine, NoAiAvailable, parseJsonObject } from "./server/ai/engi
 import { createKnowledge, PromptContext } from "./server/ai/knowledge.ts";
 import { createAiAdminRouter } from "./server/ai/adminRoutes.ts";
 import { createKycReminderRouter } from "./server/kycReminders.ts";
+import { createReviewRequest } from "./server/reviewRequests.ts";
 import { createAnalytics, createAnalyticsAdminRouter } from "./server/analytics.ts";
 import { createProviderStats } from "./server/providerStats.ts";
 import { createProviderFeatures } from "./server/providerFeatures.ts";
@@ -359,6 +360,8 @@ app.get("/api/providers/activity", perIp("provider-activity", 60), providerFeatu
 app.get("/api/providers/:id/location", perIp("provider-location", 60), providerFeatures.location);
 app.get("/api/providers/:id/rating-eligibility", perIp("rating-eligibility", 30), providerFeatures.ratingEligibility);
 app.get("/api/me/provider-stats", perIp("my-stats", 30), providerStats.mine);
+// A provider's file is complete (or fixed after a rejection): tells the team (server/reviewRequests.ts).
+app.post("/api/provider/review-request", perIp("review-request", 10), createReviewRequest(getSupabaseAdmin, userIdFromRequest, (userId, payload) => sendPushToUser(userId, payload)));
 
 // NOTE: the old /api/momo/webhook and POST /api/bookings/:id/pay simulation endpoints were
 // removed here — they only ever served BookingModal's old fake USSD/PIN payment step, which no

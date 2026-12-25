@@ -10,7 +10,7 @@
 
 import React, { useEffect, useMemo, useState } from "react";
 import { Camera, Crosshair, Loader2, MapPin, ShieldCheck, AlertTriangle, CheckCircle2, FileText } from "lucide-react";
-import { supabaseService, type ProviderKyc } from "../lib/supabase.ts";
+import { requestProviderReview, supabaseService, type ProviderKyc } from "../lib/supabase.ts";
 
 export type GpsFix = { lat: number; lng: number; accuracy: number };
 
@@ -226,6 +226,8 @@ export function ProviderVerificationCard({ lang, userId }: { lang: "fr" | "en"; 
         selfiePath,
         gps: gps || undefined,
       });
+      // The file may now be complete: the server checks it and, if so, tells the team.
+      requestProviderReview().catch(() => {});
       await load();
     } catch (e: any) {
       setError(e?.message || (fr ? "Envoi impossible. Réessayez." : "Could not send. Try again."));

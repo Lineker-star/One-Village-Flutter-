@@ -1494,18 +1494,6 @@ export default function App() {
     </>
   );
 
-  // Admin Approval Action
-  const handleAdminApprove = async (providerId: string) => {
-    await supabaseService.verifyProvider(providerId, true);
-    fetchRealProviders();
-  };
-
-  // Admin Rejection Action
-  const handleAdminReject = async (providerId: string, reason: string) => {
-    await supabaseService.verifyProvider(providerId, false, reason);
-    fetchRealProviders();
-  };
-
   // Brief blank frame while the initial session check is in flight, so an already-logged-in
   // returning visitor never flashes the landing page before we know they have a valid session.
   if (!sessionChecked) {
