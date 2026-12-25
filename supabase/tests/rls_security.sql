@@ -124,6 +124,12 @@ LANGUAGE sql AS $$
          ELSE json_build_object('sub', p_user, 'role', 'authenticated', 'aal', p_aal)::text END, false);
 $$;
 
+-- Switches the JWT claims in the middle of a rolled-back check (an admin acts, then a member).
+CREATE FUNCTION rls_test.switch_user(p_user uuid, p_aal text DEFAULT 'aal1') RETURNS void
+LANGUAGE sql AS $$
+  SELECT set_config('request.jwt.claims', json_build_object('sub', p_user, 'role', 'authenticated', 'aal', p_aal)::text, true);
+$$;
+
 GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA rls_test TO anon, authenticated;
 
 -- Fixtures (as the superuser, no JWT) ------------------------------------------------------------
@@ -225,7 +231,7 @@ SELECT rls_test.rows('anon can execute no function in the exposed schema',
 SELECT rls_test.rows('only the three app RPCs are executable by members in the exposed schema',
   $q$SELECT 1 FROM pg_proc p WHERE p.pronamespace = 'public'::regnamespace AND p.proname NOT LIKE 'st\_%' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e')
        AND has_function_privilege('authenticated', p.oid, 'EXECUTE')
-       AND p.proname NOT IN ('get_my_profile', 'get_provider_id_documents', 'get_provider_kyc')$q$, 0);
+       AND p.proname NOT IN ('get_my_profile', 'get_provider_id_documents', 'get_provider_kyc', 'request_provider_review')$q$, 0);
 SELECT rls_test.rows('every function pins search_path',
   $q$SELECT 1 FROM pg_proc p WHERE p.pronamespace IN ('public'::regnamespace, 'private'::regnamespace)
        AND p.proname NOT LIKE 'st\_%' AND NOT EXISTS (SELECT 1 FROM pg_depend d WHERE d.objid = p.oid AND d.deptype = 'e') AND p.prokind = 'f'
@@ -490,6 +496,37 @@ SELECT rls_test.rows('admin with 2FA: reads ID numbers through the RPC',
 SELECT rls_test.allowed('admin with 2FA: can approve a provider',
   $q$UPDATE public.service_providers SET verification_status = 'approved', is_verified = true WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$q$);
 SELECT rls_test.rows('admin with 2FA: sees category suggestions', 'SELECT 1 FROM public.category_suggestions', 1);
+RESET ROLE;
+
+-- New review after a rejection (20261225090000) -------------------------------------------------
+-- Each check starts as the admin (2FA) rejecting P, then switches to P; everything is rolled back.
+SELECT rls_test.login(:ADM, 'aal2');
+SET ROLE authenticated;
+SELECT rls_test.value('review request: a rejected provider with a complete file is back in the queue',
+  $q$SELECT rls_test.then_value(
+     $c$SELECT rls_test.exec_all(ARRAY['UPDATE public.service_providers SET verification_status = ''rejected'', is_verified = false, rejection_reason = ''CNI floue'' WHERE user_id = ''aaaaaaaa-0000-4000-8000-00000000000d''', 'SELECT rls_test.switch_user(''aaaaaaaa-0000-4000-8000-00000000000d'')', 'SELECT public.request_provider_review()'])$c$,
+     $c$SELECT verification_status || '/' || is_verified::text || '/' || coalesce(rejection_reason, 'none') FROM public.service_providers WHERE user_id = 'aaaaaaaa-0000-4000-8000-00000000000d'$c$)$q$,
+  'pending/false/none');
+SELECT rls_test.denied('review request: a rejected provider cannot reopen their file with a direct update',
+  $q$SELECT rls_test.exec_all(ARRAY['UPDATE public.service_providers SET verification_status = ''rejected'', is_verified = false, rejection_reason = ''CNI floue'' WHERE user_id = ''aaaaaaaa-0000-4000-8000-00000000000d''', 'SELECT rls_test.switch_user(''aaaaaaaa-0000-4000-8000-00000000000d'')',
+     'UPDATE public.service_providers SET verification_status = ''pending'', rejection_reason = NULL WHERE user_id = ''aaaaaaaa-0000-4000-8000-00000000000d'''])$q$);
+SELECT rls_test.denied('review request: the session flag alone does not let a provider approve themselves',
+  $q$SELECT rls_test.exec_all(ARRAY['UPDATE public.service_providers SET verification_status = ''rejected'', is_verified = false, rejection_reason = ''CNI floue'' WHERE user_id = ''aaaaaaaa-0000-4000-8000-00000000000d''', 'SELECT rls_test.switch_user(''aaaaaaaa-0000-4000-8000-00000000000d'')',
+     'SELECT set_config(''ov.provider_review_request'', ''on'', true)',
+     'UPDATE public.service_providers SET verification_status = ''approved'', is_verified = true, rejection_reason = NULL WHERE user_id = ''aaaaaaaa-0000-4000-8000-00000000000d'''])$q$);
+SELECT rls_test.denied('review request: refused while the identity verification is incomplete',
+  $q$SELECT rls_test.exec_all(ARRAY['UPDATE public.service_providers SET selfie_url = NULL, verification_status = ''rejected'', is_verified = false, rejection_reason = ''Selfie manquant'' WHERE user_id = ''aaaaaaaa-0000-4000-8000-00000000000d''', 'SELECT rls_test.switch_user(''aaaaaaaa-0000-4000-8000-00000000000d'')', 'SELECT public.request_provider_review()'])$q$);
+SELECT rls_test.denied('review request: refused for a suspended account',
+  $q$SELECT rls_test.exec_all(ARRAY['UPDATE public.service_providers SET verification_status = ''rejected'', is_verified = false, rejection_reason = ''Compte suspendu (approved)'' WHERE user_id = ''aaaaaaaa-0000-4000-8000-00000000000d''', 'SELECT rls_test.switch_user(''aaaaaaaa-0000-4000-8000-00000000000d'')', 'SELECT public.request_provider_review()'])$q$);
+SELECT rls_test.value('review request: a pending file stays pending',
+  $q$SELECT rls_test.then_value($c$SELECT rls_test.exec_all(ARRAY['SELECT rls_test.switch_user(''aaaaaaaa-0000-4000-8000-00000000000d'')'])$c$, $c$SELECT public.request_provider_review()$c$)$q$,
+  'pending');
+SELECT rls_test.denied('review request: a member without a provider listing gets an error',
+  $q$SELECT rls_test.exec_all(ARRAY['SELECT rls_test.switch_user(''aaaaaaaa-0000-4000-8000-00000000000b'')', 'SELECT public.request_provider_review()'])$q$);
+RESET ROLE;
+SELECT rls_test.login(NULL);
+SET ROLE anon;
+SELECT rls_test.denied('review request: anon cannot call it', 'SELECT public.request_provider_review()');
 RESET ROLE;
 
 -- Security audit log (20261221070000) ------------------------------------------------------------
