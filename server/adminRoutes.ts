@@ -8,6 +8,8 @@ import express from "express";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { dropVerifier, isVerifier, issueClaimToken, sweepVerifiers } from "./claimRoutes.ts";
 import { requireUuidParam } from "./validation.ts";
+import { missingItems } from "./kycReminders.ts";
+import { decisionText, missingSentence, parseMissing } from "./providerDecision.ts";
 
 type Res = express.Response;
 const SUSPENDED_PREFIX = "Compte suspendu";
@@ -79,7 +81,9 @@ export async function withProviderNames(db: SupabaseClient, rows: any[]) {
   return rows.map((r) => mapPromotedAd(r, who.get(r.provider_id)));
 }
 
-export function createAdminRouter(getService: () => SupabaseClient | null, supabaseUrl: () => string) {
+type Notify = (userId: string, payload: { title: string; body: string; url?: string; tag?: string }) => Promise<unknown>;
+
+export function createAdminRouter(getService: () => SupabaseClient | null, supabaseUrl: () => string, notify?: Notify) {
   const r = express.Router();
   r.param("id", requireUuidParam); // every :id here is a row or account uuid
 
@@ -129,7 +133,7 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
     }
     const [profiles, provs] = await Promise.all([
       fetchAll((a, b) => db.from("profiles").select("id, role, full_name, phone, referral_code, city, created_at").order("created_at", { ascending: false }).range(a, b)),
-      fetchAll((a, b) => db.from("service_providers").select("user_id, business_name, description_fr, base_price, rate_unit, languages, neighborhood_id, is_verified, verification_status, rejection_reason").order("user_id").range(a, b)),
+      fetchAll((a, b) => db.from("service_providers").select("user_id, business_name, description_fr, base_price, rate_unit, languages, neighborhood_id, is_verified, verification_status, rejection_reason, created_at, id_card_number, id_card_front_url, id_card_back_url, selfie_url, kyc_latitude, kyc_longitude").order("user_id").range(a, b)),
     ]);
     sweepVerifiers(db, authUsers);
     const auth = new Map(authUsers.map((u) => [u.id, u]));
@@ -165,6 +169,9 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
           verified: s.is_verified,
           status: s.verification_status,
           rejectionReason: s.rejection_reason,
+          createdAt: s.created_at,
+          // Only the names of the missing identity items: the documents themselves never leave here.
+          missing: missingItems(s),
         } : null,
       };
     }));
@@ -443,6 +450,45 @@ export function createAdminRouter(getService: () => SupabaseClient | null, supab
     }).eq("id", String(req.params.id)).select("id"));
     if (!rows?.length) return res.status(404).json({ error: "Publicité introuvable." });
     res.json({ success: true });
+  }));
+
+  // --- Provider verification decision ----------------------------------------------------------
+  // Written with the admin's own session, so the database still refuses an approval while identity
+  // items are missing, then the provider is told in their inbox and by push notification.
+  r.post("/providers/:id/decision", route(async (req, res) => {
+    const id = String(req.params.id);
+    const approve = req.body?.approve === true;
+    const reason = typeof req.body?.reason === "string" ? req.body.reason.trim().slice(0, 500) : "";
+    if (!approve && !reason) return res.status(400).json({ error: "Indiquez la raison du rejet." });
+    res.locals.auditTarget = id;
+
+    const { data, error } = await asAdmin(req).from("service_providers")
+      .update({ verification_status: approve ? "approved" : "rejected", is_verified: approve, rejection_reason: approve ? null : reason })
+      .eq("user_id", id)
+      .select("user_id")
+      .maybeSingle();
+    if (error) {
+      const missing = parseMissing(error);
+      if (missing) return res.status(409).json({ error: missingSentence(missing), missing });
+      throw error;
+    }
+    if (!data) return res.status(404).json({ error: "Prestataire introuvable." });
+
+    let notified = false;
+    try {
+      const db = service();
+      const { data: p } = await db.from("profiles").select("full_name, preferred_language").eq("id", id).maybeSingle();
+      const text = decisionText((p as any)?.full_name || "", approve, reason, (p as any)?.preferred_language === "en" ? "en" : "fr");
+      const { error: noticeError } = await db.from("member_notices")
+        .insert({ user_id: id, kind: "system", title: text.title, body: text.body, view: "dashboard", created_by: adminId(res) });
+      if (noticeError) throw noticeError;
+      notified = true;
+      if (notify) await notify(id, { title: text.title, body: text.body.slice(0, 180), url: "/?view=dashboard", tag: "provider-decision" }).catch(() => {});
+    } catch (err: any) {
+      // The decision stands even if the message could not be sent.
+      console.warn("provider decision notice:", err?.message || err);
+    }
+    res.json({ success: true, status: approve ? "approved" : "rejected", notified });
   }));
 
   // --- Overview counters ------------------------------------------------------------------------

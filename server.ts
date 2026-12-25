@@ -206,7 +206,7 @@ app.use("/api/admin/kyc-reminders", requireAdmin, createKycReminderRouter(
 ));
 // Site analytics summary (visits, downloads, engagement).
 app.use("/api/admin/analytics", requireAdmin, createAnalyticsAdminRouter(getSupabaseAdmin, GITHUB_REPO));
-app.use("/api/admin", requireAdmin, createAdminRouter(getSupabaseAdmin, supabaseUrl));
+app.use("/api/admin", requireAdmin, createAdminRouter(getSupabaseAdmin, supabaseUrl, (userId, payload) => sendPushToUser(userId, payload)));
 // Public: offline providers claiming the account an admin created for them.
 app.use("/api/claim", createClaimRouter(getSupabaseAdmin, supabaseUrl));
 
