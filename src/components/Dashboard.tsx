@@ -603,7 +603,7 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
             </div>
           )}
           {currentUser?.role === "provider" && <ProviderVerificationCard lang={lang} userId={currentUser.id} />}
-          {currentUser?.role === "provider" && myProviderStatus?.status === "approved" && <ProviderInsights lang={lang} providerId={currentUser.id} />}
+          {currentUser?.role === "provider" && myProviderStatus?.status === "approved" && <ProviderInsights lang={lang} providerId={currentUser.id} name={myProviderStatus.businessName || myProviderStatus.name || currentUser.fullName || ""} />}
           {currentUser?.role === "provider" && myProviderStatus && (
             <ProfileStrengthCard lang={lang} provider={myProviderStatus} photoCount={myPhotoCount} onEditProfile={onEditProfile} />
           )}

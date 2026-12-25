@@ -821,8 +821,10 @@ export const supabaseService = {
     if (!supabaseClient) return [];
     const { data, error } = await supabaseClient.from("public_provider_cards").select("*");
     if (error) {
+      // Thrown, not an empty list: with no signal the app keeps the list it already shows (the copy
+      // saved on this device) instead of replacing it with nothing.
       console.error("Failed to load public provider cards:", error);
-      return [];
+      throw error;
     }
     return (data || []).map(mapCardRowToServiceProvider);
   },
