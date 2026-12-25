@@ -13,7 +13,7 @@ const DAY = 86400_000;
 export type AlertKind = "ready" | "review";
 
 /** What admins are told. The provider's name is in the title, which also de-duplicates requests. */
-export function adminAlertText(kind: AlertKind, name: string, business: string | null, previousReason: string | null) {
+export function adminAlertText(kind: AlertKind, name: string, business: string | null, previousReason: string | null, reopened = false) {
   const who = (business && business !== name ? `${name} (${business})` : name || business || "Un prestataire").slice(0, 80);
   if (kind === "ready") {
     return {
@@ -23,7 +23,9 @@ export function adminAlertText(kind: AlertKind, name: string, business: string |
   }
   return {
     title: `Nouvelle vérification demandée : ${who}`.slice(0, 120),
-    body: `${who} dit avoir corrigé son dossier, rejeté${previousReason ? ` pour : « ${previousReason.slice(0, 300)} »` : ""}. Retrouvez-le dans Comptes → Rejetés pour l'approuver ou le rejeter à nouveau.`,
+    body: `${who} dit avoir corrigé son dossier, rejeté${previousReason ? ` pour : « ${previousReason.slice(0, 300)} »` : ""}. ${reopened
+      ? "Le dossier est de nouveau en attente dans Vérifications."
+      : "Retrouvez-le dans Comptes → Rejetés pour l'approuver ou le rejeter à nouveau."}`,
   };
 }
 
@@ -36,12 +38,19 @@ export function reviewRequestOutcome(row: any): { kind: AlertKind } | { refused:
   return { kind: row.verification_status === "rejected" ? "review" : "ready" };
 }
 
+/** PostgREST's answer when a function is not in the schema (migration not applied yet). */
+export function isMissingFunction(err: { code?: string; message?: string }): boolean {
+  return err.code === "PGRST202" || err.code === "42883" || /Could not find the function|does not exist/i.test(err.message || "");
+}
+
 type Push = (userId: string, payload: { title: string; body: string; url?: string; tag?: string }) => Promise<unknown>;
 
 export function createReviewRequest(
   getDb: () => SupabaseClient | null,
   userIdFromRequest: (req: express.Request) => Promise<string | null>,
   sendPush: Push,
+  /** A database client acting with the caller's own session (their JWT), for request_provider_review(). */
+  asUser?: (req: express.Request) => SupabaseClient,
 ) {
   return async (req: express.Request, res: express.Response) => {
     const uid = await userIdFromRequest(req);
@@ -58,18 +67,27 @@ export function createReviewRequest(
       const outcome = reviewRequestOutcome(row);
       if ("refused" in outcome) return res.json({ sent: false, reason: outcome.refused, missing: outcome.missing || [] });
 
+      // A fixed file goes back to "pending" in the database (20261225090000). Before that migration
+      // is applied the function does not exist: the team is still told, the status stays "rejected".
+      let reopened = false;
+      if (outcome.kind === "review" && asUser) {
+        const { data: status, error: rpcError } = await asUser(req).rpc("request_provider_review");
+        if (rpcError && !isMissingFunction(rpcError)) throw rpcError;
+        reopened = status === "pending";
+      }
+
       const [{ data: me }, { data: admins, error: adminsError }] = await Promise.all([
         db.from("profiles").select("full_name").eq("id", uid).maybeSingle(),
         db.from("profiles").select("id").eq("role", "admin"),
       ]);
       if (adminsError) throw adminsError;
       const adminIds = (admins || []).map((a: any) => a.id).filter((id: string) => id !== uid);
-      const text = adminAlertText(outcome.kind, (me as any)?.full_name || "", row.business_name, row.rejection_reason);
+      const text = adminAlertText(outcome.kind, (me as any)?.full_name || "", row.business_name, row.rejection_reason, reopened);
 
       // One alert per provider and day: repeated taps or reloads do not flood the team.
       const { data: recent } = await db.from("member_notices").select("id")
         .eq("title", text.title).gte("created_at", new Date(Date.now() - DAY).toISOString()).limit(1);
-      if (recent && recent.length) return res.json({ sent: true, already: true });
+      if (recent && recent.length) return res.json({ sent: true, already: true, reopened });
 
       if (adminIds.length) {
         const { error: insertError } = await db.from("member_notices")
@@ -78,7 +96,7 @@ export function createReviewRequest(
         await Promise.all(adminIds.map((id: string) =>
           sendPush(id, { title: text.title, body: text.body.slice(0, 180), tag: `provider-${outcome.kind}-${uid}` }).catch(() => {})));
       }
-      res.json({ sent: true });
+      res.json({ sent: true, reopened });
     } catch (err: any) {
       console.error("[review-request]", err?.message || err);
       res.status(500).json({ error: "Envoi impossible. Réessayez plus tard." });

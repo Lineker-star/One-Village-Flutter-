@@ -81,7 +81,7 @@ export async function notifyPushEvent(type: "chat_message" | "booking_created" |
   } catch { /* never block the user action on a notification */ }
 }
 
-export type ReviewRequestResult = { sent: boolean; already?: boolean; reason?: "approved" | "suspended" | "incomplete"; missing?: string[] };
+export type ReviewRequestResult = { sent: boolean; already?: boolean; reopened?: boolean; reason?: "approved" | "suspended" | "incomplete"; missing?: string[] };
 
 // Tells the One Village team that this provider's file is ready (complete, or fixed after a
 // rejection). The server checks the file itself; see server/reviewRequests.ts.

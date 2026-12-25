@@ -629,7 +629,10 @@ export default function Dashboard({ lang, onOpenChat, currentUser, setCurrentUse
                 </p>
               )}
               {myProviderStatus.status === "rejected" && !(myProviderStatus.rejectionReason || "").startsWith("Compte suspendu") && (
-                <RequestReviewButton lang={lang} />
+                <RequestReviewButton
+                  lang={lang}
+                  onReopened={() => supabaseService.getProviderFullRecord(currentUser.id).then(setMyProviderStatus).catch(() => {})}
+                />
               )}
             </div>
           )}
