@@ -59,6 +59,7 @@ import { trackMemberSeen, trackView, trackVisit } from "./lib/analytics.ts";
 import { getTrendingIds } from "./lib/providerStats.ts";
 import { useActivityBadges } from "./lib/providerFeatures.ts";
 import { routeName } from "./lib/scrub.ts";
+import { settleWithin } from "./lib/settleWithin.ts";
 
 import {
   Search,
@@ -584,7 +585,9 @@ export default function App() {
   useEffect(() => {
     let active = true;
 
-    supabaseService.getSession().then((user) => {
+    // Never wait more than 8 seconds: on a stalled connection the screen would stay empty. If the
+    // session shows up later, onAuthStateChange below still signs the user in.
+    settleWithin(supabaseService.getSession(), 8000, null).then((user) => {
       if (!active) return;
       setSessionChecked(true);
       if (!user) return;
