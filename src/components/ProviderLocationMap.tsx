@@ -42,7 +42,7 @@ export default function ProviderLocationMap({ providerId, lang, placeLabel, isLo
   }, [providerId, isLoggedIn]);
 
   const mapsUrl = loc?.exact
-    ? `https://www.google.com/maps/search/?api=1&query=${loc.lat},${loc.lng}`
+    ? `https://www.google.com/maps/dir/?api=1&destination=${loc.lat},${loc.lng}` // opens directions from where you are
     : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(placeLabel)}`;
 
   return (
@@ -85,7 +85,7 @@ export default function ProviderLocationMap({ providerId, lang, placeLabel, isLo
           <span>
             {loc.exact
               ? (loc.own && !loc.address
-                  ? (fr ? "Votre position exacte (vous seul la voyez si vous ne la partagez pas)." : "Your exact position.")
+                  ? (fr ? "Votre position exacte (vous seul la voyez si vous ne la partagez pas)." : "Your exact position (only you see it unless you share it).")
                   : loc.address || (fr ? "Emplacement indiqué par le prestataire." : "Location set by the provider."))
               : isLoggedIn
                 ? (fr ? "Zone approximative (environ 1 km). Le prestataire n'affiche pas son adresse exacte : demandez-la lui par message." : "Approximate area (about 1 km). The provider doesn't show their exact address: ask them by message.")
