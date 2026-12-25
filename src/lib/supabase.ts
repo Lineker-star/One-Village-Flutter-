@@ -81,6 +81,24 @@ export async function notifyPushEvent(type: "chat_message" | "booking_created" |
   } catch { /* never block the user action on a notification */ }
 }
 
+export type ReviewRequestResult = { sent: boolean; already?: boolean; reason?: "approved" | "suspended" | "incomplete"; missing?: string[] };
+
+// Tells the One Village team that this provider's file is ready (complete, or fixed after a
+// rejection). The server checks the file itself; see server/reviewRequests.ts.
+export async function requestProviderReview(): Promise<ReviewRequestResult> {
+  if (!supabaseClient) return { sent: false };
+  const { data: { session } } = await supabaseClient.auth.getSession();
+  if (!session?.access_token) throw new Error("Connectez-vous.");
+  const res = await fetch("/api/provider/review-request", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${session.access_token}` },
+    body: "{}",
+  });
+  const body = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(body.error || `Erreur ${res.status}`);
+  return body;
+}
+
 // Maps a public.profiles row (see supabase/migrations/20260709000000_init_schema.sql) to the app's UserProfile shape.
 // Note: the profiles table has no onboarding_completed, email, or rewards_credit columns yet, so those are
 // filled in from the auth user / a local per-user flag rather than persisted server-side (see updateUserProfile).
