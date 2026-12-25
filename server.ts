@@ -361,7 +361,11 @@ app.get("/api/providers/:id/location", perIp("provider-location", 60), providerF
 app.get("/api/providers/:id/rating-eligibility", perIp("rating-eligibility", 30), providerFeatures.ratingEligibility);
 app.get("/api/me/provider-stats", perIp("my-stats", 30), providerStats.mine);
 // A provider's file is complete (or fixed after a rejection): tells the team (server/reviewRequests.ts).
-app.post("/api/provider/review-request", perIp("review-request", 10), createReviewRequest(getSupabaseAdmin, userIdFromRequest, (userId, payload) => sendPushToUser(userId, payload)));
+app.post("/api/provider/review-request", perIp("review-request", 10), createReviewRequest(getSupabaseAdmin, userIdFromRequest, (userId, payload) => sendPushToUser(userId, payload),
+  (req) => createClient(supabaseUrl(), process.env.SUPABASE_SERVICE_ROLE_KEY!, {
+    auth: { autoRefreshToken: false, persistSession: false },
+    global: { headers: { Authorization: req.headers.authorization! } },
+  })));
 
 // NOTE: the old /api/momo/webhook and POST /api/bookings/:id/pay simulation endpoints were
 // removed here — they only ever served BookingModal's old fake USSD/PIN payment step, which no

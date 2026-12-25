@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { adminAlertText, reviewRequestOutcome } from "../../server/reviewRequests.ts";
+import { adminAlertText, isMissingFunction, reviewRequestOutcome } from "../../server/reviewRequests.ts";
 
 const complete = {
   id_card_number: "123", id_card_front_url: "u/f.jpg", id_card_back_url: "u/b.jpg", selfie_url: "u/s.jpg",
@@ -27,4 +27,15 @@ test("admin alert text: name in the title, previous reason in a review request, 
   const long = adminAlertText("ready", "x".repeat(300), null, null);
   assert.ok(long.title.length <= 120);
   assert.equal(adminAlertText("ready", "", null, null).title, "Dossier prêt à approuver : Un prestataire");
+});
+
+test("reopened file: admins are pointed to Vérifications instead of Rejetés", () => {
+  assert.match(adminAlertText("review", "Paul", null, "CNI floue", true).body, /de nouveau en attente dans Vérifications/);
+  assert.match(adminAlertText("review", "Paul", null, "CNI floue", false).body, /Comptes → Rejetés/);
+});
+
+test("missing database function (migration not applied) is recognised", () => {
+  assert.equal(isMissingFunction({ code: "PGRST202", message: "Could not find the function public.request_provider_review" }), true);
+  assert.equal(isMissingFunction({ code: "42883", message: "function public.request_provider_review() does not exist" }), true);
+  assert.equal(isMissingFunction({ code: "23514", message: "Identity verification required (missing: selfie)." }), false);
 });

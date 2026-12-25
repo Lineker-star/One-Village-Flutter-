@@ -5,7 +5,7 @@ import { Loader2, RotateCcw } from "lucide-react";
 import { requestProviderReview } from "../lib/supabase.ts";
 import { KYC_LABELS } from "./IdentityCapture.tsx";
 
-export default function RequestReviewButton({ lang }: { lang: "fr" | "en" }) {
+export default function RequestReviewButton({ lang, onReopened }: { lang: "fr" | "en"; onReopened?: () => void }) {
   const fr = lang === "fr";
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -15,7 +15,13 @@ export default function RequestReviewButton({ lang }: { lang: "fr" | "en" }) {
     setMsg(null);
     try {
       const r = await requestProviderReview();
-      if (r.sent) {
+      if (r.sent && r.reopened) {
+        setMsg({ ok: true, text: fr
+          ? "Votre dossier est de nouveau en attente de vérification. Vous recevrez la décision de l'équipe ici."
+          : "Your file is back in the review queue. You will get the team's decision here." });
+        // Leave the message on screen a moment before the card turns into "pending".
+        if (onReopened) setTimeout(onReopened, 3000);
+      } else if (r.sent) {
         setMsg({ ok: true, text: r.already
           ? (fr ? "Votre demande a déjà été envoyée aujourd'hui. L'équipe va revoir votre dossier." : "Your request was already sent today. The team will review your file.")
           : (fr ? "Demande envoyée. L'équipe va revoir votre dossier et vous recevrez sa réponse ici." : "Request sent. The team will review your file and you will get the answer here.") });
