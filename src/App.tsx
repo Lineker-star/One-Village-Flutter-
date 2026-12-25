@@ -370,6 +370,17 @@ export default function App() {
     setActiveView("browse");
     try { window.scrollTo({ top: 0 }); } catch { /* ignore */ }
   };
+  // Opens a provider's profile and scrolls to the reviews (the profile view loads lazily).
+  const openProviderReviews = async (id: string) => {
+    await openProviderById(id);
+    const started = Date.now();
+    const tick = () => {
+      const el = document.getElementById("reviews-section");
+      if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      else if (Date.now() - started < 4000) setTimeout(tick, 150);
+    };
+    setTimeout(tick, 150);
+  };
   const openThread = (chatId: string) => {
     setMessageTarget({ chatId, nonce: Date.now() });
     setShowLandingPage(false);
@@ -2651,7 +2662,7 @@ export default function App() {
             {activeView === "messages" && (
               <div className="animate-fade-in">
                 {currentUser ? (
-                  <MessagesView lang={lang} currentUser={currentUser} target={messageTarget} onBrowse={() => handleBottomNavigateAny("browse")} />
+                  <MessagesView lang={lang} currentUser={currentUser} target={messageTarget} onBrowse={() => handleBottomNavigateAny("browse")} onReviewProvider={openProviderReviews} />
                 ) : (
                   <div className="max-w-md mx-auto text-center py-16 space-y-4">
                     <p className="font-display text-2xl text-amber-950">{lang === "fr" ? "Vos messages" : "Your messages"}</p>

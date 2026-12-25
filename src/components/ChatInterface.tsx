@@ -11,7 +11,8 @@
 
 import { createPortal } from "react-dom";
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Loader2, Image as ImageIcon, X, Phone, MessageCircle, AlertTriangle, Send, Check, RotateCcw, Trash2, ChevronUp } from "lucide-react";
+import { ArrowLeft, Loader2, Image as ImageIcon, X, Phone, MessageCircle, AlertTriangle, Send, Check, RotateCcw, Trash2, ChevronUp, Star } from "lucide-react";
+import { getRatingEligibility } from "../lib/providerFeatures.ts";
 import type { ChatMessage, UserProfile } from "../types.ts";
 import { supabaseService, type ChatPeer } from "../lib/supabase.ts";
 import { compressImage } from "../lib/image.ts";
@@ -34,6 +35,8 @@ interface ChatInterfaceProps {
   draft?: string;
   /** Called after the first message creates the thread, and whenever a message is sent or received. */
   onActivity?: (chatId: string) => void;
+  /** Opens the peer's provider profile at its reviews (shown when the member may review them). */
+  onReview?: (providerId: string) => void;
   className?: string;
 }
 
@@ -129,7 +132,7 @@ export function PeerAvatar({ peer, size = 40 }: { peer: Pick<ChatPeer, "name" | 
   );
 }
 
-export default function ChatInterface({ peer: peerProp, chatId: chatIdProp, currentUser, lang, onBack, backOnMobileOnly, draft, onActivity, className = "" }: ChatInterfaceProps) {
+export default function ChatInterface({ peer: peerProp, chatId: chatIdProp, currentUser, lang, onBack, backOnMobileOnly, draft, onActivity, onReview, className = "" }: ChatInterfaceProps) {
   const t = T[lang];
   const me = currentUser.id;
   const [peer, setPeer] = useState<ChatPeer>(peerProp);
@@ -400,6 +403,23 @@ export default function ChatInterface({ peer: peerProp, chatId: chatIdProp, curr
     return out;
   }, [messages, lang]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // "Laissez un avis": once both sides have written, ask the server whether this member may review
+  // the peer (a provider, after a real two-way exchange, not yet reviewed). Can be dismissed.
+  const bothWrote = messages.some((m) => m.sender === "customer" && !m.pending) && messages.some((m) => m.sender !== "customer");
+  const reviewOffKey = `ov_review_prompt_off:${peer.id}`;
+  const [canReview, setCanReview] = useState(false);
+  useEffect(() => {
+    if (!onReview || !bothWrote || currentUser.role === "admin") return;
+    try { if (localStorage.getItem(reviewOffKey)) return; } catch { /* ignore */ }
+    let alive = true;
+    getRatingEligibility(peer.id).then((e) => { if (alive) setCanReview(e === "eligible"); });
+    return () => { alive = false; };
+  }, [peer.id, bothWrote]); // eslint-disable-line react-hooks/exhaustive-deps
+  const hideReview = () => {
+    setCanReview(false);
+    try { localStorage.setItem(reviewOffKey, "1"); } catch { /* ignore */ }
+  };
+
   const waNumber = (peer.whatsapp || peer.phone || "").replace(/[^\d]/g, "");
   const waUrl = waNumber ? `https://wa.me/${waNumber}?text=${encodeURIComponent(t.whatsappHello(peer.name))}` : null;
   const time = (iso: string) => new Date(iso).toLocaleTimeString(lang === "fr" ? "fr-FR" : "en-GB", { hour: "2-digit", minute: "2-digit" });
@@ -430,6 +450,17 @@ export default function ChatInterface({ peer: peerProp, chatId: chatIdProp, curr
           </a>
         )}
       </div>
+
+      {canReview && onReview && (
+        <div className="bg-amber-50 border-b border-amber-200/60 px-4 py-2 flex items-center gap-2 text-xs text-amber-950 shrink-0">
+          <Star className="w-4 h-4 shrink-0 fill-amber-400 text-amber-500" aria-hidden />
+          <span className="flex-1">{lang === "fr" ? `Comment s'est passé votre échange avec ${peer.name} ?` : `How did it go with ${peer.name}?`}</span>
+          <button type="button" onClick={() => { hideReview(); onReview(peer.id); }} className="font-semibold text-emerald-800 hover:text-emerald-900 px-2 py-1 rounded-full cursor-pointer whitespace-nowrap">
+            {lang === "fr" ? "Laisser un avis" : "Leave a review"}
+          </button>
+          <button type="button" onClick={hideReview} aria-label={t.close} className="p-1 cursor-pointer text-amber-800/70"><X className="w-3.5 h-3.5" /></button>
+        </div>
+      )}
 
       {error && (
         <div className="bg-red-50 border-b border-red-100 px-4 py-2 flex items-center gap-2 text-xs text-red-800 shrink-0">

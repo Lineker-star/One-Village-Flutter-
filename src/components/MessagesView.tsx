@@ -27,6 +27,8 @@ interface Props {
   currentUser: UserProfile;
   target: MessageTarget | null;
   onBrowse: () => void;
+  /** Opens a provider's profile at the reviews (from the "Laisser un avis" prompt in a chat). */
+  onReviewProvider?: (providerId: string) => void;
 }
 
 // Admin accounts must hold a 2FA-verified session for the database to accept any read or write
@@ -102,7 +104,7 @@ export default function MessagesView(props: Props) {
   return <Inbox {...props} />;
 }
 
-function Inbox({ lang, currentUser, target, onBrowse }: Props) {
+function Inbox({ lang, currentUser, target, onBrowse, onReviewProvider }: Props) {
   const fr = lang === "fr";
   const [list, setList] = useState<ChatSummary[] | null>(null);
   const [failed, setFailed] = useState(false);
@@ -258,6 +260,7 @@ function Inbox({ lang, currentUser, target, onBrowse }: Props) {
           onBack={() => { setOpen(null); load(); }}
           backOnMobileOnly
           onActivity={() => load()}
+          onReview={onReviewProvider}
           className={panelHeight}
         />
       ) : (
