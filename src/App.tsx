@@ -1500,7 +1500,14 @@ export default function App() {
   // Brief blank frame while the initial session check is in flight, so an already-logged-in
   // returning visitor never flashes the landing page before we know they have a valid session.
   if (!sessionChecked) {
-    return <div className="min-h-screen bg-[#F5F1E6]" />;
+    // Same look as the loading screen in index.html, so the hand-over never shows an empty page.
+    return (
+      <div className="min-h-screen bg-[#F5F1E6] flex flex-col items-center justify-center gap-4" role="status">
+        <img src="/favicon.png" alt="One Village" className="w-[72px] h-[72px] rounded-[18px]" />
+        <span className="w-[22px] h-[22px] border-[3px] border-amber-300 border-t-amber-700 rounded-full animate-spin" />
+        <span className="text-sm text-amber-800">Chargement…</span>
+      </div>
+    );
   }
 
   // Public company page — rendered after the session check (unlike the professional-profile route)
