@@ -32,9 +32,26 @@
     <meta name="twitter:title" content="One Village" />
     <meta name="twitter:description" content="Trouvez des prestataires de confiance dans votre ville, partout au Cameroun. Find trusted local help anywhere in Cameroon." />
     <meta name="twitter:image" content="https://www.onevillage.site/og-image.jpg" />
+    <style>
+      /* Shown until the app's code has loaded (slow mobile data), then replaced by the app. */
+      #boot { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; background: #F5F1E6; font-family: system-ui, sans-serif; color: #92400e; text-align: center; padding: 24px; }
+      #boot img { width: 72px; height: 72px; border-radius: 18px; }
+      #boot .spin { width: 22px; height: 22px; border: 3px solid #fcd34d; border-top-color: #b45309; border-radius: 50%; animation: boot-spin 0.9s linear infinite; }
+      #boot .slow { opacity: 0; font-size: 14px; animation: boot-show 0.4s ease 15s forwards; }
+      #boot .slow a { color: #b45309; font-weight: 700; }
+      @keyframes boot-spin { to { transform: rotate(360deg); } }
+      @keyframes boot-show { to { opacity: 1; } }
+    </style>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root">
+      <div id="boot" role="status">
+        <img src="/favicon.png" alt="One Village" />
+        <div class="spin"></div>
+        <div>Chargement…</div>
+        <div class="slow">La connexion est lente. Patientez ou <a href="/">réessayez</a>.</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>
