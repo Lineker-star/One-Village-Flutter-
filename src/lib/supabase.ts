@@ -923,12 +923,13 @@ export const supabaseService = {
     category: string;
     rateFCFA: number;
     rateUnit: string;
+    createdAt: string;
   }>> {
     if (!supabaseClient) return [];
     const { data, error } = await supabaseClient
       .from("service_providers")
       .select(`
-        user_id, business_name, neighborhood_id,
+        user_id, business_name, neighborhood_id, created_at,
         base_price, has_fixed_pricing,
         profiles ( full_name, phone ),
         provider_services ( service_categories ( slug ) )
@@ -937,8 +938,9 @@ export const supabaseService = {
       .order("created_at", { ascending: false });
 
     if (error) {
+      // Thrown: an empty list here would read as "nobody is waiting" in the admin console.
       console.error("Failed to load pending providers:", error);
-      return [];
+      throw error;
     }
 
     const kycs = await supabaseService.getProviderKyc((data || []).map((row: any) => row.user_id));
@@ -967,6 +969,7 @@ export const supabaseService = {
           category: row.provider_services?.[0]?.service_categories?.slug || "",
           rateFCFA: row.has_fixed_pricing ? Number(row.base_price) || 0 : 0,
           rateUnit: "jour",
+          createdAt: row.created_at || "",
         };
       })
     );
@@ -3272,6 +3275,8 @@ export const supabaseService = {
     const channel = client
       .channel("admin_pending_providers")
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "service_providers" }, () => onChange())
+      // A provider adding a missing document, or another admin deciding, is an UPDATE.
+      .on("postgres_changes", { event: "UPDATE", schema: "public", table: "service_providers" }, () => onChange())
       .subscribe();
     return () => {
       client.removeChannel(channel);

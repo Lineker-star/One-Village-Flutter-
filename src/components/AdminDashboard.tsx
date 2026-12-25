@@ -44,6 +44,8 @@ import AdminAnalyticsTab, { AnalyticsSnapshot } from "./AdminAnalyticsTab.tsx";
 import AdminKycReminders, { KycFollowupAlert } from "./AdminKycReminders.tsx";
 import AdminAddProvider from "./AdminAddProvider.tsx";
 import AdminClaimLink from "./AdminClaimLink.tsx";
+import { RegistrationsOverview, UnfinishedProviders } from "./AdminRegistrations.tsx";
+import { sinceText } from "../lib/adminRegistrations.ts";
 import { downloadCsv, ui } from "./adminUi.tsx";
 import { adminAuth, supabaseService } from "../lib/supabase.ts";
 import { toTitleCase } from "../lib/textFormat.ts";
@@ -76,6 +78,9 @@ export default function AdminDashboard({
 
   // Data lists
   const [accounts, setAccounts] = useState<any[]>([]);
+  // The overview and the Vérifications tab also use the account list; null until it has loaded.
+  const [accountsReady, setAccountsReady] = useState(false);
+  const [accountsError, setAccountsError] = useState("");
   const [categories, setCategories] = useState<any[]>([]);
   const [bookingsList, setBookingsList] = useState<any[]>([]);
   const [flaggedReviews, setFlaggedReviews] = useState<any[]>([]);
@@ -131,7 +136,7 @@ export default function AdminDashboard({
   const [stats, setStats] = useState<Record<string, number | null> | null>(null);
   const [showAddProvider, setShowAddProvider] = useState(false);
   const [claimFor, setClaimFor] = useState<any | null>(null);
-  const [accountRole, setAccountRole] = useState<"all" | "provider" | "client" | "admin" | "suspended" | "offline">("all");
+  const [accountRole, setAccountRole] = useState<"all" | "provider" | "client" | "admin" | "suspended" | "offline" | "pending" | "unfinished" | "rejected">("all");
   const [navOpen, setNavOpen] = useState(false);
   
   // Forms states
@@ -166,7 +171,8 @@ export default function AdminDashboard({
     setLoadError("");
     try {
       if (activeTab === "overview") {
-        setOverviewStats(await supabaseService.getAdminOverviewStats());
+        const [ov] = await Promise.all([supabaseService.getAdminOverviewStats(), loadAccounts()]);
+        setOverviewStats(ov);
       } else if (activeTab === "directory") {
         const [dirData, cats] = await Promise.all([
           supabaseService.getAllProvidersDirectory(),
@@ -175,11 +181,13 @@ export default function AdminDashboard({
         setDirectoryProviders(dirData);
         setDirectoryCategories(cats);
       } else if (activeTab === "id_approvals") {
-        setPendingProviders(await supabaseService.getPendingProviders());
+        const [pending] = await Promise.all([supabaseService.getPendingProviders(), loadAccounts()]);
+        setPendingProviders(pending);
       } else if (activeTab === "category_suggestions") {
         setCategorySuggestions(await supabaseService.getCategorySuggestions());
       } else if (activeTab === "accounts") {
         setAccounts(await adminAuth.api("/accounts"));
+        setAccountsReady(true);
       } else if (activeTab === "categories") {
         setCategories((await adminAuth.api("/categories")).categories);
       } else if (activeTab === "bookings") {
@@ -215,6 +223,12 @@ export default function AdminDashboard({
     fetchData();
   }, [activeTab]);
 
+  // Never throws: a failure is shown in the panel that needs the list, not as a blank tab.
+  const loadAccounts = () => adminAuth.api("/accounts").then(
+    (rows) => { setAccounts(rows); setAccountsReady(true); setAccountsError(""); },
+    (err) => setAccountsError(err?.message || "erreur"),
+  );
+
   const loadStats = () => adminAuth.api("/stats").then(setStats).catch(() => {});
   useEffect(() => {
     loadStats();
@@ -235,6 +249,17 @@ export default function AdminDashboard({
     if (activeTab !== "overview") return;
     const interval = setInterval(() => {
       supabaseService.getAdminOverviewStats().then(setOverviewStats);
+      loadAccounts();
+    }, 60000);
+    return () => clearInterval(interval);
+  }, [activeTab]);
+
+  // Vérifications: a provider who adds a missing document while the tab is open moves to "ready"
+  // within a minute (this also renews the short-lived links to the ID photos).
+  useEffect(() => {
+    if (activeTab !== "id_approvals") return;
+    const interval = setInterval(() => {
+      supabaseService.getPendingProviders().then(setPendingProviders).catch(() => {});
     }, 60000);
     return () => clearInterval(interval);
   }, [activeTab]);
@@ -245,7 +270,7 @@ export default function AdminDashboard({
   // the supabase_realtime publication — see 20260718000000_admin_dashboard_realtime.sql.
   useEffect(() => {
     const unsubscribeProviders = supabaseService.subscribeToPendingProviders(() => {
-      supabaseService.getPendingProviders().then(setPendingProviders);
+      supabaseService.getPendingProviders().then(setPendingProviders).catch(() => {});
     });
     const unsubscribeSuggestions = supabaseService.subscribeToCategorySuggestions(() => {
       supabaseService.getCategorySuggestions().then(setCategorySuggestions);
@@ -433,7 +458,10 @@ export default function AdminDashboard({
   const visibleAccounts = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return accounts.filter((a) => {
-      if (accountRole === "suspended" ? !a.isSuspended : accountRole === "offline" ? !a.createdByAdmin : accountRole !== "all" && a.role !== accountRole) return false;
+      if (accountRole === "pending") { if (a.provider?.status !== "pending") return false; }
+      else if (accountRole === "unfinished") { if (a.role !== "provider" || a.provider) return false; }
+      else if (accountRole === "rejected") { if (a.provider?.status !== "rejected") return false; }
+      else if (accountRole === "suspended" ? !a.isSuspended : accountRole === "offline" ? !a.createdByAdmin : accountRole !== "all" && a.role !== accountRole) return false;
       if (!q) return true;
       return `${a.fullName || ""} ${a.phone || ""} ${a.email || ""} ${a.city || ""} ${a.provider?.businessName || ""} ${a.id}`.toLowerCase().includes(q);
     });
@@ -594,34 +622,32 @@ export default function AdminDashboard({
     }
   };
 
-  // ID Approval operations — writes directly to service_providers.verification_status/is_verified
-  // via Supabase (see supabaseService.verifyProvider), gated by the "Admins can update any service
-  // provider" RLS policy. No longer syncs to the legacy in-memory /api/providers/:id/verify route.
-  const handleAdminApprove = async (providerId: string) => {
+  // Approval decisions go through the admin API (POST /providers/:id/decision): the database still
+  // refuses an approval while identity items are missing, the provider is told in their inbox and
+  // by push notification, and the decision is written to the admin journal.
+  const decideProvider = async (providerId: string, approve: boolean, reason = ""): Promise<boolean> => {
     try {
-      await supabaseService.verifyProvider(providerId, true);
+      const r = await post(`/providers/${providerId}/decision`, { approve, reason });
       setPendingProviders(prev => prev.filter(p => p.id !== providerId));
-      ui.toast("Prestataire approuvé et publié.");
+      const told = r?.notified ? " Le prestataire a été prévenu." : "";
+      ui.toast(approve ? `Prestataire approuvé et publié.${told}` : `Dossier rejeté.${told}`, approve ? "success" : "info");
       loadStats();
       if (activeTab === "accounts" || activeTab === "directory") fetchData();
+      else loadAccounts();
+      return true;
     } catch (err) {
-      console.error("Error approving provider:", err);
+      console.error("Provider decision failed:", err);
       ui.error(err);
+      return false;
     }
   };
 
-  const handleAdminReject = async (providerId: string, reason: string) => {
-    try {
-      await supabaseService.verifyProvider(providerId, false, reason);
-      setPendingProviders(prev => prev.filter(p => p.id !== providerId));
-      ui.toast("Dossier rejeté.", "info");
-      loadStats();
-      if (activeTab === "accounts" || activeTab === "directory") fetchData();
-    } catch (err) {
-      console.error("Error rejecting provider:", err);
-      ui.error(err);
-    }
+  const handleAdminApprove = async (providerId: string, name?: string) => {
+    if (!(await ui.confirm(`Approuver ${name || "ce prestataire"} ?`, { body: "Sa fiche devient visible de tous et il reçoit un message de confirmation.", confirmLabel: "Approuver" }))) return false;
+    return decideProvider(providerId, true);
   };
+
+  const handleAdminReject = (providerId: string, reason: string) => decideProvider(providerId, false, reason);
 
   // Category suggestion operations — approving creates a real service_categories row and links
   // the originally-submitting provider to it; rejecting just closes the suggestion out.
@@ -840,6 +866,14 @@ export default function AdminDashboard({
               );
             })}
           </div>
+
+          <RegistrationsOverview
+            accounts={accountsReady ? accounts : null}
+            error={accountsReady ? "" : accountsError}
+            onApprove={(a) => handleAdminApprove(a.id, a.provider?.businessName || a.fullName)}
+            onOpenApprovals={() => goTo("id_approvals")}
+            onOpenAccounts={() => goTo("accounts")}
+          />
 
           <KycFollowupAlert onOpen={() => goTo("id_approvals")} />
 
@@ -1421,6 +1455,17 @@ export default function AdminDashboard({
             </span>
           </div>
 
+          {pendingProviders.length > 0 && (() => {
+            const ready = pendingProviders.filter((p) => p.missing.length === 0).length;
+            return (
+              <p className="text-[12px] text-amber-900 bg-[#F7F4EC] border border-amber-100 rounded-xl px-3 py-2">
+                <strong>{ready}</strong> dossier{ready > 1 ? "s" : ""} prêt{ready > 1 ? "s" : ""} à approuver (affichés en premier) ·{" "}
+                <strong>{pendingProviders.length - ready}</strong> incomplet{pendingProviders.length - ready > 1 ? "s" : ""}.
+                {pendingProviders.length - ready > 0 && " Un dossier incomplet ne peut pas être approuvé : relancez le prestataire avec l'outil ci-dessus ou sur WhatsApp."}
+              </p>
+            );
+          })()}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {pendingProviders.length === 0 ? (
               <div className="col-span-full text-center py-12 text-xs font-serif text-amber-800 border border-dashed border-amber-200 rounded-2xl bg-[#F7F4EC]">
@@ -1428,13 +1473,22 @@ export default function AdminDashboard({
               </div>
             ) : (
               pendingProviders
-                .filter(p => p.name.toLowerCase().includes(searchQuery.toLowerCase()) || p.phone.includes(searchQuery))
+                .filter(p => `${p.name} ${p.businessName || ""}`.toLowerCase().includes(searchQuery.toLowerCase()) || p.phone.includes(searchQuery))
+                // Ready to approve first, then the longest waiting.
+                .sort((a, b) => (a.missing.length === 0 ? 0 : 1) - (b.missing.length === 0 ? 0 : 1) || Date.parse(a.createdAt || "") - Date.parse(b.createdAt || ""))
                 .map((p) => (
                   <div key={p.id} className="border border-amber-100 rounded-2xl p-4 bg-[#F7F4EC]/40 space-y-4 hover:shadow-md hover:border-amber-200 transition-all">
                     <div className="flex flex-wrap justify-between items-start gap-4">
                       <div className="space-y-1">
                         <h4 className="font-black text-amber-950 text-sm">{p.name}</h4>
-                        <p className="text-[11px] text-amber-800 font-mono">WhatsApp/Phone: {p.phone}</p>
+                        {p.businessName && p.businessName !== p.name && <p className="text-[12px] font-bold text-amber-900">{p.businessName}</p>}
+                        <p className="text-[11px] text-amber-800">
+                          Inscrit {sinceText(p.createdAt)}
+                          {p.createdAt && <> · {new Date(p.createdAt).toLocaleDateString("fr-FR", { day: "numeric", month: "short", year: "numeric" })}</>}
+                          {" · "}
+                          <strong className={p.missing.length === 0 ? "text-emerald-800" : "text-red-800"}>{p.missing.length === 0 ? "Dossier complet" : "Dossier incomplet"}</strong>
+                        </p>
+                        <p className="text-[11px] text-amber-800 font-mono">WhatsApp/Phone: {p.phone || "—"}</p>
                         <p className="text-[11px] text-amber-800">
                           Quartier: <strong className="text-amber-950">{ALL_NEIGHBORHOODS.find((n) => n.id === p.neighborhoodId)?.name || toTitleCase(p.neighborhoodId)}</strong>
                         </p>
@@ -1546,7 +1600,7 @@ export default function AdminDashboard({
 
                     <div className="flex gap-2.5 pt-2">
                       <button
-                        onClick={() => handleAdminApprove(p.id)}
+                        onClick={() => handleAdminApprove(p.id, p.businessName || p.name)}
                         disabled={p.missing.length > 0}
                         title={p.missing.length > 0 ? (lang === "fr" ? "Vérification incomplète" : "Verification incomplete") : undefined}
                         className="flex-1 bg-emerald-700 hover:bg-emerald-800 disabled:bg-emerald-700/40 disabled:cursor-not-allowed text-white font-black text-xs py-2.5 rounded-xl transition-all cursor-pointer shadow-sm text-center"
@@ -1556,7 +1610,7 @@ export default function AdminDashboard({
                       <button
                         onClick={async () => {
                           const reason = await ui.prompt("Rejeter ce dossier", { body: "La raison est communiquée au prestataire.", placeholder: "Ex. photo de CNI illisible", danger: true, confirmLabel: "Rejeter" });
-                          if (reason) handleAdminReject(p.id, reason);
+                          if (reason) await handleAdminReject(p.id, reason);
                         }}
                         className="px-4 py-2.5 border border-red-200 text-red-800 hover:bg-red-50 font-bold rounded-xl text-xs transition-colors cursor-pointer"
                       >
@@ -1567,6 +1621,8 @@ export default function AdminDashboard({
                 ))
             )}
           </div>
+
+          {accountsReady && <UnfinishedProviders accounts={accounts} />}
         </motion.div>
       )}
 
@@ -1578,6 +1634,9 @@ export default function AdminDashboard({
               {([
                 ["all", "Tous", accounts.length],
                 ["provider", "Prestataires", accounts.filter((a) => a.role === "provider").length],
+                ["pending", "En attente", accounts.filter((a) => a.provider?.status === "pending").length],
+                ["unfinished", "Fiche non créée", accounts.filter((a) => a.role === "provider" && !a.provider).length],
+                ["rejected", "Rejetés", accounts.filter((a) => a.provider?.status === "rejected").length],
                 ["client", "Clients", accounts.filter((a) => a.role === "client").length],
                 ["admin", "Admins", accounts.filter((a) => a.role === "admin").length],
                 ["offline", "Hors ligne", accounts.filter((a) => a.createdByAdmin).length],
@@ -1627,6 +1686,7 @@ export default function AdminDashboard({
                     <th className="px-4 py-3">Contact</th>
                     <th className="px-4 py-3">Rôle</th>
                     <th className="px-4 py-3">Statut CNI / Vérif.</th>
+                    <th className="px-4 py-3">Inscrit le</th>
                     <th className="px-4 py-3">Code Parrainage</th>
                     <th className="px-4 py-3">Dernière connexion</th>
                     <th className="px-4 py-3 text-right">Actions de modération</th>
@@ -1634,7 +1694,7 @@ export default function AdminDashboard({
                 </thead>
                 <tbody className="divide-y divide-amber-50">
                   {visibleAccounts.length === 0 && (
-                    <tr><td colSpan={7} className="px-4 py-10 text-center text-amber-800/70">Aucun compte ne correspond.</td></tr>
+                    <tr><td colSpan={8} className="px-4 py-10 text-center text-amber-800/70">Aucun compte ne correspond.</td></tr>
                   )}
                   {visibleAccounts.map((acc) => {
                       const pObj = acc.provider;
@@ -1694,10 +1754,21 @@ export default function AdminDashboard({
                                     {pObj.rejectionReason}
                                   </span>
                                 )}
+                                {pObj.status === "pending" && (
+                                  pObj.missing?.length
+                                    ? <span className="text-[9px] text-red-800">Manque : {pObj.missing.map((m: string) => KYC_LABELS[m]?.fr || m).join(", ")}</span>
+                                    : <span className="text-[9px] font-bold text-emerald-800">Dossier complet</span>
+                                )}
                               </div>
+                            ) : acc.role === "provider" ? (
+                              <span className="px-2 py-0.5 rounded text-[9px] font-black uppercase bg-amber-50 text-amber-900 border border-amber-200" title="Inscrit comme prestataire, formulaire non terminé">Fiche non créée</span>
                             ) : (
                               <span className="text-amber-800/40 font-mono">—</span>
                             )}
+                          </td>
+                          <td className="px-4 py-3 text-amber-900 whitespace-nowrap" title={acc.createdAt ? new Date(acc.createdAt).toLocaleString("fr-FR") : ""}>
+                            {acc.createdAt ? new Date(acc.createdAt).toLocaleDateString("fr-FR") : "—"}
+                            <span className="block text-[10px] text-amber-800/60">{sinceText(acc.createdAt)}</span>
                           </td>
                           <td className="px-4 py-3 font-mono text-amber-950 font-bold">{acc.referralCode || "—"}</td>
                           <td className="px-4 py-3 text-amber-900 whitespace-nowrap">{acc.lastSignInAt ? new Date(acc.lastSignInAt).toLocaleDateString("fr-FR") : "—"}</td>
@@ -1726,7 +1797,7 @@ export default function AdminDashboard({
                                 )}
                                 {pObj && !pObj.verified && (
                                   <button
-                                    onClick={() => handleAdminApprove(acc.id)}
+                                    onClick={() => handleAdminApprove(acc.id, pObj.businessName || acc.fullName)}
                                     className="px-2 py-1 text-[10px] font-black bg-emerald-50 border border-emerald-200 text-emerald-900 rounded-lg hover:bg-emerald-100 transition-colors cursor-pointer"
                                   >
                                     {lang === "fr" ? "Approuver" : "Approve"}
@@ -2535,7 +2606,7 @@ export default function AdminDashboard({
                     {directoryDetail.verificationStatus !== "approved" && (
                       <button
                         onClick={async () => {
-                          await handleAdminApprove(directoryDetail.id);
+                          if (!(await handleAdminApprove(directoryDetail.id, directoryDetail.businessName || directoryDetail.name))) return;
                           setSelectedDirectoryId(null);
                           setDirectoryDetail(null);
                           fetchData();
@@ -2550,7 +2621,7 @@ export default function AdminDashboard({
                         onClick={async () => {
                           const reason = await ui.prompt("Rejeter ce prestataire", { body: "La raison est communiquée au prestataire.", required: false, placeholder: "Documents incorrects", danger: true, confirmLabel: "Rejeter" });
                           if (reason === null) return;
-                          await handleAdminReject(directoryDetail.id, reason || "Documents incorrects");
+                          if (!(await handleAdminReject(directoryDetail.id, reason || "Documents incorrects"))) return;
                           setSelectedDirectoryId(null);
                           setDirectoryDetail(null);
                           fetchData();
