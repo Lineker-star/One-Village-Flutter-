@@ -44,6 +44,9 @@ const T = {
     emptyTitle: "Démarrez la conversation",
     emptyBody: "Présentez votre besoin : ce qu'il faut faire, où et quand.",
     suggestions: ["Bonjour, êtes-vous disponible cette semaine ?", "Quel est votre tarif pour ce travail ?", "Pouvez-vous passer voir le travail sur place ?"],
+    // Provider answering a client: one tap fills the box; they can edit before sending.
+    quickReplies: ["Bonjour, oui je suis disponible.", "Dans quel quartier êtes-vous ?", "Pouvez-vous m'envoyer une photo du travail ?", "Je peux passer voir le travail avant de donner un prix.", "Je vous rappelle dans un instant."],
+    quickRepliesLabel: "Réponses rapides",
     openError: "Impossible d'ouvrir la discussion. Vérifiez votre connexion.",
     refused: "Envoi refusé par la sécurité du compte. Reconnectez-vous puis réessayez.",
     adminBlocked: "Compte administrateur : validez votre code 2FA (rechargez la page Messages) pour envoyer des messages.",
@@ -72,6 +75,8 @@ const T = {
     emptyTitle: "Start the conversation",
     emptyBody: "Describe what you need: the job, where and when.",
     suggestions: ["Hello, are you available this week?", "What is your rate for this job?", "Could you come and see the job on site?"],
+    quickReplies: ["Hello, yes I am available.", "Which neighbourhood are you in?", "Could you send me a photo of the job?", "I can come and see the job before giving a price.", "I will call you back shortly."],
+    quickRepliesLabel: "Quick replies",
     openError: "Couldn't open the conversation. Check your connection.",
     refused: "Sending was refused by account security. Sign in again and retry.",
     adminBlocked: "Admin account: verify your 2FA code (reload Messages) to send messages.",
@@ -510,6 +515,20 @@ export default function ChatInterface({ peer: peerProp, chatId: chatIdProp, curr
           </>
         )}
       </div>
+
+      {/* Quick replies: a provider whose client wrote last, with an empty message box */}
+      {currentUser.role === "provider" && !picked && !text && messages.length > 0 && messages[messages.length - 1].sender !== "customer" && (
+        <div className="px-2.5 sm:px-3 pt-2 bg-white border-t border-amber-900/10 shrink-0" role="group" aria-label={t.quickRepliesLabel}>
+          <div className="flex gap-1.5 overflow-x-auto pb-0.5 -mx-0.5 px-0.5">
+            {t.quickReplies.map((s) => (
+              <button key={s} type="button" onClick={() => { setText(s); inputRef.current?.focus(); }}
+                className="shrink-0 px-3 py-1.5 rounded-full bg-[#F5F1E6] text-[12px] text-amber-950 hover:bg-amber-100 cursor-pointer whitespace-nowrap">
+                {s}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Photo about to be sent */}
       {picked && (
